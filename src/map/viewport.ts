@@ -1,5 +1,6 @@
-import { useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { clampViewport, type Viewport } from '../lib/view'
+import { createFrames } from '../engine/frame'
 
 // The map's own pan and zoom. Same feel as the d3-zoom React Flow used: wheel step, pinch, drag anchors, the van Wijk flight and cubic ease of setViewport.
 type Pt = [number, number]
@@ -76,7 +77,9 @@ export function flight(a: Viewport, b: Viewport, w: number, h: number): (t: numb
 export const cubicInOut = (t: number) => ((t *= 2) <= 1 ? t * t * t : (t -= 2) * t * t + 2) / 2
 
 interface Env { raf: (f: () => void) => number; caf: (id: number) => void; now: () => number }
-const browser: Env = { raf: (f) => requestAnimationFrame(f), caf: (id) => cancelAnimationFrame(id), now: () => performance.now() }
+// The frame owner: input and flights are applied at the top of its frame, then the canvas and the DOM layers apply the result (see engine/frame.ts).
+export const frames = createFrames(() => viewport.get())
+const browser: Env = { raf: (f) => frames.raf(f), caf: (id) => frames.caf(id), now: () => performance.now() }
 
 // The viewport everyone reads: `set` is immediate, `request` is applied once per frame (input events coalesce), `animateTo` moves it over time.
 export function createViewport(init: Viewport, env: Env = browser) {
@@ -114,6 +117,7 @@ export function createViewport(init: Viewport, env: Env = browser) {
 }
 
 export const viewport = createViewport({ x: 0, y: 0, zoom: 1 })
+viewport.subscribe(frames.request)
 export const useViewport = <T,>(pick: (v: Viewport) => T): T => useSyncExternalStore(viewport.subscribe, () => pick(viewport.get()))
 
 // Mouse, touch and pen on the pane: drag, pinch, wheel. `pin` is the data-pin id under the first press (pins are DOM children of the pane).
@@ -156,4 +160,25 @@ export function bindPane(el: HTMLElement, store: ReturnType<typeof createViewpor
   el.addEventListener('pointerdown', down)
   el.addEventListener('wheel', onWheel, { passive: false })
   return () => { el.removeEventListener('pointerdown', down); el.removeEventListener('wheel', onWheel); clearTimeout(wheel); removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up) }
+}
+
+// Labels and chip variables re-lay-out text on every change (about half of a pinch's main-thread time on a phone), so while the zoom moves they follow it in 8% steps
+// (about the smallest change the eye reads on 9-17 px text; stepped like an old map) and snap to the exact zoom once it has rested for 200 ms.
+export const STEP = 1.08
+export const stepZoom = (z: number) => STEP ** Math.round(Math.log(z) / Math.log(STEP))
+export function useSteppedZoom(): number {
+  const [z, setZ] = useState(() => viewport.get().zoom)
+  useEffect(() => {
+    let timer = 0, last = viewport.get().zoom
+    setZ(last)
+    const off = viewport.subscribe(({ zoom }) => {
+      if (zoom === last) return // a pan
+      last = zoom
+      setZ(stepZoom(zoom))
+      clearTimeout(timer)
+      timer = window.setTimeout(() => setZ(last), 200)
+    })
+    return () => { clearTimeout(timer); off() }
+  }, [])
+  return z
 }
