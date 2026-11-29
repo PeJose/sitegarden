@@ -3,6 +3,13 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.0.0] - 2026-11-29
+
+M1 "Seed" is complete: the first release meant to run for real.
+
+### Added
+- Nothing new since 0.12.1; this release marks the milestone. What M1 brings: the config graph with plugins and checks (`essentials`: node types, shorthands, `http` checks), secrets and an SSRF-guarded HTTP client for plugins, the server-rendered map with live statuses over SSE, `tailscale` and `password` auth with generated API tokens, the settings page, web plugins (plugin API v1 and web SDK 1.0.0 frozen), the canvas/WebGL map engine for phones, the Docker image with a Tailscale sidecar, and `sg plan` / `apply` / `pull` / `deploy`.
+
 ## [0.12.1] - 2026-11-29
 
 ### Fixed

@@ -2,7 +2,7 @@
 
 A self-hosted map of everything you run: repositories, CMS studios, hosts and sites, drawn as a hand-painted garden. Each project is a plot; each repo, studio or site is a building on it. You see what connects to what, whether it is up, and what is moving right now, and every link and action is one click away.
 
-> **Status: early development.** The map shows real check results from the server (the sample config runs a `mock` plugin so it looks alive). Integrations and deployment come next (see [Roadmap](#roadmap)). There are no releases yet, and the config format may change.
+> **Status: 1.0, the first milestone (Seed).** The map shows real check results from the server, runs in Docker behind Tailscale with auth, and is updated with `sg deploy` (the sample config runs a `mock` plugin so it looks alive). GitHub status and deploys come next (see [Roadmap](#roadmap)); breaking config changes are listed in the [changelog](CHANGELOG.md).
 
 ## Why
 
