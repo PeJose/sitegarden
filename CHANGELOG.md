@@ -3,6 +3,11 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.12.1] - 2026-11-29
+
+### Fixed
+- The server gives memory back after a full render: in the Docker image glibc now keeps at most two malloc arenas (`MALLOC_ARENA_MAX=2`; sharp's threads fragmented one arena each and freed memory never returned to the OS), and the raw texture quadrants are dropped when a render ends instead of at the start of the next one. Full first render in a 1 GB container with one render worker: peak 561 to 333 MB, held afterwards 367 to 249 MB.
+
 ## [0.12.0] - 2026-11-26
 
 ### Added
