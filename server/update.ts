@@ -4,9 +4,11 @@ import type { Db } from './core/db'
 import { log } from './core/log'
 import { writeAtomic } from './store'
 
-const RELEASE = 'https://api.github.com/repos/PeJose/sitegarden/releases/latest'
+const RELEASE = 'https://github.com/PeJose/sitegarden/releases/latest'
+const TOKEN = 'https://ghcr.io/token?scope=repository:pejose/sitegarden:pull'
+const MANIFEST = 'https://ghcr.io/v2/pejose/sitegarden/manifests/'
 const MINUTE = 60_000, HOUR = 60 * MINUTE
-const CHECK_EVERY = 6 * HOUR, RETRY_AFTER = 10 * MINUTE, IMAGE_LAG = 30 * MINUTE, AGENT_SILENT = 5 * MINUTE, STUCK = 40 * MINUTE
+const CHECK_EVERY = 6 * HOUR, RETRY_AFTER = 10 * MINUTE, AGENT_SILENT = 5 * MINUTE, STUCK = 40 * MINUTE
 const VERSION = /^\d+\.\d+\.\d+$/
 
 export const newer = (a: string, b: string) => {
@@ -24,16 +26,20 @@ export function createUpdates({ db, dir, current, enabled, now = Date.now, get =
   const read = (name: string) => { try { return { text: fs.readFileSync(file(name), 'utf8').trim(), at: fs.statSync(file(name)).mtimeMs } } catch { return null } }
   let failedAt = 0
 
+  async function hasImage(version: string) {
+    const signal = AbortSignal.timeout(5000)
+    const { token } = await (await get(TOKEN, { signal })).json() as { token: string }
+    const Accept = 'application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json'
+    return (await get(MANIFEST + version, { method: 'HEAD', headers: { Authorization: `Bearer ${token}`, Accept }, signal })).ok
+  }
   async function latest(): Promise<string | null> {
     const known = db.cacheGet('update.latest'), version = (known?.value as string | undefined) ?? null
     if (known && now() - known.fetched_at < CHECK_EVERY || now() - failedAt < RETRY_AFTER) return version
     try {
-      const res = await get(RELEASE, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'sitegarden' }, signal: AbortSignal.timeout(5000) })
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const body = await res.json() as { tag_name?: unknown; published_at?: unknown }
-      const found = String(body.tag_name).replace(/^v/, '')
-      if (!VERSION.test(found)) throw new Error('unexpected release tag')
-      if (now() - Date.parse(String(body.published_at)) < IMAGE_LAG) { failedAt = now(); return version }
+      const res = await get(RELEASE, { redirect: 'manual', signal: AbortSignal.timeout(5000) })
+      const found = res.headers.get('location')?.split('/releases/tag/v')[1] ?? ''
+      if (!VERSION.test(found)) throw new Error(`no release in the answer (HTTP ${res.status})`)
+      if (newer(found, current) && !await hasImage(found)) throw new Error(`the image of ${found} is not published yet`)
       db.cacheSet('update.latest', found)
       return found
     } catch (e) {
