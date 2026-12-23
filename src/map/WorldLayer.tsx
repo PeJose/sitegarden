@@ -11,11 +11,13 @@ import { flight } from './tiles'
 import { frames, useSteppedZoom, viewport } from './viewport'
 import { Lantern, March, Wash } from './Fx'
 import { TilesHost } from './TileLayer'
+import { countRender } from './renders'
 
 // The baked world (server tiles, drawn into a canvas by the engine) sits under the pins and follows the viewport transform. On top of it,
 // everything that depends on live status is drawn from the World JSON: red wash, lit windows, fires, flows, labels.
 // The transform is written straight to the DOM in the frame owner's frame (src/engine/frame.ts), the same one the canvas draws in; React only re-renders when the tile level or the visible tile range changes.
 export const WorldLayer = memo(function WorldLayer({ world, scheme, size }: { world: WorldData; scheme: Scheme; size: { w: number; h: number } }) {
+  countRender()
   const el = useRef<HTMLDivElement>(null)
   const T = world.tiles.size
   const [view, setView] = useState<TileView>(() => viewOf(viewport.get(), T, size, window.devicePixelRatio))
@@ -81,6 +83,7 @@ export const Live = memo(function Live({ world, scheme }: { world: WorldData; sc
 
 // Estate names and path labels follow the viewport: their on-screen size stays between a minimum and a maximum. Estate names always show; path labels fade out when zoomed so far out they would only overlap.
 export function Labels({ world }: { world: WorldData }) {
+  countRender()
   const zoom = useSteppedZoom() // stepped while zooming, exact at rest
   const { bounds: b } = world
   const px = (natural: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, natural * zoom)) / zoom

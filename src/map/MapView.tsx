@@ -5,6 +5,7 @@ import type { WorldData } from '../world'
 import { WorldLayer } from './WorldLayer'
 import { endFlight, preloadTiles, startFlight } from './tiles'
 import { PinNode } from './PinNode'
+import { countRender } from './renders'
 import { bindPane, frames, place, toWorld, useSteppedZoom, viewport, type Limits } from './viewport'
 
 // Centre a world point in the part of the map the hero does not cover.
@@ -34,6 +35,7 @@ export function zoomBy(factor: number) {
 }
 
 export function MapView({ world, scheme, size, collapsed, onSelect }: { world: WorldData; scheme: Scheme; size: { w: number; h: number }; collapsed: boolean; onSelect: (id: string | null) => void }) {
+  countRender()
   const pins = useMemo(() => world.estates.flatMap((e) => Object.entries(e.pins).map(([id, p]) => (
     <div key={id} className="pinbox" data-pin={id} tabIndex={0} style={{ transform: `translate(${p[0] - 17}px, ${p[1] - 17}px)` }}>
       <PinNode id={id} data={{ chip: e.chips[id], pin: p }} />

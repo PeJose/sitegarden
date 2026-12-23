@@ -3,6 +3,11 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.0.1] - 2026-12-23
+
+### Added
+- `pnpm phone`: measures pan, pinch and button zoom on a real Android phone over adb (frame time p95, frames with blank tiles, component renders per gesture) and fails when over budget. See `perf/README.md`. No change to the app itself.
+
 ## [1.0.0] - 2026-11-29
 
 M1 "Seed" is complete: the first release meant to run for real.
