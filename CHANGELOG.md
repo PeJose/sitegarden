@@ -3,6 +3,12 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2026-12-23
+
+### Added
+- Updates from Settings: the page shows when a newer version is out and updates the server with one click, or by itself when "Update automatically" is on (off by default, never to a new major version). It needs a small updater installed once on the server: `sudo ./deploy/update.sh install`. The updater backs up the data first and brings back the previous version and data when the new one does not start.
+- The server asks GitHub for the newest release at most every six hours, only while Settings is opened or automatic updates are on. `SITEGARDEN_UPDATES=off` turns this off.
+
 ## [1.1.0] - 2026-12-23
 
 ### Changed

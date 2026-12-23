@@ -19,6 +19,7 @@ nodes:
 edges:
   - { from: a, to: b, type: deploy }
 `
+process.env.SITEGARDEN_UPDATES = 'off'
 process.env.SG_TEST_TOKEN = 'tok-abcdef123'
 process.env.SITEGARDEN_API_TOKEN = 'api-tok-123456'
 process.env.SITEGARDEN_WEB = path.join(dir, 'web') // before app.ts loads
@@ -292,6 +293,18 @@ test('/api/settings: versions, config revision, plugins with id, version and sta
     assert.ok(b.plugins.every((p: any) => !('error' in p) && !('dir' in p)))
     assert.ok(!JSON.stringify(b).includes('secret-dir'))
   } finally { host.plugins().splice(host.plugins().indexOf(rec), 1) }
+})
+
+test('/api/update: takes JSON only, validates the switch, and refuses while updates are off', async () => {
+  const [, info] = await json(app.request('/api/update'))
+  assert.deepEqual([info.enabled, info.latest, info.available, info.auto], [false, null, false, false])
+  assert.equal((await app.request('/api/update', { method: 'POST', body: '{"version":"9.9.9"}', headers: { 'Content-Type': 'text/plain' } })).status, 415)
+  assert.equal((await post('/api/update', { version: '9.9.9' })).status, 409)
+  const put = (body: unknown) => app.request('/api/update', { method: 'PUT', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } })
+  assert.equal((await put({ auto: 'yes' })).status, 400)
+  assert.equal((await put({ auto: true })).status, 200)
+  assert.equal((await json(app.request('/api/update')))[1].auto, true)
+  await put({ auto: false })
 })
 
 test('api tokens: the value is returned once, only its hash is stored, it works as a bearer and revoking ends it; names are validated', async () => {

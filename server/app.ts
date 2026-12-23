@@ -20,6 +20,7 @@ import { createHolder } from './core/holder'
 import { WORST, createScheduler } from './core/scheduler'
 import { SDK_VERSION, type Status } from './core/sdk'
 import { makeEstate } from './mock'
+import { createUpdates } from './update'
 import { ART, DATA, RENDERER, currentRelease, has, hash, writeAtomic } from './store'
 
 export const app = new Hono()
@@ -57,6 +58,26 @@ app.delete('/api/tokens/:id', (c) => {
   if (!t || !db.removeToken(id)) return c.json({ error: 'no such token' }, 404)
   log.info(`[auth] token ${JSON.stringify(t.name)} revoked by ${who(c)}`)
   return c.body(null, 204)
+})
+
+export const updates = createUpdates({ db, dir: DATA, current: VERSION, enabled: process.env.SITEGARDEN_UPDATES !== 'off' })
+const jsonOnly = async (c: Context, next: Next) => c.req.header('content-type')?.startsWith('application/json') ? next() : c.json({ error: 'send JSON' }, 415)
+app.get('/api/update', async (c) => c.json(await updates.info(), 200, { 'Cache-Control': 'no-store' }))
+app.on(['POST', 'PUT'], '/api/update', manage, guard, jsonOnly)
+app.post('/api/update', async (c) => {
+  const b = (await c.req.json().catch(() => null)) as { version?: unknown } | null
+  const refused = await updates.ask(b?.version)
+  if (refused) return c.json({ error: refused }, 409)
+  log.info(`[update] asked by ${who(c)}`)
+  return c.json({ ok: true }, 202)
+})
+app.put('/api/update', async (c) => {
+  const b = (await c.req.json().catch(() => null)) as { auto?: unknown } | null
+  if (typeof b?.auto !== 'boolean') return c.json({ error: 'auto must be true or false' }, 400)
+  updates.setAuto(b.auto)
+  log.info(`[update] automatic updates turned ${b.auto ? 'on' : 'off'} by ${who(c)}`)
+  void updates.tick()
+  return c.json({ ok: true })
 })
 
 app.get('/schema.json', async (c) => c.json(await schemaJson(latestYaml())))
@@ -257,7 +278,8 @@ export function start(port: number, addr = '127.0.0.1') {
     const server = serve({ fetch: app.fetch, port, hostname: addr }, (i) => {
       log.info(`[server] http://localhost:${i.port}`)
       void reloaded()
-      resolve({ port: i.port, close: () => { watcher.close(); scheduler.stop(); server.close() } })
+      const updateTimer = setInterval(() => void updates.tick(), 600_000).unref()
+      resolve({ port: i.port, close: () => { clearInterval(updateTimer); watcher.close(); scheduler.stop(); server.close() } })
     })
   })
 }

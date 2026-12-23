@@ -13,7 +13,7 @@ const server = (cmd: string, p: number, config: string) => ({
   url: `http://127.0.0.1:${p}/api/health`,
   reuseExistingServer: false,
   timeout: 60_000,
-  env: { PORT: String(p), HOST: '127.0.0.1', SITEGARDEN_DATA: path.join(process.env.E2E_DATA!, String(p)), SITEGARDEN_CONFIG: path.resolve('e2e', config) },
+  env: { SITEGARDEN_UPDATES: 'off', PORT: String(p), HOST: '127.0.0.1', SITEGARDEN_DATA: path.join(process.env.E2E_DATA!, String(p)), SITEGARDEN_CONFIG: path.resolve('e2e', config) },
 })
 
 export default defineConfig({

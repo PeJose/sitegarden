@@ -148,6 +148,10 @@ Permissions are declared in the manifest and enforced by the host. Four trust ti
 
 Non-root user, read-only root filesystem except `/data`, all capabilities dropped, healthcheck endpoint, pinned image digests. The optional Playwright screenshot worker is a separate container with no secrets.
 
+### Updates
+
+The app never gets the Docker socket, which would make it root on the host. Settings only writes a version number to `/data/update/request`. The updater (`deploy/update.sh`, a root systemd timer on the host) treats that as untrusted input: it accepts a plain `x.y.z` that is newer than the running version, and pulls it from one fixed image name. It reads and writes the volume through containers, never through the host path, so a planted symlink cannot reach host files. A taken-over app can therefore at worst ask for a newer official release.
+
 ## 6. Hosting risk
 
 Oracle Always Free (A1): 2 OCPU / 12 GB. Oracle reclaims an instance as idle when, over 7 days, **all** of these are true: 95th-percentile CPU < 20%, network < 20%, memory < 20% (A1 only). Sitegarden meets all three, so it is at real risk. Upgrade the account to pay-as-you-go (reclamation targets Always Free tenancies), or use a small paid ARM VPS or a home box.
