@@ -7,11 +7,15 @@ import { test } from 'node:test'
 import { openDb } from './core/db'
 import { createUpdates, newer } from './update'
 
-const DAY = 86_400_000
-function setup({ tag = 'v1.3.0', current = '1.2.0', enabled = true, age = DAY, ok = true } = {}) {
+function setup({ tag = 'v1.3.0', current = '1.2.0', enabled = true, image = true } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-update-')), calls: string[] = []
-  const state = { tag, ok, now: Date.now() }
-  const get = (async (url: string) => { calls.push(url); return new Response(JSON.stringify({ tag_name: state.tag, published_at: new Date(state.now - age).toISOString() }), { status: state.ok ? 200 : 500 }) }) as unknown as typeof fetch
+  const state = { tag, image, ok: true, now: Date.now() }
+  const get = (async (url: string) => {
+    if (url.includes('/token')) return Response.json({ token: 't' })
+    if (url.includes('/manifests/')) return new Response(null, { status: state.image ? 200 : 404 })
+    calls.push(url)
+    return new Response(null, state.ok ? { status: 302, headers: { location: `https://github.com/PeJose/sitegarden/releases/tag/${state.tag}` } } : { status: 500 })
+  }) as unknown as typeof fetch
   const updates = createUpdates({ db: openDb(':memory:', () => state.now), dir, current, enabled, now: () => state.now, get })
   const put = (name: string, text = '') => { fs.mkdirSync(path.join(dir, 'update'), { recursive: true }); fs.writeFileSync(path.join(dir, 'update', name), text) }
   const asked = () => { try { return fs.readFileSync(path.join(dir, 'update/request'), 'utf8').trim() } catch { return null } }
@@ -34,8 +38,12 @@ test('the newest release is asked for once in six hours; a failed check keeps th
   assert.equal(calls.length, 2)
 })
 
-test('a release whose image may still be building is not offered, nor a tag that is not a version', async () => {
-  assert.equal((await setup({ age: 60_000 }).updates.info()).latest, null)
+test('a release is offered once its image is published, and never a tag that is not a version', async () => {
+  const { updates, state } = setup({ image: false })
+  assert.equal((await updates.info()).latest, null)
+  state.image = true
+  state.now += 11 * 60_000
+  assert.equal((await updates.info()).latest, '1.3.0')
   assert.equal((await setup({ tag: 'v1.3.0; reboot' }).updates.info()).latest, null)
 })
 

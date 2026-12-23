@@ -3,6 +3,11 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.2.1] - 2026-12-23
+
+### Fixed
+- Settings could not find new versions on servers that share their IP address: GitHub's API allows 60 requests an hour per address. The check now reads the public release page, and offers a version once its image is published.
+
 ## [1.2.0] - 2026-12-23
 
 ### Added

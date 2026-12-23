@@ -16,7 +16,7 @@ Updating the server needs a shell and `sg deploy`. The owner asked for updates f
 - **The updater decides what is allowed**, not the app: only a newer `x.y.z` of one image.
 - **Data goes back with the version**: a newer version may migrate the database, so rolling back the image alone could leave the old version with a file it cannot read. Results collected between the backup and the rollback are lost (about two minutes).
 - **Automatic updates skip major versions** (config may break) and versions that were already rolled back.
-- **Releases are offered 30 minutes after they are published**: the release exists before its image is built.
+- **The release page, not the API**: GitHub's API allows 60 requests an hour per IP address, which servers behind a shared address use up. The image is looked up in the registry, because the release exists before its image is built.
 
 ## Impact
 
