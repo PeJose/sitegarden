@@ -82,6 +82,7 @@ test('the tile canvas draws tiles, and zooming in and out never leaves the pane 
 test('a pan and a zoom render no map component until the zoom has rested', async ({ page }) => {
   await page.goto('/?still=1')
   await expect.poll(() => page.evaluate(() => window.__sgTiles?.drawn ?? 0), { timeout: 60_000 }).toBeGreaterThan(0)
+  await page.route('**/api/release', (route) => route.fulfill({ status: 503 }))
   await page.waitForTimeout(500)
   const renders = () => page.evaluate(() => window.__sgRenders!)
   const transform = () => page.locator('.pane .viewport').evaluate((el) => el.style.transform)
@@ -96,7 +97,7 @@ test('a pan and a zoom render no map component until the zoom has rested', async
   const wheels = await page.evaluate(async () => {
     const pane = document.querySelector('.pane')!, first = window.__sgRenders!
     for (let i = 0; i < 40; i++) {
-      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: i < 20 ? -60 : 40, clientX: 1000, clientY: 450, bubbles: true, cancelable: true }))
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: i < 20 ? -30 : 20, clientX: 1000, clientY: 450, bubbles: true, cancelable: true }))
       await new Promise(requestAnimationFrame)
     }
     return window.__sgRenders! - first

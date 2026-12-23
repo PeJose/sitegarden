@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [1.0.2] - 2026-12-23
 
 ### Changed
-- Panning and zooming no longer render or lay out anything on the page: estate and road names, pins and chips scale with the map while the zoom moves and take their exact size once, 200 ms after it rests. The visible tiles are tracked outside the components. On an emulated phone renders during a pinch go from about 40 to 0 and its main-thread time drops by about a fifth.
+- Panning and zooming no longer render or lay out anything on the page: estate and road names, pins and chips scale with the map while the zoom moves and take their exact size once, 200 ms after it rests. The visible tiles are tracked outside the components. On an emulated phone renders during a pinch go from about 40 to 0 and its main-thread time drops by about a fifth. A new map release from the server, such as tiles still being rendered after an update, does still render the map when it arrives.
 
 ## [1.0.1] - 2026-12-23
 
