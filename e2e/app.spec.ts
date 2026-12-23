@@ -180,3 +180,40 @@ test.describe('on a phone', () => {
     await expect(page.getByRole('complementary', { name: 'copperleaf.example details' })).toBeVisible()
   })
 })
+
+test('Settings offers an update, asks for it, follows it, and tells about a rollback', async ({ page }) => {
+  const info = { enabled: true, current: '1.2.0', latest: '1.3.0', available: true, auto: false, agent: false, last: null as { state: string; version: string } | null }
+  const sent: [string, unknown][] = []
+  await page.route('**/api/update', async (route) => {
+    const request = route.request()
+    if (request.method() === 'GET') return route.fulfill({ json: info })
+    sent.push([request.method(), request.postDataJSON()])
+    if (request.method() === 'POST') info.last = { state: 'requested', version: '1.3.0' }
+    else info.auto = request.postDataJSON().auto
+    return route.fulfill({ json: { ok: true } })
+  })
+  await page.goto('/settings')
+  const settings = page.getByRole('region', { name: 'Settings' }), button = settings.getByRole('button', { name: 'Update to 1.3.0' })
+  await expect(settings).toContainText('Version 1.3.0 is available.')
+  await expect(settings).toContainText('sudo ./deploy/update.sh install')
+  await expect(button).toHaveCount(0)
+
+  info.agent = true
+  await page.reload()
+  const auto = settings.getByRole('checkbox', { name: /Update automatically/ })
+  await auto.click()
+  await expect(auto).toBeChecked()
+  await button.click()
+  await expect(settings).toContainText('Updating to 1.3.0.')
+  await expect(button).toHaveCount(0)
+  expect(sent).toEqual([['PUT', { auto: true }], ['POST', { version: '1.3.0' }]])
+
+  info.last = { state: 'rolledback', version: '1.3.0' }
+  await expect(settings).toContainText('1.3.0 did not start, so the previous version and its data were brought back.', { timeout: 10_000 })
+
+  const reloaded = page.waitForEvent('load')
+  await button.click()
+  Object.assign(info, { current: '1.3.0', available: false, last: { state: 'done', version: '1.3.0' } })
+  await reloaded
+  await expect(settings).toContainText('This is the newest version.')
+})

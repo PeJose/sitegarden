@@ -1,0 +1,61 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+
+type State = 'requested' | 'updating' | 'done' | 'rolledback' | 'nopull' | 'failed'
+interface UpdateInfo { enabled: boolean; current: string; latest: string | null; available: boolean; auto: boolean; agent: boolean; last: { state: State; version: string } | null }
+
+const POLL_MS = 3000
+const PAST: Partial<Record<State, (version: string) => string>> = {
+  rolledback: (v) => `${v} did not start, so the previous version and its data were brought back.`,
+  nopull: (v) => `${v} could not be downloaded. Try again in a while.`,
+  failed: (v) => `The update to ${v} did not finish. The log on the server says why.`,
+}
+const send = (method: 'POST' | 'PUT', body: unknown) => fetch('/api/update', { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+
+export function Updates() {
+  const [info, setInfo] = useState<UpdateInfo | null>(null)
+  const [error, setError] = useState('')
+  const started = useRef<string | null>(null)
+  const load = useCallback(async () => {
+    const res = await fetch('/api/update').catch(() => null)
+    if (!res?.ok) return
+    const next: UpdateInfo = await res.json()
+    started.current ??= next.current
+    if (next.current !== started.current) return location.reload()
+    setInfo(next)
+  }, [])
+  const busy = info?.last?.state === 'requested' || info?.last?.state === 'updating'
+  useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    if (!busy) return
+    const timer = setInterval(() => void load(), POLL_MS)
+    return () => clearInterval(timer)
+  }, [busy, load])
+
+  if (!info?.enabled) return null
+  const { current, latest, available, last, agent } = info
+  const act = async (method: 'POST' | 'PUT', body: unknown) => {
+    setError('')
+    const res = await send(method, body).catch(() => null)
+    if (!res?.ok) setError(res?.status === 403 ? 'Sign in to change this.' : 'That did not work. Try again in a while.')
+    await load()
+  }
+  const message = busy
+    ? `Updating to ${last!.version}. The map goes away for a minute or two, then this page reloads.`
+    : latest === null ? 'Could not check for a new version.' : available ? `Version ${latest} is available.` : 'This is the newest version.'
+  const past = !busy && last && last.version !== current && PAST[last.state]?.(last.version)
+
+  return (
+    <div className="group">
+      <div className="mono-label">UPDATES</div>
+      <div className="update">
+        <p role="status">{message} {available && !busy && <a href={`https://github.com/PeJose/sitegarden/releases/tag/v${latest}`} target="_blank" rel="noreferrer">What is new ↗</a>}</p>
+        {available && agent && !busy && <button className="btn primary" onClick={() => act('POST', { version: latest })}>Update to {latest}</button>}
+      </div>
+      {past && <p className="muted note">{past}</p>}
+      {error && <p className="muted note" role="alert">{error}</p>}
+      {agent || busy
+        ? <label className="switch"><input type="checkbox" checked={info.auto} onChange={(e) => act('PUT', { auto: e.currentTarget.checked })} />Update automatically, except to a new major version</label>
+        : <p className="muted note">To update from here, install the updater once on the server, in the sitegarden folder: <code>sudo ./deploy/update.sh install</code></p>}
+    </div>
+  )
+}

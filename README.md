@@ -134,6 +134,7 @@ Plugins never see a value. A plugin makes requests only through `ctx.http(url, i
 | `SITEGARDEN_WEB` | `dist` | built web app the server serves |
 | `SITEGARDEN_DEMO` | unset | `1` loads the `mock` plugin (demo statuses and flows) |
 | `SG_RENDER_WORKERS` | CPU cores − 2 | parallel render workers |
+| `SITEGARDEN_UPDATES` | on | `off` hides updates in Settings and never asks GitHub for new releases |
 
 ## Run it on a server
 
@@ -146,7 +147,15 @@ docker compose up -d               # pulls the published image; --build builds i
 
 ### Updating
 
-Every release publishes a multi-arch image (`ghcr.io/pejose/sitegarden:<version>` and `:latest`). `pnpm sg deploy` updates the server over SSH and prints the running version, or the last 30 log lines (exit 5) when the app does not come up. You choose where the image is built:
+**From Settings.** Install the updater once, in the sitegarden folder on the server (needs systemd):
+
+```sh
+sudo ./deploy/update.sh install     # uninstall removes it; logs: journalctl -u sitegarden-update-<folder name>
+```
+
+Settings then offers new versions with an Update button and a switch for automatic updates (off by default, never to a new major version). The updater looks for a request every minute, downloads the image, stops the app for the time of a backup, and starts the new version. When that does not answer within two minutes, the previous version and its data come back. The last two backups stay in `/var/backups/<folder name>`. It updates the app image only: changes to `docker-compose.yml`, `deploy/` and the Tailscale image are still yours to pull.
+
+**From your machine.** Every release publishes a multi-arch image (`ghcr.io/pejose/sitegarden:<version>` and `:latest`). `pnpm sg deploy` updates the server over SSH and prints the running version, or the last 30 log lines (exit 5) when the app does not come up. You choose where the image is built:
 
 ```sh
 pnpm sg deploy --host "root@box.example -p 2222"                  # ci (default): the server pulls CI's image, nothing compiles there

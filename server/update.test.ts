@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { test } from 'node:test'
+import { openDb } from './core/db'
+import { createUpdates, newer } from './update'
+
+const DAY = 86_400_000
+function setup({ tag = 'v1.3.0', current = '1.2.0', enabled = true, age = DAY, ok = true } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-update-')), calls: string[] = []
+  const state = { tag, ok, now: Date.now() }
+  const get = (async (url: string) => { calls.push(url); return new Response(JSON.stringify({ tag_name: state.tag, published_at: new Date(state.now - age).toISOString() }), { status: state.ok ? 200 : 500 }) }) as unknown as typeof fetch
+  const updates = createUpdates({ db: openDb(':memory:', () => state.now), dir, current, enabled, now: () => state.now, get })
+  const put = (name: string, text = '') => { fs.mkdirSync(path.join(dir, 'update'), { recursive: true }); fs.writeFileSync(path.join(dir, 'update', name), text) }
+  const asked = () => { try { return fs.readFileSync(path.join(dir, 'update/request'), 'utf8').trim() } catch { return null } }
+  return { updates, put, asked, calls, state, dir }
+}
+
+test('newer compares versions by number', () => {
+  assert.deepEqual([['1.10.0', '1.9.9'], ['1.2.0', '1.2.0'], ['1.2.0', '1.2.1'], ['2.0.0', '1.9.0']].map(([a, b]) => newer(a, b)), [true, false, false, true])
+})
+
+test('the newest release is asked for once in six hours; a failed check keeps the last answer', async () => {
+  const { updates, calls, state } = setup()
+  assert.equal((await updates.info()).latest, '1.3.0')
+  await updates.info()
+  assert.equal(calls.length, 1)
+  state.now += 7 * 3_600_000
+  state.ok = false
+  assert.equal((await updates.info()).latest, '1.3.0')
+  await updates.info()
+  assert.equal(calls.length, 2)
+})
+
+test('a release whose image may still be building is not offered, nor a tag that is not a version', async () => {
+  assert.equal((await setup({ age: 60_000 }).updates.info()).latest, null)
+  assert.equal((await setup({ tag: 'v1.3.0; reboot' }).updates.info()).latest, null)
+})
+
+test('an older release than the running version is not offered', async () => {
+  const { updates, put } = setup({ tag: 'v1.1.0' })
+  put('agent')
+  assert.equal((await updates.info()).available, false)
+  assert.ok(await updates.ask('1.1.0'))
+})
+
+test('turned off: nothing is fetched and nothing can be asked for', async () => {
+  const { updates, put, calls, asked } = setup({ enabled: false })
+  put('agent')
+  assert.equal((await updates.info()).latest, null)
+  assert.ok(await updates.ask('1.3.0'))
+  updates.setAuto(true)
+  await updates.tick()
+  assert.deepEqual([calls.length, asked()], [0, null])
+})
+
+test('an update is requested only for the newest version, with the updater running and nothing under way', async () => {
+  const { updates, put, asked } = setup()
+  assert.match((await updates.ask('1.3.0'))!, /not running/)
+  put('agent')
+  assert.ok(await updates.ask('1.2.0'))
+  assert.ok(await updates.ask('9.9.9'))
+  assert.ok(await updates.ask({ version: '1.3.0' }))
+  assert.equal(asked(), null)
+  assert.equal(await updates.ask('1.3.0'), null)
+  assert.equal(asked(), '1.3.0')
+  assert.equal((await updates.info()).last?.state, 'requested')
+  assert.match((await updates.ask('1.3.0'))!, /under way/)
+})
+
+test('automatic updates: off by default, no major versions, no retry of a version that was rolled back', async () => {
+  const minor = setup()
+  minor.put('agent')
+  await minor.updates.tick()
+  assert.equal(minor.asked(), null)
+  minor.updates.setAuto(true)
+  minor.put('status', 'rolledback 1.3.0')
+  await minor.updates.tick()
+  assert.equal(minor.asked(), null)
+  minor.put('status', 'nopull 1.3.0')
+  await minor.updates.tick()
+  assert.equal(minor.asked(), '1.3.0')
+
+  const next = setup({ tag: 'v2.0.0' })
+  next.put('agent')
+  next.updates.setAuto(true)
+  await next.updates.tick()
+  assert.equal(next.asked(), null)
+  assert.equal(await next.updates.ask('2.0.0'), null)
+})
+
+test('an update that never reported back counts as failed', async () => {
+  const { updates, put, state } = setup()
+  put('status', 'updating 1.3.0')
+  assert.equal((await updates.info()).last?.state, 'updating')
+  state.now += 3_600_000
+  assert.equal((await updates.info()).last?.state, 'failed')
+})
+
+test('the updater on the host refuses anything but a newer version', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-updater-')), log = path.join(dir, 'log')
+  fs.writeFileSync(path.join(dir, 'docker'), `#!/bin/sh
+echo "$@" >> ${log}
+case "$*" in *"ps -"*) echo box ;; *"/data/update/request"*) printf %s "$ASKED" ;; *package.json*) echo 1.2.0 ;; esac
+`, { mode: 0o755 })
+  const run = (asked: string) => {
+    fs.writeFileSync(log, '')
+    const r = spawnSync(path.join(import.meta.dirname, '../deploy/update.sh'), [], { env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, ASKED: asked }, encoding: 'utf8' })
+    return { code: r.status, pulled: /pull|stop|tag/.test(fs.readFileSync(log, 'utf8')) }
+  }
+  assert.deepEqual(run(''), { code: 0, pulled: false })
+  for (const bad of ['1.2.0', '1.1.9', 'latest', '1.3.0; touch /tmp/x', '$(id)', '1.3.0\n2.0.0', '../x', '-v']) assert.deepEqual(run(bad), { code: 1, pulled: false }, bad)
+})

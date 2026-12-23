@@ -6,6 +6,7 @@ import { live } from '../live/store'
 import { deploy, webhook } from '../live/demo'
 import { WEB_SDK_VERSION } from '../ext/sdk'
 import { ago } from '../lib/time'
+import { Updates } from './Updates'
 import { estateOf, plantEstate, removeLastEstate } from '../world'
 
 interface Info { version: string; sdk: string; renderer: string; demo: boolean; config: { rev: number; at: number; source: string } | null; plugins: { id: string; version: string; status: 'loaded' | 'failed' }[] }
@@ -56,6 +57,8 @@ export function Settings({ onClose }: { onClose: () => void }) {
             </dl>
           ) : <p className="muted">Loading…</p>}
         </div>
+
+        <Updates />
 
         <div className="group">
           <div className="mono-label">PLUGINS</div>

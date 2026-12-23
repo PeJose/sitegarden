@@ -29,6 +29,8 @@ test('a generated token works as a bearer until it is revoked, and cannot manage
   const bearer = { headers: { authorization: `Bearer ${token}` } }
   expect((await request.get('/api/status', bearer)).status()).toBe(200)
   expect((await request.get('/api/tokens', bearer)).status()).toBe(403)
+  expect((await request.post('/api/update', { ...bearer, data: { version: '9.9.9' } })).status()).toBe(403)
+  expect((await request.put('/api/update', { ...bearer, data: { auto: true } })).status()).toBe(403)
   await s.locator('.irow', { hasText: 'ci' }).getByRole('button', { name: 'Revoke' }).click()
   await s.getByRole('button', { name: 'yes' }).click()
   await expect(s.locator('.irow', { hasText: 'created' })).toHaveCount(0)
