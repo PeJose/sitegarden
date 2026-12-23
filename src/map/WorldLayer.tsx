@@ -5,42 +5,47 @@ import type { Scheme } from '../prefs'
 import { DEFS, twinkleSvg } from '../gen/render'
 import { lightsSvg } from '../gen/buildings'
 import type { WorldData } from '../world'
-import { viewOf, type TileView } from '../lib/view'
+import { levelFor, viewOf, type TileView } from '../lib/view'
 import { extConfig, registry } from '../ext/registry'
 import { flight } from './tiles'
-import { useViewport, viewport } from './viewport'
+import { useSteppedZoom, viewport } from './viewport'
 import { Lantern, March, Wash } from './Fx'
 
 // The baked world (server tiles) sits under the pins and follows the viewport transform. On top of it,
 // everything that depends on live status is drawn from the World JSON: red wash, lit windows, fires, flows, labels.
 // The transform is written straight to the DOM from the viewport store; React only re-renders when the tile level or the visible tile range changes.
 export const WorldLayer = memo(function WorldLayer({ world, scheme, size }: { world: WorldData; scheme: Scheme; size: { w: number; h: number } }) {
-  const paper = useRef<HTMLDivElement>(null), el = useRef<HTMLDivElement>(null)
+  const el = useRef<HTMLDivElement>(null)
   const T = world.tiles.size
   const [view, setView] = useState<TileView>(() => viewOf(viewport.get(), T, size, window.devicePixelRatio))
+  const lvl = useRef(view.level) // the settled level
   useLayoutEffect(() => {
-    let key = ''
+    let key = '', last = viewport.get().zoom, timer = 0
+    const dpr = window.devicePixelRatio
     const apply = ({ x, y, zoom }: { x: number; y: number; zoom: number }) => {
-      const k = 1024 * zoom // the texture repeats every 1024 world units
       el.current!.style.transform = `translate(${x}px, ${y}px) scale(${zoom})`
-      paper.current!.style.backgroundSize = `${k}px`
-      paper.current!.style.backgroundPosition = `${x % k}px ${y % k}px`
-      const v = viewOf({ x, y, zoom }, T, size, window.devicePixelRatio)
+      if (zoom !== last) { // zooming: keep the level (CSS scales the mounted tiles), change it once the zoom has rested for 200 ms
+        last = zoom
+        lvl.current = Math.min(lvl.current, levelFor(zoom, dpr)) // zooming out drops the level at once (fewer, lighter tiles; the sharper ones stay mounted), only going up waits
+        clearTimeout(timer)
+        timer = window.setTimeout(() => { lvl.current = levelFor(zoom, dpr); apply(viewport.get()) }, 200)
+      }
+      const v = viewOf({ x, y, zoom }, T, size, dpr, lvl.current)
       const kk = `${v.level}/${v.c0}/${v.c1}/${v.r0}/${v.r1}`
       if (kk !== key && !flight.active) { key = kk; setView(v) } // mid-flight the mounted tiles stay as they are; landing calls apply again
     }
     apply(viewport.get())
-    const land = () => apply(viewport.get())
+    const land = () => { lvl.current = levelFor(viewport.get().zoom, dpr); apply(viewport.get()) } // landing: the preloaded destination level at once
     flight.onEnd.add(land)
     const off = viewport.subscribe(apply)
-    return () => { off(); flight.onEnd.delete(land) }
+    return () => { clearTimeout(timer); off(); flight.onEnd.delete(land) }
   }, [T, size])
   const tex = world.textures?.[scheme]?.[view.level]
   return (
     <>
-    {/* paper under everything, one screen big: the texture is a tile's own base, so it continues seamlessly under the tiles */}
-    <div className="paper" ref={paper} style={{ backgroundImage: `url(/a/${tex})` }} />
     <div className="world" ref={el}>
+      {/* paper under everything, in world units (repeats every 1024): the pan only moves the layer, nothing repaints. The texture is a tile's own base, so it continues seamlessly under the tiles */}
+      <div className="paper" style={{ backgroundImage: `url(/a/${tex})` }} />
       {registry.resolve('map', 'layers', extConfig.extensions).map((l) => <Fragment key={l.id}>{l.render({ world, scheme, view })}</Fragment>)}
     </div>
     </>
@@ -74,7 +79,7 @@ export const Live = memo(function Live({ world, scheme }: { world: WorldData; sc
 
 // Estate names and path labels follow the viewport: their on-screen size stays between a minimum and a maximum. Estate names always show; path labels fade out when zoomed so far out they would only overlap.
 export function Labels({ world }: { world: WorldData }) {
-  const zoom = useViewport((v) => v.zoom) // task 2.4 steps this
+  const zoom = useSteppedZoom() // stepped while zooming, exact at rest
   const { bounds: b } = world
   const px = (natural: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, natural * zoom)) / zoom
   const fr = Math.min(px(11.5, 9.5, 13.5), 11.5 * 1.35) /* never wider than the room the generator reserved */, fe = px(13, 11, 17)
