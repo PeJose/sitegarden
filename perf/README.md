@@ -40,6 +40,6 @@ Scenarios: `light`, `night` (animated scene, 10 s idle), `light-still`, `night-s
 2. Here: `pnpm build`, the API on :8787 with its tiles rendered, and `pnpm preview`.
 3. `pnpm phone --label my-change`. The phone reaches the preview through `adb reverse`, so no VPN or login is needed.
 
-It opens its own tab and runs `pan`, `pinch-in`, `pinch-out` and `buttons` with touch gestures made by the browser itself. Per gesture: frame time `p50`, `p95`, `max` in ms, `slow` (frames over 20 ms), `draws`, `blank` (draws with a visible cell that had no decoded tile) and `renders` (map component renders). Budget: `p95` at most 20 ms and `blank` 0, otherwise exit 1. `renders` has no budget until `gesture-zero-work` lands. Results are appended to `results.md`.
+It opens its own tab and runs `pan`, `pinch-in`, `pinch-out` and `buttons` with touch gestures made by the browser itself. Per gesture: frame time `p50`, `p95`, `max` in ms, `slow` (frames over 20 ms), `draws`, `blank` (draws with a visible cell that had no decoded tile) and `renders` (map component renders). Budget: `p95` at most 20 ms and `blank` 0, otherwise exit 1. `renders` should be 0 for `pan`, `pinch-in` and `pinch-out`; it is printed, the e2e tests enforce it. Results are appended to `results.md`.
 
 Options: `--url`, `--only pan,pinch-in`, `--label`. `--cdp <port>` runs against a desktop Chromium started with `--remote-debugging-port`, to test the script; it says nothing about a phone and is not logged.

@@ -1,15 +1,6 @@
 # Tasks
 
-## 1. Labels in tiles
-
-- [ ] 1.1 Fonts on the server renderer (D2). Verify: one tile with text renders identically on the dev box and in Docker.
-- [ ] 1.2 `labelsSvg` per level and theme, composited into tiles and the preview; `RENDERER = 'r9'`; client `Labels` removed (D1, D3). Verify: unit tests for per-level sizes and visibility; screenshots light/night at three zooms.
-
-## 2. Zero work during gestures
-
-- [ ] 2.1 Engine computes visible/wanted/missing cells and the settled level; `/api/want` from the engine (D4). Verify: unit tests; existing e2e.
-- [ ] 2.2 Pins/chips layer scales with the map during a gesture and settles after 200 ms; no Preact render during pan or pinch (D4, D5). Verify: e2e render-count test; headless phone harness numbers.
-
-## 3. Close-out
-
-- [ ] 3.1 `docs/rendering.md`, CHANGELOG 0.12.0 (note the one-time full re-render), `package.json` 0.12.0. Verify: `pnpm test`, `pnpm build`, `pnpm lint`, `pnpm e2e`.
+- [x] 1.1 Tile tracking and feed outside Preact (D2). Verify: unit tests for the tracker, existing e2e.
+- [x] 1.2 Labels, pins and chips settle once after rest (D3). Verify: e2e counts 0 renders during a pan and a zoom; screenshots at rest match the previous version.
+- [x] 1.3 `docs/rendering.md`, changelog, version.
+- [ ] 1.4 `pnpm phone` on the real phone, before and after, logged in `perf/results.md`; the owner judges how pins and names look while pinching.

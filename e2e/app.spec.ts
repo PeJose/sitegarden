@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
 
-declare global { interface Window { __sgTiles?: { drawn: number } } }
+declare global { interface Window { __sgTiles?: { drawn: number }; __sgRenders?: number } }
 
 const pins = (p: import('@playwright/test').Page) => p.getByRole('img', { name: /^(acme\/fernhill|fernhill\.example|copperleaf\.example): / })
 
@@ -77,4 +77,30 @@ test('the tile canvas draws tiles, and zooming in and out never leaves the pane 
   expect(alpha.length).toBeGreaterThan(20)
   expect(alpha.filter((a) => a !== 255)).toEqual([])
   expect(bad).toEqual([])
+})
+
+test('a pan and a zoom render no map component until the zoom has rested', async ({ page }) => {
+  await page.goto('/?still=1')
+  await expect.poll(() => page.evaluate(() => window.__sgTiles?.drawn ?? 0), { timeout: 60_000 }).toBeGreaterThan(0)
+  await page.waitForTimeout(500)
+  const renders = () => page.evaluate(() => window.__sgRenders!)
+  const transform = () => page.locator('.pane .viewport').evaluate((el) => el.style.transform)
+  const [before, start] = [await renders(), await transform()]
+  await page.mouse.move(1000, 450)
+  await page.mouse.down()
+  for (let i = 1; i <= 40; i++) { await page.mouse.move(1000 - i * 12, 450 + (i % 20) * 8); await page.waitForTimeout(16) }
+  await page.mouse.up()
+  expect(await transform()).not.toBe(start)
+  expect(await renders()).toBe(before)
+
+  const wheels = await page.evaluate(async () => {
+    const pane = document.querySelector('.pane')!, first = window.__sgRenders!
+    for (let i = 0; i < 40; i++) {
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: i < 20 ? -60 : 40, clientX: 1000, clientY: 450, bubbles: true, cancelable: true }))
+      await new Promise(requestAnimationFrame)
+    }
+    return window.__sgRenders! - first
+  })
+  expect(wheels).toBe(0)
+  await expect.poll(renders).toBeGreaterThan(before)
 })

@@ -6,7 +6,7 @@ import { WorldLayer } from './WorldLayer'
 import { endFlight, preloadTiles, startFlight } from './tiles'
 import { PinNode } from './PinNode'
 import { countRender } from './renders'
-import { bindPane, frames, place, toWorld, useSteppedZoom, viewport, type Limits } from './viewport'
+import { bindPane, frames, place, toWorld, useSettledZoom, viewport, type Limits } from './viewport'
 
 // Centre a world point in the part of the map the hero does not cover.
 const mapSize = { w: 1440, h: 900, collapsed: false } // kept current by MapView
@@ -50,7 +50,7 @@ export function MapView({ world, scheme, size, collapsed, onSelect }: { world: W
   const moved = useRef(false)
   const glide = useRef({ to: { x: 0, y: 0, zoom: 1 }, until: 0 })
   useState(() => viewport.set(initialViewport(size.w, size.h, world, collapsed))) // framed before the first render, so no tile is mounted for another view
-  const zoom = useSteppedZoom() // stepped while zooming, exact at rest
+  const zoom = useSettledZoom()
   const pane = useRef<HTMLDivElement>(null), vp = useRef<HTMLDivElement>(null)
   const select = useRef(onSelect)
   useEffect(() => { select.current = onSelect })
