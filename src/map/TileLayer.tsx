@@ -3,71 +3,97 @@ import type { Scheme } from '../prefs'
 import type { TileView } from '../lib/view'
 import type { WorldData } from '../world'
 import { ensure, has } from '../engine/bitmaps'
-import { createEngine, type Engine } from '../engine/engine'
+import { createEngine } from '../engine/engine'
 import { tileLayer } from '../engine/tiles'
-import { needs, nameAt as tileName, srcOf, wantOf } from './tiles'
-import { frames } from './viewport'
+import { flight, needs, nameAt, srcOf, wantOf } from './tiles'
+import { countRender } from './renders'
+import { createTracker, type Tracker } from './track'
+import { frames, viewport } from './viewport'
 
 // Where the canvas goes: WorldLayer's host under the scaled world layer (the canvas is not scaled by CSS, it draws the viewport itself).
 export const TilesHost = createContext<HTMLElement | null>(null)
 
-// Thin wrapper: the canvas engine draws the tiles (src/engine); this mounts it, feeds it world, theme and level, and tells the server what is missing.
-export function TileLayer({ world, scheme, view }: { world: WorldData; scheme: Scheme; view: TileView }) {
+const WANT_MS = 150, WARM_MS = 1500
+interface Scene { world: WorldData; scheme: Scheme }
+
+function createFeed(layer: () => ReturnType<typeof tileLayer> | undefined) {
+  let scene: Scene | null = null, view: TileView | null = null
+  let firstWave: string[] | null = null, visible = false
+  let missingKey = '', warmLevel = -1
+  let wantTimer: ReturnType<typeof setTimeout> | undefined, warmTimer: ReturnType<typeof setTimeout> | undefined
+
+  const markVisible = () => {
+    if (visible || !firstWave?.every(has)) return
+    visible = true
+    performance.mark('tiles-visible')
+  }
+  const reportMissing = (scheme: Scheme, missing: [number, number, number][]) => {
+    const key = missing.length ? `${scheme}:${missing.join(';')}` : ''
+    if (key === missingKey) return
+    missingKey = key
+    clearTimeout(wantTimer)
+    if (key) wantTimer = setTimeout(() => void fetch('/api/want', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ theme: scheme, tiles: missing }) }).catch(() => {}), WANT_MS)
+  }
+  const warmOtherTheme = () => {
+    if (!scene || !view) return
+    const { world, scheme } = scene, other = scheme === 'light' ? 'night' : 'light'
+    for (const tile of wantOf(world, scheme, view).want.filter((t) => t.z === view!.level)) {
+      const name = nameAt(world.tiles, other, tile.z, tile.x, tile.y)
+      if (name) ensure(srcOf(name))
+    }
+    if (world.previews[other]) ensure(srcOf(world.previews[other]!))
+  }
+  const show = (next: TileView) => {
+    if (!scene) return
+    const { world, scheme } = scene, { want, missing } = wantOf(world, scheme, next)
+    view = next
+    layer()?.set({ world, scheme, level: next.level })
+    frames.again()
+    if (!firstWave) {
+      const T = world.tiles.size, m = T / 2, [x0, y0, x1, y1] = next.rect
+      firstWave = want.filter((t) => t.z === 1 && t.x * T < x1 - m && (t.x + 1) * T > x0 + m && t.y * T < y1 - m && (t.y + 1) * T > y0 + m).map((t) => t.src)
+    }
+    for (const src of needs(world, scheme, next)) ensure(src)?.then(() => { frames.again(); markVisible() })
+    markVisible()
+    reportMissing(scheme, missing)
+    if (next.level !== warmLevel) { warmLevel = next.level; clearTimeout(warmTimer); warmTimer = setTimeout(warmOtherTheme, WARM_MS) }
+  }
+  return {
+    show,
+    setScene(next: Scene) { scene = next; warmLevel = -1 },
+    destroy() { clearTimeout(wantTimer); clearTimeout(warmTimer); missingKey = '' },
+  }
+}
+
+export function TileLayer({ world, scheme, size }: { world: WorldData; scheme: Scheme; size: { w: number; h: number } }) {
+  countRender()
   const host = useContext(TilesHost)
-  const [cv, setCv] = useState<HTMLCanvasElement | null>(null)
+  const [canvas, setCanvas] = useState<HTMLCanvasElement | null>(null)
   const [soft, setSoft] = useState(false) // a WebGL context that never came back: a fresh canvas drawn with 2D
-  const eng = useRef<{ engine: Engine; layer: ReturnType<typeof tileLayer> }>()
-  const reported = useRef(false)
-  const { tiles } = world
-  const T = tiles.size
-  const { level } = view // level 0 is the preview's source, never fetched
-  const nameAt = (theme: Scheme, z: number, x: number, y: number) => tileName(tiles, theme, z, x, y)
-
-  const m = T / 2, [rx0, ry0, rx1, ry1] = view.rect
-  const { want, missing } = wantOf(world, scheme, view)
-  const firstWave = useRef<string[] | null>(null)
-  firstWave.current ??= want.filter((t) => t.z === 1 && t.x * T < rx1 - m && (t.x + 1) * T > rx0 + m && t.y * T < ry1 - m && (t.y + 1) * T > ry0 + m).map((t) => t.src)
+  const layer = useRef<ReturnType<typeof tileLayer>>()
+  const feed = useRef<ReturnType<typeof createFeed>>()
+  const tracker = useRef<Tracker>()
 
   useEffect(() => {
-    if (!cv) return
-    const engine = createEngine(cv, frames, { gl: !soft, onLost: () => setSoft(true) }), layer = tileLayer()
-    engine.addLayer(layer)
-    eng.current = { engine, layer }
-    return () => { engine.destroy(); eng.current = undefined }
-  }, [cv, soft])
-  useEffect(() => { eng.current?.layer.set({ world, scheme, level }); eng.current?.engine.invalidate() }, [cv, world, scheme, level])
-
-  // decode what the view draws from; each arrival redraws, and the first wave being drawn is the "tiles visible" mark
-  const need = needs(world, scheme, view), needKey = need.join(';')
+    const tiles = createFeed(() => layer.current)
+    const track = createTracker(viewport.get, () => flight.active, tiles.show)
+    feed.current = tiles
+    tracker.current = track
+    flight.onEnd.add(track.settle)
+    const off = frames.onFrame(track.follow)
+    return () => { off(); flight.onEnd.delete(track.settle); track.destroy(); tiles.destroy() }
+  }, [])
   useEffect(() => {
-    const wave = () => { if (!reported.current && firstWave.current!.every(has)) { reported.current = true; performance.mark('tiles-visible') } }
-    for (const src of need) ensure(src)?.then(() => { eng.current?.engine.invalidate(); wave() })
-    wave()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [needKey, cv])
-
-  // tell the server which tiles we are waiting for: they jump its queue, and the release event brings them
-  const missKey = missing.join(';')
+    if (!canvas) return
+    const engine = createEngine(canvas, frames, { gl: !soft, onLost: () => setSoft(true) })
+    layer.current = tileLayer()
+    engine.addLayer(layer.current)
+    return () => { engine.destroy(); layer.current = undefined }
+  }, [canvas, soft])
   useEffect(() => {
-    if (!missKey) return
-    const id = setTimeout(() => void fetch('/api/want', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ theme: scheme, tiles: missing }) }).catch(() => {}), 150)
-    return () => clearTimeout(id)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [missKey, scheme])
+    feed.current!.setScene({ world, scheme })
+    feed.current!.show(tracker.current!.setPane({ tile: world.tiles.size, size, dpr: window.devicePixelRatio }))
+  }, [canvas, soft, world, scheme, size])
 
-  // warm the other theme's visible tiles once idle, so the theme switch is instant
-  const other = scheme === 'light' ? 'night' : 'light'
-  useEffect(() => {
-    const id = setTimeout(() => {
-      for (const t of want.filter((t) => t.z === level)) {
-        const n = nameAt(other, t.z, t.x, t.y)
-        if (n) ensure(srcOf(n))
-      }
-      if (world.previews[other]) ensure(srcOf(world.previews[other]!))
-    }, 1500)
-    return () => clearTimeout(id)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scheme, world, level])
-
-  return host ? createPortal(<canvas key={String(soft)} ref={setCv} className="tiles" aria-hidden="true" />, host) : null
+  return host ? createPortal(<canvas key={String(soft)} ref={setCanvas} className="tiles" aria-hidden="true" />, host) : null
 }

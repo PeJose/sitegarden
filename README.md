@@ -183,6 +183,7 @@ pnpm lint       # oxlint
 pnpm build      # type-check and production build
 pnpm sg schema  # regenerate schema.json after adding a plugin
 pnpm perf       # performance measurements, see perf/README.md
+pnpm phone      # map gestures on a real Android phone over adb, see perf/README.md
 ```
 
 How rendering works is described in [docs/rendering.md](docs/rendering.md).

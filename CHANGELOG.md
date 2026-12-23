@@ -3,6 +3,16 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.0.2] - 2026-12-23
+
+### Changed
+- Panning and zooming no longer render or lay out anything on the page: estate and road names, pins and chips scale with the map while the zoom moves and take their exact size once, 200 ms after it rests. The visible tiles are tracked outside the components. On an emulated phone renders during a pinch go from about 40 to 0 and its main-thread time drops by about a fifth. A new map release from the server, such as tiles still being rendered after an update, does still render the map when it arrives.
+
+## [1.0.1] - 2026-12-23
+
+### Added
+- `pnpm phone`: measures pan, pinch and button zoom on a real Android phone over adb (frame time p95, frames with blank tiles, component renders per gesture) and fails when over budget. See `perf/README.md`. No change to the app itself.
+
 ## [1.0.0] - 2026-11-29
 
 M1 "Seed" is complete: the first release meant to run for real.

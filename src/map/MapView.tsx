@@ -5,7 +5,8 @@ import type { WorldData } from '../world'
 import { WorldLayer } from './WorldLayer'
 import { endFlight, preloadTiles, startFlight } from './tiles'
 import { PinNode } from './PinNode'
-import { bindPane, frames, place, toWorld, useSteppedZoom, viewport, type Limits } from './viewport'
+import { countRender } from './renders'
+import { bindPane, frames, place, toWorld, useSettledZoom, viewport, type Limits } from './viewport'
 
 // Centre a world point in the part of the map the hero does not cover.
 const mapSize = { w: 1440, h: 900, collapsed: false } // kept current by MapView
@@ -34,6 +35,7 @@ export function zoomBy(factor: number) {
 }
 
 export function MapView({ world, scheme, size, collapsed, onSelect }: { world: WorldData; scheme: Scheme; size: { w: number; h: number }; collapsed: boolean; onSelect: (id: string | null) => void }) {
+  countRender()
   const pins = useMemo(() => world.estates.flatMap((e) => Object.entries(e.pins).map(([id, p]) => (
     <div key={id} className="pinbox" data-pin={id} tabIndex={0} style={{ transform: `translate(${p[0] - 17}px, ${p[1] - 17}px)` }}>
       <PinNode id={id} data={{ chip: e.chips[id], pin: p }} />
@@ -48,7 +50,7 @@ export function MapView({ world, scheme, size, collapsed, onSelect }: { world: W
   const moved = useRef(false)
   const glide = useRef({ to: { x: 0, y: 0, zoom: 1 }, until: 0 })
   useState(() => viewport.set(initialViewport(size.w, size.h, world, collapsed))) // framed before the first render, so no tile is mounted for another view
-  const zoom = useSteppedZoom() // stepped while zooming, exact at rest
+  const zoom = useSettledZoom()
   const pane = useRef<HTMLDivElement>(null), vp = useRef<HTMLDivElement>(null)
   const select = useRef(onSelect)
   useEffect(() => { select.current = onSelect })
