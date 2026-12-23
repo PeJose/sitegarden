@@ -10,12 +10,11 @@ import { nodes } from '../mock/data'
 import { useMemo } from 'react'
 import type { Estate } from '../gen/types'
 import { extConfig, registry } from '../ext/registry'
+import { CommandBar } from './CommandBar'
 import { Dot, colorOf } from './Dots'
+import { chev, logo } from './icons'
+import { MenuSheet } from './MenuSheet'
 import type { Status } from '../mock/types'
-
-const chev = (left: boolean) => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={left ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7'} /></svg>
-
-const logo = <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><circle cx="11" cy="13" r="8" fill="#94A86C" opacity="0.9"/><circle cx="19" cy="11" r="7" fill="#62784A" opacity="0.9"/><circle cx="16" cy="18" r="7" fill="#AFBD84" opacity="0.85"/><path d="M15 21v7" stroke="var(--logo-stem)" strokeWidth="1.6" strokeLinecap="round"/></svg>
 
 // What stays on screen when the panel is hidden: the logo and how many things need a look.
 function HeroTab({ onToggle }: { onToggle: () => void }) {
@@ -32,21 +31,16 @@ function HeroTab({ onToggle }: { onToggle: () => void }) {
   )
 }
 
-export function Hero({ onPanel, onSettings, say, collapsed, onToggle }: { onPanel: (tabId: string) => void; onSettings: () => void; say: (m: string) => void; collapsed: boolean; onToggle: () => void }) {
+export function Hero({ onPanel, onSettings, say, collapsed, onToggle, phone, menu, setMenu }: { onPanel: (tabId: string) => void; onSettings: () => void; say: (m: string) => void; collapsed: boolean; onToggle: () => void; phone: boolean; menu: boolean; setMenu: (open: boolean) => void }) {
   const st = useEngine((s) => s)
   const now = useNow(15000)
   const sum = summarize(st, now)
-  const fly = (id: string) => { const e = estateOf(id); if (e) flyTo(e.cx, e.cy, Math.max(viewport.get().zoom, 1.3)) }
+  const fly = (id: string) => { const e = estateOf(id); if (e) flyTo(e.cx, e.cy, Math.max(viewport.get().zoom, 1.3)); setMenu(false) }
   const warm = (id: string) => { const e = estateOf(id); if (e) preloadFly(e.cx, e.cy, Math.max(viewport.get().zoom, 1.3)) } // hover or focus: the tiles are ready when it is clicked
   useWorld()
   const redeploy = sum.first && edges.find((e) => e.type === 'deploy' && nodeById(e.from)?.group === sum.first!.group)
-  return (
+  const body = (
     <>
-    <section className="hero" inert={collapsed}>
-      <div className="brand">
-        {logo}
-        <span>sitegarden</span>
-      </div>
       <div className="eyebrow">YOUR ATLAS · {sum.estates.length} {sum.estates.length === 1 ? 'ESTATE' : 'ESTATES'}</div>
       <h1>{sum.headline}</h1>
       <p className="lede">
@@ -86,6 +80,17 @@ export function Hero({ onPanel, onSettings, say, collapsed, onToggle }: { onPane
           <button onClick={onSettings}>Settings →</button>
         </div>
       </nav>
+    </>
+  )
+  if (phone) return <MenuSheet open={menu} setOpen={setMenu} title={sum.headline}><CommandBar say={say} />{body}</MenuSheet>
+  return (
+    <>
+    <section className="hero" inert={collapsed}>
+      <div className="brand">
+        {logo}
+        <span>sitegarden</span>
+      </div>
+      {body}
     </section>
     <button className="hero-handle" onClick={onToggle} aria-label="Hide the menu" aria-expanded={!collapsed} aria-keyshortcuts="[" title="Hide the menu ([)" inert={collapsed}>{chev(true)}</button>
     {collapsed && <HeroTab onToggle={onToggle} />}

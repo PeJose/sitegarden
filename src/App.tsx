@@ -38,6 +38,8 @@ function Fun({ scheme, style, toggleScheme, setStyle, world }: ReturnType<typeof
   const app = useRef<HTMLDivElement>(null)
   const [hidden, setHidden] = useState(() => { try { return localStorage.getItem('sitegarden-hero') === 'hidden' } catch { return false } })
   const collapsed = hidden && (size?.w ?? 1440) >= 760 // the stacked mobile hero covers nothing
+  const phone = (size?.w ?? 1440) < 760
+  const [menu, setMenu] = useState(false)
   const toggle = () => setHidden((h) => { try { localStorage.setItem('sitegarden-hero', h ? 'open' : 'hidden') } catch { /* private mode */ } return !h })
   const toggleRef = useRef(toggle)
   toggleRef.current = toggle
@@ -72,6 +74,7 @@ function Fun({ scheme, style, toggleScheme, setStyle, world }: ReturnType<typeof
       if (e.key !== 'Escape') return
       if (location.pathname === '/settings') return closeSettings()
       if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur()
+      setMenu(false)
       setPanel((p) => { if (!p) setSelected(null); return null })
     }
     addEventListener('keydown', onKey)
@@ -88,14 +91,14 @@ function Fun({ scheme, style, toggleScheme, setStyle, world }: ReturnType<typeof
   return (
     <div className={`app${collapsed ? ' collapsed' : ''}`} ref={app} style={{ '--inset': `${heroInset(size?.w ?? 1440, collapsed)}px` } as CSSProperties}>
       <HeroSmear scheme={scheme} seed={world.seed} appRef={app} />
-      <Hero onPanel={setPanel} onSettings={openSettings} say={say} collapsed={collapsed} onToggle={toggle} />
+      <Hero onPanel={(id) => { setMenu(false); setPanel(id) }} onSettings={() => { setMenu(false); openSettings() }} say={say} collapsed={collapsed} onToggle={toggle} phone={phone} menu={menu} setMenu={setMenu} />
       <div className="mapbox" ref={box}>
         {size && <MapView world={world} scheme={scheme} size={size} collapsed={collapsed} onSelect={(id) => { setSelected(id); setPanel(null) }} />}
         <StatusStrip onPick={pickFromPanel} />
         {selected && nodeById(selected) && <Anchored key={selected} id={selected} boxW={size?.w ?? 1440} />}
         {panel && registry.resolve('sidepanel', 'tabs', extConfig.extensions).find((t) => t.id === panel)?.render({ onClose: () => setPanel(null), onPick: pickFromPanel })}
         {toast && <div className="toast" role="status">{toast}</div>}
-        <CommandBar say={say} />
+        {!phone && <CommandBar say={say} />}
         <Controls scheme={scheme} style={style} toggleScheme={toggleScheme} setStyle={setStyle}  />
       </div>
       {settings && <Settings onClose={closeSettings} />}

@@ -3,6 +3,14 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2026-12-23
+
+### Changed
+- On phones the map fills the screen and the menu is a sheet at the bottom: closed it shows the headline, a tap or a swipe opens it. The command bar moved into the menu. Desktop is unchanged.
+
+### Fixed
+- On touch screens, tapping the status dots opens the list of problems; it used to close again at once.
+
 ## [1.0.2] - 2026-12-23
 
 ### Changed
