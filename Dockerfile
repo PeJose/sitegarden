@@ -20,7 +20,8 @@ COPY sitegarden.yaml ./
 COPY --from=build /app/dist ./dist
 RUN mkdir /data && chown node:node /data
 USER node
-ENV HOST=127.0.0.1 SITEGARDEN_DATA=/data PORT=8787 UV_THREADPOOL_SIZE=16
+# glibc keeps one malloc arena per thread; under sharp they fragment and freed memory never goes back to the OS
+ENV MALLOC_ARENA_MAX=2 HOST=127.0.0.1 SITEGARDEN_DATA=/data PORT=8787 UV_THREADPOOL_SIZE=16
 VOLUME /data
 EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s CMD ["node","-e","fetch('http://127.0.0.1:8787/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]

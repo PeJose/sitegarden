@@ -98,7 +98,7 @@ export async function renderTiles(plan: Plan, tiles: TileSpec[], progress: (done
   started.clear(); quads.clear()
   const todo = [...tiles]
   let done = 0
-  await Promise.all(Array.from({ length: cores * 2 }, async () => { for (let t = todo.shift(); t; t = todo.shift()) { await renderTile(plan, t, 0); progress(++done, tiles.length) } }))
+  try { await Promise.all(Array.from({ length: cores * 2 }, async () => { for (let t = todo.shift(); t; t = todo.shift()) { await renderTile(plan, t, 0); progress(++done, tiles.length) } })) } finally { started.clear(); quads.clear() }
 }
 
 export interface Summary { rendered: Record<string, number>; tiles: number; ms: number; first: number | null; aborted: boolean }
@@ -150,7 +150,7 @@ export async function apply(log: (m: string) => void = () => {}, stale: () => bo
       kick()
     }
   }
-  await Promise.all(Array.from({ length: cores * 2 }, worker))
+  try { await Promise.all(Array.from({ length: cores * 2 }, worker)) } finally { started.clear(); quads.clear() } // the raw quadrants are 10+ MB each: do not keep them until the next apply
   if (timer) clearTimeout(timer)
   if (stale()) sum.aborted = true
   for (const theme of THEMES) if (!has(plan.previews[theme]) && !sum.aborted) await preview(plan, theme)
