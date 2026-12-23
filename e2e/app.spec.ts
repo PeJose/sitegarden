@@ -105,3 +105,78 @@ test('a pan and a zoom render no map component until the zoom has rested', async
   expect(wheels).toBe(0)
   await expect.poll(renders).toBeGreaterThan(before)
 })
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+  const menu = (page: import('@playwright/test').Page) => page.getByRole('region', { name: 'Menu' })
+  const top = async (page: import('@playwright/test').Page) => Math.round((await menu(page).boundingBox())!.y)
+
+  const resting = async (page: import('@playwright/test').Page) => {
+    await menu(page).evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
+    return top(page)
+  }
+
+  test('the map fills the screen and the menu opens from the bottom by tap, swipe, scrim and Esc', async ({ page }) => {
+    await page.goto('/')
+    const show = page.getByRole('button', { name: 'Show the menu' }), hide = page.getByRole('button', { name: 'Hide the menu' })
+    await expect(show).toBeVisible()
+    expect(await page.locator('.pane').boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 844 })
+    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(844)
+    await expect.poll(() => top(page)).toBe(780)
+
+    await show.tap()
+    await expect(hide).toHaveAttribute('aria-expanded', 'true')
+    await expect.poll(() => top(page)).toBeLessThan(300)
+    await page.touchscreen.tap(195, 20)
+    await expect.poll(() => top(page)).toBe(780)
+
+    const swipe = async (from: number, to: number) => {
+      const cdp = await page.context().newCDPSession(page)
+      const at = (y: number) => [{ x: 195, y }]
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(from) })
+      for (let i = 1; i <= 8; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(from + (to - from) * i / 8) })
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    }
+    await swipe(815, 500)
+    await expect(hide).toBeVisible()
+    await expect.poll(() => top(page)).toBeLessThan(300)
+    const opened = await resting(page)
+    await swipe(opened + 30, opened + 50)
+    await expect.poll(() => top(page)).toBe(opened)
+    await swipe(opened + 30, opened + 300)
+    await expect(show).toBeVisible()
+    await expect.poll(() => top(page)).toBe(780)
+
+    await show.focus()
+    await page.keyboard.press('Enter')
+    await expect(hide).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(show).toBeVisible()
+  })
+
+  test('picking an estate or a list closes the menu, and node details cover it', async ({ page }) => {
+    await page.goto('/')
+    const show = page.getByRole('button', { name: 'Show the menu' })
+    await show.tap()
+    await menu(page).getByRole('button', { name: /^copperleaf/ }).tap()
+    await expect(show).toBeVisible()
+    await show.tap()
+    await menu(page).getByRole('button', { name: 'All services →' }).tap()
+    const list = page.getByRole('region', { name: 'All services' })
+    await list.getByRole('button', { name: /fernhill\.example/ }).tap()
+    await expect(show).toBeVisible()
+    await page.getByRole('complementary', { name: 'fernhill.example details' }).getByRole('button', { name: 'Check now' }).tap()
+  })
+
+  test('tapping the status dots opens the list of problems, a row opens its node', async ({ page }) => {
+    await page.route('**/api/status', async (route) => {
+      const body = await (await route.fetch()).json()
+      for (const [id, node] of Object.entries<{ status: string }>(body.nodes)) node.status = id === 'copperleaf-site' ? 'down' : 'ok'
+      await route.fulfill({ json: body })
+    })
+    await page.goto('/?still=1')
+    await page.getByRole('button', { name: '1 need attention' }).tap()
+    await page.getByRole('menuitem', { name: /copperleaf\.example/ }).tap()
+    await expect(page.getByRole('complementary', { name: 'copperleaf.example details' })).toBeVisible()
+  })
+})

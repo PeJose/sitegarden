@@ -1,0 +1,3 @@
+export const chev = (left: boolean) => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={left ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7'} /></svg>
+
+export const logo = <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><circle cx="11" cy="13" r="8" fill="#94A86C" opacity="0.9"/><circle cx="19" cy="11" r="7" fill="#62784A" opacity="0.9"/><circle cx="16" cy="18" r="7" fill="#AFBD84" opacity="0.85"/><path d="M15 21v7" stroke="var(--logo-stem)" strokeWidth="1.6" strokeLinecap="round"/></svg>
