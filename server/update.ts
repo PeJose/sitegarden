@@ -7,8 +7,8 @@ import { writeAtomic } from './store'
 const RELEASE = 'https://github.com/PeJose/sitegarden/releases/latest'
 const TOKEN = 'https://ghcr.io/token?scope=repository:pejose/sitegarden:pull'
 const MANIFEST = 'https://ghcr.io/v2/pejose/sitegarden/manifests/'
-const MINUTE = 60_000, HOUR = 60 * MINUTE
-const CHECK_EVERY = 6 * HOUR, RETRY_AFTER = 10 * MINUTE, AGENT_SILENT = 5 * MINUTE, STUCK = 40 * MINUTE
+const MINUTE = 60_000
+const CHECK_EVERY = 30 * MINUTE, RETRY_AFTER = 10 * MINUTE, BY_HAND = 30_000, AGENT_SILENT = 5 * MINUTE, STUCK = 40 * MINUTE
 const VERSION = /^\d+\.\d+\.\d+$/
 
 export const newer = (a: string, b: string) => {
@@ -18,13 +18,13 @@ export const newer = (a: string, b: string) => {
 const major = (v: string) => v.split('.')[0]
 
 export type UpdateState = 'requested' | 'updating' | 'done' | 'rolledback' | 'nopull' | 'failed'
-export interface UpdateInfo { enabled: boolean; current: string; latest: string | null; available: boolean; auto: boolean; agent: boolean; last: { state: UpdateState; version: string; at: number } | null }
+export interface UpdateInfo { enabled: boolean; current: string; latest: string | null; checkedAt: number | null; failed: boolean; available: boolean; auto: boolean; agent: boolean; last: { state: UpdateState; version: string; at: number } | null }
 interface Deps { db: Db; dir: string; current: string; enabled: boolean; now?: () => number; get?: typeof fetch }
 
 export function createUpdates({ db, dir, current, enabled, now = Date.now, get = fetch }: Deps) {
   const file = (name: string) => path.join(dir, 'update', name)
   const read = (name: string) => { try { return { text: fs.readFileSync(file(name), 'utf8').trim(), at: fs.statSync(file(name)).mtimeMs } } catch { return null } }
-  let failedAt = 0
+  let askedAt = 0, failed = false, running: Promise<void> | null = null
 
   async function hasImage(version: string) {
     const signal = AbortSignal.timeout(5000)
@@ -32,21 +32,27 @@ export function createUpdates({ db, dir, current, enabled, now = Date.now, get =
     const Accept = 'application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json'
     return (await get(MANIFEST + version, { method: 'HEAD', headers: { Authorization: `Bearer ${token}`, Accept }, signal })).ok
   }
-  async function latest(): Promise<string | null> {
-    const known = db.cacheGet('update.latest'), version = (known?.value as string | undefined) ?? null
-    if (known && now() - known.fetched_at < CHECK_EVERY || now() - failedAt < RETRY_AFTER) return version
+  const known = () => db.cacheGet('update.latest')
+  async function check() {
+    askedAt = now()
     try {
       const res = await get(RELEASE, { redirect: 'manual', signal: AbortSignal.timeout(5000) })
       const found = res.headers.get('location')?.split('/releases/tag/v')[1] ?? ''
       if (!VERSION.test(found)) throw new Error(`no release in the answer (HTTP ${res.status})`)
       if (newer(found, current) && !await hasImage(found)) throw new Error(`the image of ${found} is not published yet`)
       db.cacheSet('update.latest', found)
-      return found
+      failed = false
     } catch (e) {
-      failedAt = now()
+      failed = true
       log.warn(`[update] could not check for a new version: ${(e as Error).message}`)
-      return version
     }
+  }
+  // Whoever asks while a check runs waits for that one.
+  async function latest(byHand = false): Promise<string | null> {
+    const last = known()
+    const due = byHand ? now() - Math.max(askedAt, last?.fetched_at ?? 0) >= BY_HAND : failed ? now() - askedAt >= RETRY_AFTER : !last || now() - last.fetched_at >= CHECK_EVERY
+    if (running || due) await (running ??= check().finally(() => { running = null }))
+    return (known()?.value as string | undefined) ?? null
   }
   const settings = db.kv('core')
   const auto = () => settings.get('update.auto') === true
@@ -68,15 +74,17 @@ export function createUpdates({ db, dir, current, enabled, now = Date.now, get =
   return {
     async info(): Promise<UpdateInfo> {
       const found = enabled ? await latest() : null
-      return { enabled, current, latest: found, available: !!found && newer(found, current), auto: auto(), agent: agent(), last: last() }
+      return { enabled, current, latest: found, checkedAt: known()?.fetched_at ?? null, failed, available: !!found && newer(found, current), auto: auto(), agent: agent(), last: last() }
     },
+    // The button in Settings: asks at most once in 30 s, whoever presses it.
+    async check() { if (enabled) await latest(true) },
     async ask(version: unknown): Promise<string | null> {
       if (!enabled) return 'updates are turned off'
       if (!agent()) return 'the updater is not running on the server'
       if (busy()) return 'an update is already under way'
-      const known = await latest()
-      if (!known || version !== known || !newer(known, current)) return 'no such update'
-      request(known)
+      const found = await latest()
+      if (!found || version !== found || !newer(found, current)) return 'no such update'
+      request(found)
       return null
     },
     setAuto: (on: boolean) => settings.set('update.auto', on),

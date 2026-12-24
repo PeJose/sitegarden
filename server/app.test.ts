@@ -344,6 +344,8 @@ test('/api/update: takes JSON only, validates the switch, and refuses while upda
   assert.deepEqual([info.enabled, info.latest, info.available, info.auto], [false, null, false, false])
   assert.equal((await app.request('/api/update', { method: 'POST', body: '{"version":"9.9.9"}', headers: { 'Content-Type': 'text/plain' } })).status, 415)
   assert.equal((await post('/api/update', { version: '9.9.9' })).status, 409)
+  assert.equal((await app.request('/api/update/check', { method: 'POST', body: '{}', headers: { 'Content-Type': 'text/plain' } })).status, 415)
+  assert.equal((await post('/api/update/check', {})).status, 200)
   const put = (body: unknown) => app.request('/api/update', { method: 'PUT', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } })
   assert.equal((await put({ auto: 'yes' })).status, 400)
   assert.equal((await put({ auto: true })).status, 200)

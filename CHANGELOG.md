@@ -3,6 +3,17 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.5.1] - 2026-12-24
+
+### Added
+- Settings has a "Check for updates" button, which asks at most once in 30 seconds, and shows when the server last checked.
+
+### Changed
+- The server looks for a new version every 30 minutes instead of every 6 hours.
+
+### Fixed
+- Settings no longer says "This is the newest version" when the last check failed.
+
 ## [1.5.0] - 2026-12-24
 
 ### Added
