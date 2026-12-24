@@ -49,6 +49,25 @@ test('reconnect with Last-Event-ID gets the missed events, then live ones, with 
   assert.deepEqual(JSON.parse(got[3].data), { n: 6 })
 })
 
+test('a fresh page gets the last minute without old releases, and a cursor to resume from; not the whole history', async () => {
+  let now = Date.now() - 3_600_000
+  const bus = createBus(openDb(':memory:', () => now)), app = new Hono().get('/api/events', eventsHandler(bus, () => 'r:9', 40))
+  for (let i = 1; i <= 50; i++) bus.emit(i % 2 ? 'release' : 'check.result', { i })
+  now = Date.now()
+  bus.emit('release', 'r:9')
+  bus.emit('check.result', { i: 52 })
+  const got = await read(await app.request('/api/events'), 2)
+  assert.deepEqual(got.map((e) => [e.id, e.event]), [['52', 'check.result'], ['52', 'ready']])
+})
+
+test('a returning page gets only the newest release it missed', async () => {
+  const { bus, app } = setup()
+  for (let i = 1; i <= 4; i++) bus.emit('release', `r:${i}`)
+  bus.emit('check.result', {})
+  const got = await read(await app.request('/api/events', { headers: { 'Last-Event-ID': '1' } }), 2)
+  assert.deepEqual(got.map((e) => e.id), ['4', '5'])
+})
+
 test('an idle stream sends keep-alives', async () => {
   const { app } = setup()
   const res = await app.request('/api/events')

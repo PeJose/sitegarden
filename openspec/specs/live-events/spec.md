@@ -17,11 +17,15 @@ The server SHALL send events at `/api/events` as SSE with the event's type as th
 - **THEN** the `check.result` event has `status: ok` and `ms: 182`
 
 ### Requirement: Catch-up after reconnect
-A client that connects with `Last-Event-ID` SHALL first receive every stored event after that ID, in order, then live events, with no gaps or duplicates.
+A client that connects with `Last-Event-ID` SHALL first receive every stored event after that ID, in order, then live events, with no gaps or duplicates. Of the missed `release` events it SHALL receive only the newest. A client without `Last-Event-ID` SHALL receive the current release, the events of the last minute except `release`, and a `ready` event carrying the newest event ID, never the whole history.
 
 #### Scenario: Laptop wakes from sleep
 - **WHEN** a browser reconnects with `Last-Event-ID: 120` while events 121 to 125 exist
 - **THEN** it receives 121 to 125, then new events
+
+#### Scenario: Page refresh on a server that has run for weeks
+- **WHEN** a page connects without `Last-Event-ID`
+- **THEN** it loads the release once, however many releases and check results are stored
 
 ### Requirement: Idle streams stay open
 The server SHALL send a keep-alive at least every 30 s on an idle stream.

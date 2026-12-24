@@ -17,7 +17,13 @@ export const getWorld = () => world
 export const useWorld = () => useSyncExternalStore((f) => (subs.add(f), () => void subs.delete(f)), getWorld)
 
 // The server renders everything: a release is a tiny manifest naming immutable files (world JSON, config, tiles, previews).
-async function loadRelease() {
+// One load at a time: releases announced meanwhile are covered by a single further load.
+let loading: Promise<void> | null = null, again = false
+function loadRelease(): Promise<void> {
+  if (loading) { again = true; return loading }
+  return (loading = (async () => { do { again = false; await fetchRelease() } while (again) })().finally(() => { loading = null }))
+}
+async function fetchRelease() {
   const res = await fetch('/api/release')
   if (!res.ok) return // nothing rendered yet; the event stream announces the first release
   const r: Release = await res.json()
