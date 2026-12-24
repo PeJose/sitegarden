@@ -3,8 +3,8 @@ import { edges, groups, nodeById, nodes } from './mock/data'
 import { live, useEngine } from './live/store'
 import { deploy } from './live/demo'
 import type { MockNode, Status } from './mock/types'
-import type { Style } from './prefs'
-import { FunSwitch } from './ui/Controls'
+import type { SettingsPage } from './App'
+import { gear } from './ui/icons'
 import { ago, useNow } from './lib/time'
 import { minutesSince, statusTime, wordOf } from './summary'
 import { nodeDetails } from './ui/Popover'
@@ -87,14 +87,14 @@ function Side({ n }: { n: MockNode }) {
   )
 }
 
-export function Boring({ setStyle }: { setStyle: (s: Style) => void }) {
+export function Boring({ page }: { page: SettingsPage }) {
   const [sel, setSel] = useState(new URLSearchParams(location.search).get('select') ?? nodes[0].id)
-  useEffect(() => onAsk(setSel), [])
+  const { leave } = page
+  useEffect(() => onAsk((id) => { leave(); setSel(id) }), [leave])
   const bd = board()
   const st = useEngine((s) => s)
   const now = useNow(15000)
   const last = Math.max(...nodes.map((n) => st.nodes[n.id].lastChecked)), mins = minutesSince(last, now)
-  const [tapped, setTapped] = useState(false)
   return (
     <div className={`b-app${st.link === 'live' ? '' : ' stale'}`}>
       <header>
@@ -106,12 +106,7 @@ export function Boring({ setStyle }: { setStyle: (s: Style) => void }) {
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
           Refresh all
         </button>
-        <div className={`b-theme ${tapped ? 'open' : ''}`}>
-          <FunSwitch style="boring" setStyle={setStyle} />
-          <button className="b-sq" aria-label="Theme: light, boring mode. Hover for fun mode" onClick={() => { setTapped(true); setTimeout(() => setTapped(false), 3500) }}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>
-          </button>
-        </div>
+        <button className="b-sq to-settings" aria-label="Settings" onClick={page.show}>{gear}</button>
       </header>
       <div className="b-main">
         <div className="b-board"><div className="b-stage" style={{ height: bd.height }}>

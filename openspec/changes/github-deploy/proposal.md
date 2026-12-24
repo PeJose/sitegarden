@@ -56,4 +56,4 @@ Inputs, other branches from the app, approving a waiting deploy, webhooks, the a
 
 ## Impact
 
-New: `plugins/github/deploy.ts`, `server/core/{audit,flows}.ts`. Changed: SDK, plugin host, scheduler, alerts, `server/app.ts`, node details, Settings. New: `POST /api/actions/:id`, `GET /api/audit`. Migration 9 adds the table `audit`; 1.6.0 runs on the file unchanged, but refuses a config with `deploy:` (see README).
+New: `plugins/github/deploy.ts`, `server/core/{audit,flows}.ts`. Changed: SDK, plugin host, scheduler, alerts, `server/app.ts`, node details, Settings. New: `POST /api/actions/:id`, `GET /api/audit`. Migration 9 adds the table `audit`; 1.6.0 runs on the file unchanged, but does not accept a config with `deploy:` and then shows no statuses (see the changelog).

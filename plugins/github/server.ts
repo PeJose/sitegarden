@@ -14,7 +14,11 @@ export default definePlugin({
       every: '2m', // how often it may ask; client.ts decides whether it is time to
       nodeTypes: ['repo'],
       serial: 'github', // both checks wait for the same queue: outage checks keep the other places
-      when: (n) => !!repoOf(n),
+      when: (n) => { // asked for every node before the first run, so the share of each repo in the request limit is right from the start
+        const repo = repoOf(n)
+        if (repo && !n.mock) github.expect(repo)
+        return !!repo
+      },
       words: { degraded: 'CI failing', unknown: NO_NEWS },
       run: (n, { asked }) => n.mock ? { status: 'ok', detail: 'made-up data', same: !asked } : github.check(n, repoOf(n)!, asked, () => deploys.pinned(n)),
       details: (n) => n.mock ? demo(repoOf(n)!, Date.now()) : { ...github.details(repoOf(n)!, deploys.pinned(n)), deploy: !!pinOf(n) },

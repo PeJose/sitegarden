@@ -4,6 +4,7 @@ import { flyTo } from '../map/MapView'
 import { viewport } from '../map/viewport'
 import { live } from '../live/store'
 import { deploy, webhook } from '../live/demo'
+import type { Style } from '../prefs'
 import { WEB_SDK_VERSION } from '../ext/sdk'
 import { useLoad } from '../lib/load'
 import { ago } from '../lib/time'
@@ -27,8 +28,9 @@ function PluginSwitch({ id, offer, on, secrets }: Offer) {
     setBusy(true); setErr('')
     const r = await fetch(`/api/plugins/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: next }) }).catch(() => null)
     if (r?.ok) return location.reload()
+    const { error, issues } = (await r?.json().catch(() => null)) as { error?: string; issues?: { line?: number }[] } ?? {}, line = issues?.[0]?.line
     setBusy(false)
-    setErr(r?.status === 401 || r?.status === 403 ? 'Sign in to change this.' : r?.status === 422 ? 'The config does not allow it: something in it still uses this plugin.' : 'That did not work. Try again in a while.')
+    setErr(error?.includes('read-only') ? error : r?.status === 401 || r?.status === 403 ? 'Sign in to change this.' : error === 'stored config is invalid' ? `The config on the server has a mistake${line ? ` in line ${line}` : ''}, so it cannot be changed here. Correct it with sg pull and sg apply first.` : r?.status === 422 ? 'The config does not allow it: something in it still uses this plugin.' : 'That did not work. Try again in a while.')
   }
   return (
     <>
@@ -40,7 +42,7 @@ function PluginSwitch({ id, offer, on, secrets }: Offer) {
 }
 
 // A plain page over the map (which stays mounted underneath): what is running, API tokens, and the demo controls that used to be the map's `mock` tab.
-export function Settings({ onClose }: { onClose: () => void }) {
+export function Settings({ onClose, style, setStyle }: { onClose: () => void; style: Style; setStyle: (s: Style) => void }) {
   const { data: info, problem: infoProblem, load: loadInfo } = useLoad<Info>('/api/settings')
   const { data: tokens, problem: tokensProblem, load: loadTokens } = useLoad<Tok[]>('/api/tokens')
   const [name, setName] = useState('')
@@ -53,7 +55,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
     e.preventDefault()
     setErr('')
     const r = await fetch('/api/tokens', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) })
-    if (!r.ok) return setErr(r.status === 400 ? 'Name it with 1 to 64 characters.' : 'Could not generate a token.')
+    if (!r.ok) { const { error } = (await r.json().catch(() => null)) as { error?: string } ?? {}; return setErr(r.status === 400 ? 'Name it with 1 to 64 characters.' : error?.includes('read-only') ? error : 'Could not generate a token.') }
     setMade(await r.json()); setCopied(false); setName(''); void loadTokens()
   }
   const revoke = async (id: number) => { setSure(null); await fetch(`/api/tokens/${id}`, { method: 'DELETE' }); void loadTokens() }
@@ -66,6 +68,16 @@ export function Settings({ onClose }: { onClose: () => void }) {
         <button className="x" onClick={onClose} aria-label="Close (Esc)">×</button>
         <div className="mono-label accent">SETTINGS</div>
         <h2>Settings</h2>
+
+        <div className="group">
+          <div className="mono-label">LOOK</div>
+          <div className="look">
+            <div className="funswitch" role="group" aria-label="Look">
+              {(['fun', 'boring'] as const).map((s) => <button key={s} aria-pressed={style === s} onClick={() => setStyle(s)}>{s === 'fun' ? 'Fun' : 'Boring'}</button>)}
+            </div>
+            <span className="muted">{style === 'fun' ? 'The garden map.' : 'A plain board with the same data.'}</span>
+          </div>
+        </div>
 
         <div className="group">
           <div className="mono-label">ABOUT</div>

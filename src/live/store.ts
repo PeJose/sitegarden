@@ -56,6 +56,13 @@ class Live {
     return r.link === 'live'
   })().finally(() => { this.syncing = null }))
 
+  // The same result again: only its time is new. Not an event of the history, so it has no id.
+  same({ node, check }: { node: string; check: string }) {
+    const cur = this.server[node], now = Date.now()
+    if (still || !cur) return
+    this.server = { ...this.server, [node]: { ...cur, lastChecked: now, checks: cur.checks.map((c) => (c.id === check ? { ...c, at: now } : c)) } }
+    this.set(this.state.link === 'live' ? { seen: now } : {})
+  }
   apply(type: string, e: { id?: string; to?: string | null; edgeId?: string | null; t0?: number; node: string; status?: NodeState['status']; ms?: number; check?: string; detail?: string; since?: number }, id: number) {
     this.count++
     this.recent.push([type, e, id])

@@ -244,7 +244,12 @@ app.put('/api/plugins/:id', manage, guard, jsonOnly, async (c) => {
   if (!o) return c.json({ error: 'no such plugin' }, 404)
   c.set('audit', { target: `${o.id} ${b.on ? 'on' : 'off'}` })
   if (o.on === b.on) return c.json({ rev: base })
-  const rev = await commit(setPlugin(latestYaml(), o.dir, b.on), 'gui', base)
+  let rev: number
+  try { rev = await commit(setPlugin(latestYaml(), o.dir, b.on), 'gui', base) } catch (e) {
+    const before = await validate(latestYaml()).then(() => null, (x: unknown) => x) // was it wrong already?
+    if (e instanceof DriftError || !(before instanceof ConfigError)) throw e
+    return c.json({ error: 'stored config is invalid', issues: rejected(before.message, before.issues) }, 422)
+  }
   log.info(`[plugins] ${o.id} turned ${b.on ? 'on' : 'off'} by ${who(c)}`)
   return c.json({ rev })
 })
@@ -292,7 +297,7 @@ app.delete('/api/estates/last', async (c) => {
 const key = (r: ReturnType<typeof currentRelease>) => r && `${r.id}:${r.rev}`
 app.get('/api/events', eventsHandler(bus, () => key(currentRelease())))
 const graph = createHolder(() => loadGraph(latestYaml()), bus.emit)
-export const scheduler = createScheduler({ db, emit: bus.emit, redact: secrets.redact })
+export const scheduler = createScheduler({ db, emit: bus.emit, tell: bus.tell, redact: secrets.redact })
 export const alerts = createAlerts({ db, push, scheduler, held: flows.arriving, redact: secrets.redact, about: (id) => { const g = graph.get(), n = g?.nodes.find((x) => x.id === id); return g?.groups.find((x) => x.id === n?.group)?.label } })
 bus.on(alerts.on)
 paths.edges = () => graph.get()?.edges ?? []

@@ -19,6 +19,7 @@ export function fakeGithub(repos: Record<string, FakeRepo>, now: () => number = 
     limit: 60, left: 60, reset: now() + 3_600_000,
     down: false as boolean | number, // true: no connection, a number: that status
     answer: undefined as undefined | ((path: string) => { status: number; headers?: Record<string, string>; body?: string } | undefined), // an answer of the test's own
+    skew: 0, // how far GitHub's clock is ahead of the test's
     valid: true, // whether the token is accepted
     // What a writing request does: `works` gives 200 and the run id, `quiet` works with a 204, `lost` works but its answer never comes, `dead` is lost before it arrives; or an answer of its own.
     write: 'works' as 'works' | 'quiet' | 'lost' | 'dead' | { status: number; body?: string; headers?: Record<string, string> },
@@ -31,7 +32,7 @@ export function fakeGithub(repos: Record<string, FakeRepo>, now: () => number = 
       const reply = (status: number, body: unknown, headers: Record<string, string> = {}): HttpResponse => {
         gh.log.push({ path, auth, tag, status, ...(method !== 'GET' && { method, body: String(init.body ?? '') }) })
         const text = typeof body === 'string' ? body : JSON.stringify(body)
-        return { status, headers: new Headers({ 'x-ratelimit-limit': String(gh.limit), 'x-ratelimit-remaining': String(gh.left), 'x-ratelimit-reset': String(Math.ceil(gh.reset / 1000)), ...headers }), text: async () => text, json: async () => JSON.parse(text) }
+        return { status, headers: new Headers({ 'x-ratelimit-limit': String(gh.limit), 'x-ratelimit-remaining': String(gh.left), 'x-ratelimit-reset': String(Math.ceil((gh.reset + gh.skew) / 1000)), date: new Date(now() + gh.skew).toUTCString(), ...headers }), text: async () => text, json: async () => JSON.parse(text) }
       }
       if (gh.down === true) { gh.log.push({ path, auth, tag, status: 0 }); throw new Error('connect ECONNREFUSED') }
       if (now() >= gh.reset) { gh.left = gh.limit; gh.reset = now() + 3_600_000 }
@@ -45,21 +46,24 @@ export function fakeGithub(repos: Record<string, FakeRepo>, now: () => number = 
       let r = found ? repos[found] : undefined, called = found
       if (r?.now) { called = r.now; r = repos[r.now] } // renamed: GitHub redirects, ctx.http follows
       if (!r || (r.private && !auth)) { gh.left--; return reply(404, { message: 'Not Found' }) }
-      const own1 = /^\/actions\/runs\/(\d+)$/.exec(rest)?.[1], file = /^\/contents\/\.github\/workflows\/([^?]+)/.exec(rest)?.[1], of = /^\/actions\/workflows\/([^/?]+)\/runs\?branch=([^&]+)/.exec(rest)
-      if (own1 || file || of) {
+      const file = /^\/contents\/\.github\/workflows\/([^?]+)/.exec(rest)?.[1], of = /^\/actions\/workflows\/([^/?]+)\/runs\?branch=([^&]+)/.exec(rest)
+      if (file || of) {
         const kind = file ? 'contents' : 'deploys'
         if (r.deny?.includes(kind)) return reply(403, { message: 'Resource not accessible by personal access token' })
-        const w = of && r.workflows.find((x) => x.path === `.github/workflows/${of[1]}`), text = file && r.files?.[file], one = own1 && r.runs.find((x) => x.id === Number(own1))
-        if (own1 ? !one || gh.hide : file ? text === undefined : !w) return reply(404, { message: 'Not Found' })
+        const w = of && r.workflows.find((x) => x.path === `.github/workflows/${of[1]}`), text = file && r.files?.[file]
+        if (file ? text === undefined : !w) return reply(404, { message: 'Not Found' })
         const list = r.runs.filter((x) => w && x.workflow_id === w.id && x.head_branch === decodeURIComponent(of![2]) && !(gh.hide && x.id >= 1000))
-        const body = JSON.stringify(own1 ? one : file ? { encoding: 'base64', content: Buffer.from(text!).toString('base64') } : { total_count: list.length, workflow_runs: list.slice(0, 10) })
+        const body = JSON.stringify(file ? { encoding: 'base64', content: Buffer.from(text!).toString('base64') } : { total_count: list.length, workflow_runs: list.slice(0, 10) })
         const etag = `W/"${[...body].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 0)}"`
+        if (tag !== etag || !auth) gh.left--
         return tag === etag ? reply(304, '', { etag }) : reply(200, body, { etag })
       }
-      const part = rest === '' ? 'info' : /^\/(actions\/runs|actions\/workflows|commits|pulls)\?/.exec(rest)![1]
+      const part = rest === '' ? 'info' : /^\/(actions\/runs|actions\/workflows|commits|pulls)[?/]/.exec(rest)![1], one = /^\/actions\/runs\/(\d+)$/.exec(rest)?.[1], size = Number(u.searchParams.get('per_page'))
       if (r.deny?.includes(part)) { gh.left--; return reply(403, { message: 'Resource not accessible by personal access token' }) }
-      const body = JSON.stringify(part === 'info' ? { full_name: called, default_branch: r.branch } : part === 'commits' ? r.commits : part === 'pulls' ? r.pulls.slice(0, 10)
-        : part === 'actions/runs' ? { total_count: r.runs.length, workflow_runs: r.runs.slice(0, 20).map((x) => ({ ...x, repository: { ...x.repository, full_name: called } })) } : { total_count: r.workflows.length, workflows: r.workflows })
+      const the = one && !gh.hide && r.runs.find((x) => x.id === Number(one))
+      if (one && !the) { gh.left--; return reply(404, { message: 'Not Found' }) }
+      const body = JSON.stringify(the ? the : part === 'info' ? { full_name: called, default_branch: r.branch } : part === 'commits' ? r.commits : part === 'pulls' ? r.pulls.slice(0, 10)
+        : part === 'actions/runs' ? { total_count: r.runs.length, workflow_runs: r.runs.slice(0, size).map((x) => ({ ...x, repository: { ...x.repository, full_name: called } })) } : { total_count: r.workflows.length, workflows: r.workflows })
       const etag = `W/"${[...body].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 0)}"`
       if (tag === etag) { if (!auth) gh.left--; return reply(304, '', { etag }) } // free only with a token
       gh.left--

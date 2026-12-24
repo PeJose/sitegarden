@@ -28,8 +28,12 @@ A repo node SHALL be `degraded` while the newest run with a verdict of any activ
 - **WHEN** another check of the node is `down`
 - **THEN** the node is `down`
 
+#### Scenario: Older runs unseen
+- **WHEN** no failure is known and GitHub has older runs than the server ever saw
+- **THEN** the node is `ok` and neither "passed" nor "no CI runs" is said
+
 ### Requirement: Shared request budget
-Requests for all repos SHALL share one queue and one limit, SHALL be conditional when an earlier answer is known, and SHALL stop until the time given by `Retry-After` or `X-RateLimit-Reset` when GitHub says the limit is used up.
+Requests for all repos SHALL share one queue and one limit, SHALL be conditional when an earlier answer is known, and SHALL stop until the time given by `Retry-After` or `X-RateLimit-Reset` when GitHub says the limit is used up, counted by GitHub's clock.
 
 #### Scenario: Limit used up
 - **WHEN** GitHub refuses one repo because of the limit

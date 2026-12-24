@@ -238,3 +238,12 @@ test('a real deploy shows on the repo and the site, never over a problem, also a
   load(snap())
   assert.deepEqual([st().deploys, st().readOnly], [[], false])
 })
+
+test('the same result again moves only the time of the check', () => {
+  load(snap())
+  const before = st().nodes['fernhill-repo'], t = Date.now()
+  live.same({ node: 'fernhill-repo', check: 'http' }); live.same({ node: 'nope', check: 'http' })
+  const { lastChecked, checks: [c], ...rest } = st().nodes['fernhill-repo'], { lastChecked: _l, checks: [old], ...was } = before
+  assert.ok(lastChecked >= t && c.at >= t)
+  assert.deepEqual([rest, { ...c, at: 0 }], [was, { ...old, at: 0 }])
+})

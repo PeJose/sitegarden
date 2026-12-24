@@ -20,7 +20,7 @@ test('a generated token works as a bearer until it is revoked, and cannot manage
   await page.goto('/login')
   await page.getByPlaceholder('Password').fill(PASSWORD)
   await page.getByRole('button', { name: 'Sign in' }).click()
-  await page.getByRole('navigation', { name: 'Estates' }).getByRole('button', { name: 'Settings →' }).click()
+  await page.getByRole('button', { name: 'Settings' }).click()
   const s = page.getByRole('region', { name: 'Settings' })
   await s.getByLabel('Token name').fill('ci')
   await s.getByRole('button', { name: 'Generate' }).click()

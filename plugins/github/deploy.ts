@@ -217,20 +217,21 @@ export function createDeploys(ctx: Pick<PluginContext, 'http' | 'secret' | 'stor
     if (last && now() - last.at < MIN) return last
     const held = github.held(true)
     if (held) throw new Trouble('limit', held.text)
+    const ask = (part: string, path: string, read: (json: any) => void) => github.queued(() => github.read({ tags: {} }, part, path, read)) // one by one: the others get their turn in between
     let branch = '', name = '', files: { file: string; name: string }[] = []
-    const once = () => ({ tags: {} }), at = `/repos/${repo}`
-    await github.read(once(), 'info', at, (j) => {
+    const at = `/repos/${repo}`
+    await ask( 'info', at, (j) => {
       if (!isRepo(j?.full_name) || typeof j.default_branch !== 'string' || !j.default_branch) throw new Error()
       branch = j.default_branch; name = j.full_name
     })
     if (name.toLowerCase() !== repo.toLowerCase()) throw new Trouble('missing', `This repo is now called ${name}. Change it in the config first.`)
-    await github.read(once(), 'workflows', `${at}/actions/workflows?per_page=100`, (j) => {
+    await ask( 'workflows', `${at}/actions/workflows?per_page=100`, (j) => {
       files = rows(j?.workflows, 'workflows').filter((w) => w.state === 'active').flatMap((w) => { const m = /^\.github\/workflows\/([\w.-]{1,100}\.ya?ml)$/.exec(String(w.path)); return m ? [{ file: m[1], name: line(w.name, 60) || m[1] }] : [] }).slice(0, 30)
     })
     const list: Choice[] = []
     for (const f of files) {
       let reason: string | null = 'its file could not be read: GITHUB_READ needs Contents (read-only)'
-      await github.read(once(), 'file', `${at}/contents/.github/workflows/${f.file}?ref=${encodeURIComponent(branch)}`, (j) => { reason = startable(Buffer.from(String(j?.content ?? ''), 'base64').toString()) }).catch((e) => { if (!(e instanceof Trouble && e.kind === 'denied')) throw e })
+      await ask( 'file', `${at}/contents/.github/workflows/${f.file}?ref=${encodeURIComponent(branch)}`, (j) => { reason = startable(Buffer.from(String(j?.content ?? ''), 'base64').toString()) }).catch((e) => { if (!(e instanceof Trouble && e.kind === 'denied')) throw e })
       list.push({ ...f, why: reason })
     }
     const found = { at: now(), branch, list: list.sort((a, b) => +!!a.why - +!!b.why || a.name.localeCompare(b.name)) }
@@ -242,6 +243,7 @@ export function createDeploys(ctx: Pick<PluginContext, 'http' | 'secret' | 'stor
     pinned: (n: CheckNode) => { const p = pinOf(n); return p ? { workflow: get(p).runs[0]?.workflow ?? null, ref: p.ref } : undefined },
     async check(n: CheckNode, asked: boolean): Promise<CheckResult | undefined> {
       const p = pinOf(n)!, d = get(p), k = keyOf(p)
+      github.expect(k)
       const looked = await github.queued(async () => {
         const last = tried.get(k) ?? 0, going = active(d)
         const due = asked ? now() - last >= AGAIN : going ? now() - last >= pace(d) * 0.9 : now() - Math.max(last, d.at) >= github.rest() * 0.85 || (!last && (!d.at || !!d.problem))
@@ -282,7 +284,7 @@ export function createDeploys(ctx: Pick<PluginContext, 'http' | 'secret' | 'stor
     async options(n: CheckNode): Promise<ActionResult> {
       const repo = repoOf(n)
       if (!repo || n.mock) return no('refused', 'This node has no repo on GitHub.')
-      try { const { branch, list } = await github.queued(() => choices(repo)); return { ok: true, say: `${list.length} workflows`, target: repo, data: { branch, workflows: list } } } catch (e) { return no('failed', e instanceof Trouble && e.message ? e.message : `GitHub does not let ${github.token() === 'set' ? 'the token in GITHUB_READ' : 'us'} read the workflows of ${repo}${github.token() === 'set' ? '' : '. A private repo needs a token in GITHUB_READ'}.`, repo) }
+      try { const { branch, list } = await choices(repo); return { ok: true, say: `${list.length} workflows`, target: repo, data: { branch, workflows: list } } } catch (e) { return no('failed', e instanceof Trouble && e.message ? e.message : `GitHub does not let ${github.token() === 'set' ? 'the token in GITHUB_READ' : 'us'} read the workflows of ${repo}${github.token() === 'set' ? '' : '. A private repo needs a token in GITHUB_READ'}.`, repo) }
     },
     // The choice must be one of those just offered; the branch is the default one.
     async setUp(n: CheckNode, choice: string | null | undefined): Promise<ActionResult> {

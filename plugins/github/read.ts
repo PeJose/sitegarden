@@ -16,12 +16,14 @@ export const id = (v: unknown): v is number => Number.isSafeInteger(v) && (v as 
 export const sha = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{40,64}$/.test(v)
 export const rows = (v: unknown, what: string): Row[] => { if (!Array.isArray(v)) throw new Error(`no ${what} in the answer`); return v.filter((x) => x && typeof x === 'object') }
 
+// First parts of github.com addresses that are pages of GitHub, not accounts.
+const PAGES = new Set('about account apps blog codespaces collections contact copilot customer-stories dashboard discussions enterprise events explore features issues join login logout marketplace mobile models new nonprofit notifications organizations orgs pricing pulls readme resources search security sessions settings signup site solutions sponsors stars team topics trending users watching'.split(' '))
 // The repo of a node: `repo:`, else the one that all of its GitHub links lead to.
 export function repoOf(n: CheckNode): string | null {
   if (n.repo !== undefined) return isRepo(n.repo) ? n.repo : null
   const found = new Map((Array.isArray(n.links) ? n.links as { url: string }[] : []).flatMap(({ url }) => {
     const r = /^https:\/\/github\.com\/([^/?#]+\/[^/?#]+)/i.exec(url)?.[1].replace(/\.git$/, '')
-    return isRepo(r) ? [[r.toLowerCase(), r]] : []
+    return isRepo(r) && !PAGES.has(r.split('/')[0].toLowerCase()) ? [[r.toLowerCase(), r]] : []
   }))
   return found.size === 1 ? [...found.values()][0] : null
 }
@@ -35,8 +37,8 @@ const STARTED_BY = ['push', 'schedule', 'workflow_dispatch', 'repository_dispatc
 export const counts = (r: Row) => STARTED_BY.includes(r.event) && !(typeof r.path === 'string' && r.path.startsWith('dynamic/dependabot'))
   && (!r.head_repository || !r.repository || r.head_repository.id === r.repository.id)
 
-// Newest first. `oldest`: how far back the answer reaches; null when it holds every run there is.
-export function readRuns(json: any): { runs: Run[]; oldest: number | null; repo?: string } {
+// Newest first. `oldest`: how far back the answer reaches; null when it holds every run there is. `last`: the newest run, whether it counts or not.
+export function readRuns(json: any): { runs: Run[]; oldest: number | null; last: number; repo?: string } {
   const all = rows(json?.workflow_runs, 'runs')
   const runs = all.filter((r) => id(r.id) && id(r.workflow_id) && counts(r)).map((r): Run => {
     const s = state(r), began = time(r.run_started_at) || time(r.created_at), ended = time(r.updated_at)
@@ -46,7 +48,8 @@ export function readRuns(json: any): { runs: Run[]; oldest: number | null; repo?
     }
   }).sort((a, b) => b.id - a.id)
   const full = typeof json.total_count === 'number' && json.total_count <= all.length
-  return { runs, oldest: full || !all.length ? null : Math.min(...all.map((r) => (id(r.id) ? r.id : Infinity))), repo: isRepo(all[0]?.repository?.full_name) ? all[0].repository.full_name : undefined }
+  const ids = all.map((r) => r.id).filter(id)
+  return { runs, oldest: full || !all.length ? null : Math.min(...ids), last: Math.max(0, ...ids), repo: isRepo(all[0]?.repository?.full_name) ? all[0].repository.full_name : undefined }
 }
 
 // Which workflows fail: per workflow the newest run with a verdict. A failure known from before stands until a newer run has one,

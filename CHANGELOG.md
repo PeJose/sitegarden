@@ -17,8 +17,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A site that stops answering during its deploy is not announced as down until it still fails after the deploy, or after 15 minutes.
 - The server refuses requests that a browser marks as sent by another website, and `POST /api/apply` needs `Content-Type: application/json` (the `sg` command sends it).
 
+### Fixed
+- A run that left the list of recent runs while it was in progress is no longer shown as running for ever.
+- With many old failures the map asked GitHub more often than its share of the request limit allows; the requests are counted now.
+
 ### Upgrade notes
-- To go back to 1.6.0 after choosing a deploy workflow, first press "Change" and "No deploys from here" on each repo that has one: 1.6.0 does not start with `deploy:` in the config. The database needs nothing.
+- To go back to 1.6.0 after choosing a deploy workflow, first press "Change" and "No deploys from here" on each repo that has one: 1.6.0 does not know `deploy:` in the config, starts, and shows no statuses until it is gone. The database needs nothing.
 
 ## [1.6.0] - 2026-12-24
 
@@ -28,8 +32,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Plugin API 1.4 and web SDK 1.1: checks that attach themselves to nodes, have their own words for a status, report "nothing new", and give details to a section in the node details. See `docs/plugins.md`.
 
 ### Changed
+- A plugin's check can run for one node at a time, so waiting for a slow service never delays the checks of your sites.
 - When something is down and something else only slow, the menu names what is down first.
 - The published image contains the web part of every plugin that comes with the app, so turning one on needs no build.
+
+## [1.5.2] - 2026-12-24
+
+### Added
+- A Settings button beside Refresh, on the map and in the plain view, where Settings could not be opened before.
+
+### Changed
+- The fun / boring switch moved from the theme button to Settings. "Settings" is no longer in the menu.
+
+### Removed
+- The sound button of the dark theme, which never played anything.
+
+### Fixed
+- "Check for updates" was light text on a light button in the dark theme.
 
 ## [1.5.1] - 2026-12-24
 

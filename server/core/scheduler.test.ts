@@ -308,3 +308,31 @@ test('checks in one `serial` line take one place together, however slow they are
   assert.deepEqual([most, now, open.length], [1, 0, 10])
   s.stop()
 })
+
+test('a serial check runs for one node at a time, and what waits for it lets the others pass', async () => {
+  const { c, s } = setup(() => 0, 2), gates: (() => void)[] = [], other: string[] = []
+  let now = 0, peak = 0
+  const slow = { id: 'slow', every: '5m', serial: true, nodeTypes: ['repo'], run: async () => { peak = Math.max(peak, ++now); await new Promise<void>((r) => gates.push(r)); now--; return { status: 'ok' as const } } }
+  const quick = { id: 'quick', every: '5m', nodeTypes: ['site'], run: (n: { id: string }) => { other.push(n.id); return { status: 'ok' as const } } }
+  const repos = Array.from({ length: 6 }, (_, i) => ({ id: `r${i}`, type: 'repo' }))
+  s.set([...repos, node('a'), node('b')], [slow, quick])
+  await c.advance(1)
+  assert.deepEqual([gates.length, other], [1, ['a', 'b']])
+  gates.shift()!(); await c.advance(0)
+  assert.equal(gates.length, 1)
+  s.set([node('a')], [slow, quick]) // no longer in the config: what waits is dropped
+  gates.shift()!(); await c.advance(MIN)
+  assert.deepEqual([gates.length, peak], [0, 1])
+  s.stop()
+})
+
+test('a result that says nothing new is told to open pages only', async () => {
+  const c = clock(), db = openDb(':memory:', c.now), told: unknown[] = [], events: string[] = []
+  const s = createScheduler({ db, emit: (t) => events.push(t), tell: (type, data) => told.push([type, data]), random: () => 0.5, timers: c.timers })
+  s.set([node('a')], [{ id: 'c', every: '5m', run: () => ({ status: 'ok', same: true }) }])
+  await c.advance(MIN)
+  assert.deepEqual([told, events], [[], ['check.result', 'node.status']])
+  await c.advance(5 * MIN)
+  assert.deepEqual([told, events.length], [[['check.same', { node: 'a', check: 'c' }]], 2])
+  s.stop()
+})

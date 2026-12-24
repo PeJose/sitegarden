@@ -88,3 +88,17 @@ test('an idle stream sends keep-alives', async () => {
   while (!text.includes(': keep-alive')) text += new TextDecoder().decode((await r.read()).value)
   await r.cancel()
 })
+
+test('tell reaches open pages without an id, is not stored, not replayed, and `on` does not hear it', async () => {
+  const { bus, app } = setup(), heard: string[] = []
+  bus.on((e) => heard.push(e.type))
+  bus.tell('check.same', { node: 'early' })
+  const res = await app.request('/api/events'), reader = res.body!.getReader(), dec = new TextDecoder()
+  setTimeout(() => { bus.tell('check.same', { node: 'a' }); bus.emit('x', 1) }, 20)
+  let text = ''
+  while (!text.includes('event: x')) text += dec.decode((await reader.read()).value)
+  await reader.cancel()
+  assert.match(text, /event: check\.same\ndata: \{"node":"a"\}\n\n/)
+  assert.ok(!text.includes('early'))
+  assert.deepEqual([heard, bus.db.eventsAfter(0).map((e) => e.type)], [['x'], ['x']])
+})

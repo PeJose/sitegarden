@@ -49,7 +49,8 @@ export function Updates() {
   const act = async (method: 'POST' | 'PUT', body: unknown, url?: string) => {
     setError('')
     const res = await send(method, body, url).catch(() => null)
-    if (!res?.ok) setError(res?.status === 403 ? 'Sign in to change this.' : 'That did not work. Try again in a while.')
+    const said = res && !res.ok ? ((await res.json().catch(() => null)) as { error?: string } | null)?.error : ''
+    if (!res?.ok) setError(said?.includes('read-only') ? said : res?.status === 403 ? 'Sign in to change this.' : 'That did not work. Try again in a while.')
     await load()
   }
   const check = async () => {
@@ -69,7 +70,7 @@ export function Updates() {
       <div className="update">
         <p role="status">{message} {available && !busy && <a href={`https://github.com/PeJose/sitegarden/releases/tag/v${latest}`} target="_blank" rel="noreferrer">What is new ↗</a>}</p>
         {available && agent && !busy && <button className="btn primary" onClick={() => act('POST', { version: latest })}>Update to {latest}</button>}
-        {!busy && <button className="btn" aria-disabled={!!pressed} onClick={() => void check()}>{pressed === 'checking' ? 'Checking…' : 'Check for updates'}</button>}
+        {!busy && <button className="btn ghost" aria-disabled={!!pressed} onClick={() => void check()}>{pressed === 'checking' ? 'Checking…' : 'Check for updates'}</button>}
       </div>
       {!busy && checkedAt && <p className="muted note">Last checked {new Date(checkedAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}{pressed === 'pause' && '. You can check again in half a minute'}.</p>}
       {past && <p className="muted note">{past}</p>}
