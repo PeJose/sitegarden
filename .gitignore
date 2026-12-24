@@ -38,3 +38,7 @@ schema.json
 # playwright
 test-results/
 playwright-report/
+
+# secrets and settings of one server, next to docker-compose.yml
+secrets/
+docker-compose.override.yml

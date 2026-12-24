@@ -5,6 +5,7 @@ import type { NodeType, Status } from '../mock/types'
 import { WORD } from '../gen/labels'
 import type { Estate } from '../gen/types'
 import { Dot, COLOR, colorOf, shapeOf } from '../ui/Dots'
+import { wordOf } from '../summary'
 import { roughPin } from './roughPin'
 
 // Icon paths from the design's pins, relative to the pin centre.
@@ -16,10 +17,10 @@ const ICON: Record<NodeType, { d: string; dot?: boolean }> = {
   db: { d: 'M-7 -5c0-3 14-3 14 0v10c0 3-14 3-14 0zM-7 -5c0 3 14 3 14 0M-7 0c0 3 14 3 14 0' },
 }
 
-function chipText(status: Status, host: string): { text: string; color: string } | null {
+function chipText(status: Status, host: string, word?: string): { text: string; color: string } | null {
   if (status === 'down') return null // the design shows no chip on the red diamond
   if (status === 'working') return { text: 'deploying', color: 'var(--warn-text)' }
-  if (status === 'degraded') return { text: 'slow', color: 'var(--warn-text)' }
+  if (status === 'degraded') return { text: word ?? 'slow', color: 'var(--warn-text)' }
   if (status === 'paused') return { text: 'paused', color: 'var(--muted)' }
   return { text: host, color: 'var(--muted)' }
 }
@@ -27,11 +28,12 @@ function chipText(status: Status, host: string): { text: string; color: string }
 function PinNodeInner({ id, data: slot }: { id: string; data: { chip: Estate['chips'][string]; pin: [number, number] } }) { // slot: the chip box reserved by the generator, world coords
   const def = nodeById(id)
   const status = useEngine((s) => s.nodes[id]?.status), live = useEngine((s) => s.link === 'live')
+  const word = useEngine((s) => s.nodes[id] && wordOf(s.words, s.nodes[id]))
   if (!def || !status) return null
   const c = colorOf(status)
   const shape = shapeOf(status)
   const icon = ICON[def.type]
-  const chip = chipText(status, def.host)
+  const chip = chipText(status, def.host, word)
   const stroke = shape === 'diamond' ? '#fff' : c
   const iconD = shape === 'diamond' && def.type === 'site' ? 'M-7 1l7-6 7 6v6h-14z' : icon.d
   return (

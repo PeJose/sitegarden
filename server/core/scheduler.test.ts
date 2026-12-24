@@ -250,3 +250,31 @@ test('a status that changed and came back while this version was not running sta
   assert.deepEqual([again.state(), events.length], [['down', c.now()], 1])
   again.stop()
 })
+
+test('a check may say nothing, or that nothing changed: then no history row and no event', async () => {
+  const { c, s, db, events } = setup()
+  let res: CheckResult | undefined, n = 0
+  s.set([node('a')], [{ id: 'c', every: '5m', run: () => { n++; return res } }])
+  await c.advance(11 * MIN)
+  assert.ok(n >= 2); assert.deepEqual([db.snapshots(), events], [[], []])
+  res = { status: 'ok', detail: 'x', same: true } // the first one is news whatever the check says
+  await c.advance(5 * MIN)
+  const at = db.snapshots()[0].at, count = events.length
+  await c.advance(20 * MIN)
+  assert.deepEqual([events.length, db.history('a', 99).length], [count, 1])
+  assert.ok(db.snapshots()[0].at > at)
+  res = { status: 'degraded', detail: 'x', same: true } // so is another status
+  await c.advance(5 * MIN)
+  assert.equal(db.snapshots()[0].status, 'degraded'); assert.equal(events.at(-1)!.type, 'node.status')
+  s.stop()
+})
+
+test('`when` picks the nodes, and a run learns whether somebody asked for it', async () => {
+  const { c, s } = setup(), runs: [string, boolean][] = []
+  s.set([node('a'), node('b')], [{ id: 'c', every: '5m', when: (n) => n.id === 'a', run: (n, { asked }) => { runs.push([n.id, asked]); return { status: 'ok' } } }])
+  await c.advance(MIN)
+  assert.equal(s.refresh(), 1); await c.advance(0)
+  await c.advance(5 * MIN)
+  assert.deepEqual(runs, [['a', false], ['a', true], ['a', false]])
+  s.stop()
+})

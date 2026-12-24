@@ -12,10 +12,31 @@ import { Notifications } from './Notifications'
 import { Updates } from './Updates'
 import { estateOf, plantEstate, removeLastEstate } from '../world'
 
-interface Info { version: string; sdk: string; renderer: string; demo: boolean; config: { rev: number; at: number; source: string } | null; plugins: { id: string; version: string; status: 'loaded' | 'failed' }[] }
+interface Offer { id: string; offer: string; on: boolean; secrets: { name: string; state: 'set' | 'missing' | 'unreadable' }[] }
+interface Info { version: string; sdk: string; renderer: string; demo: boolean; config: { rev: number; at: number; source: string } | null; plugins: { id: string; version: string; status: 'loaded' | 'failed' }[]; offers: Offer[] }
 interface Tok { id: number; name: string; created: number; last_used: number | null }
 const pick = <T,>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)]
 const day = (t: number) => new Date(t).toLocaleDateString()
+
+const SECRET = { set: 'is set', missing: 'is not set', unreadable: 'has a file the app cannot read' }
+// A plugin that comes with the app. Its web part registers when the page loads, so the page loads again.
+function PluginSwitch({ id, offer, on, secrets }: Offer) {
+  const [busy, setBusy] = useState(false), [err, setErr] = useState('')
+  const turn = async (next: boolean) => {
+    setBusy(true); setErr('')
+    const r = await fetch(`/api/plugins/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: next }) }).catch(() => null)
+    if (r?.ok) return location.reload()
+    setBusy(false)
+    setErr(r?.status === 401 || r?.status === 403 ? 'Sign in to change this.' : r?.status === 422 ? 'The config does not allow it: something in it still uses this plugin.' : 'That did not work. Try again in a while.')
+  }
+  return (
+    <>
+      <label className="switch"><input type="checkbox" checked={on} disabled={busy} onChange={(e) => { const next = e.currentTarget.checked; e.currentTarget.checked = on; void turn(next) }} />{offer}</label>
+      {on && secrets.map((s) => <p key={s.name} className="muted note">{s.name} {SECRET[s.state]}</p>)}
+      {err && <p className="muted note" role="alert">{err}</p>}
+    </>
+  )
+}
 
 // A plain page over the map (which stays mounted underneath): what is running, API tokens, and the demo controls that used to be the map's `mock` tab.
 export function Settings({ onClose }: { onClose: () => void }) {
@@ -68,6 +89,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
           {info?.plugins.map((p) => (
             <div key={p.id} className="irow"><b>{p.id}</b><span className="muted">{p.version}</span><span className="grow" /><span className="muted">{p.status === 'loaded' ? 'loaded' : 'failed to load'}</span></div>
           ))}
+          {info?.offers.map((o) => <PluginSwitch key={o.id} {...o} />)}
         </div>
 
         <div className="group">

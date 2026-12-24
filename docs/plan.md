@@ -215,7 +215,7 @@ Why: the first real-phone test (Android Chrome over Tailscale, 2026-11-25) showe
 
 ### M3 — Roots and lanterns (~9 days)
 
-1. GitHub source: CI status, runs, commits, open PRs (1.5 d)
+1. GitHub source: CI status, runs, commits, open PRs (1.5 d). Done in 1.6.0 (`plugins/github`, off until turned on in Settings), still to be checked with a real fine-grained token on the server
 2. Deploy (`workflow_dispatch`, tracked run id), re-run, cancel (1.5 d)
 3. Flow canvas: lantern, webhook pulse, check pings, watchtower node (3 d)
 4. Edge health, heartbeat breathing, focus mode, ⌘K palette, keyboard nav (2 d)

@@ -205,6 +205,21 @@ html.tab-hidden *, html.tab-hidden *::before, html.tab-hidden *::after { animati
 .b-actions button { flex: 1 1 120px; min-height: 44px; font: 500 14px Inter, sans-serif; color: #111827; background: #fff; border: 1px solid #D1D5DB; border-radius: 8px; cursor: pointer; }
 .b-actions .p { flex-basis: 140px; font-weight: 600; color: #fff; background: #111827; border: none; }
 
+/* a list of things that happened, for sections that plugins add to the node details */
+.feed { display: flex; flex-direction: column; min-width: 0; }
+.feed + .feed { margin-top: 4px; }
+.feed .mono-label { padding-bottom: 6px; border-bottom: 1px solid var(--rule); }
+.feed-note { margin: 8px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--body); overflow-wrap: anywhere; } .feed-note.warn { padding: 10px 12px; color: var(--warn-text); background: var(--warn-bg); border-radius: 8px; }
+.feed-row { display: grid; grid-template-columns: 9px minmax(0, 1fr); align-items: center; column-gap: 10px; min-height: 44px; padding: 5px 0; border-bottom: 1px solid var(--hair); font-size: 13px; line-height: 1.35; text-decoration: none; }
+.feed-row b { font-weight: 500; } .feed-row b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .feed-row .muted { overflow-wrap: anywhere; grid-column: 2; font-size: 11.5px; color: var(--muted); }
+.feed-row .mark { width: 9px; height: 9px; border-radius: 50%; background: #8A8478; } .feed-row .mark.ok { background: #2F8F4E; } .feed-row .mark.bad { width: 8px; height: 8px; border-radius: 1px; background: #D0342C; transform: rotate(45deg); } .feed-row .mark.run { border-radius: 2px; background: #D98A1C; }
+.feed-row .bad { color: var(--down-text); }
+.feed-more { align-self: flex-start; min-height: 44px; padding: 0 8px 0 0; font: inherit; font-size: 12.5px; color: var(--muted); text-decoration: underline; background: none; border: none; cursor: pointer; } .feed-more:hover { color: var(--link-hover); }
+:root:not(.phone) .pop:has(.feed) { display: flex; flex-direction: column; left: clamp(177px, calc(var(--x) * 1px), calc(100% - 177px)); width: 330px; max-height: max(260px, calc(var(--y) * 1px - 34px)); } :root:not(.phone) .pop.below:has(.feed) { max-height: max(260px, calc(100% - var(--y) * 1px - 34px)); }
+.pop:has(.feed) .bar { flex: none; } .pop:has(.feed) .body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; } .pop:has(.feed) .body > * { flex-shrink: 0; }
+/* the plain view is always light */
+.b-side .feed { --rule: #E5E7EB; --hair: #E5E7EB; --muted: #4B5563; --body: #374151; --ink: #111827; --warn-bg: #FFFBEB; --warn-text: #92400E; --down-text: #B91C1C; --link-hover: #1D4ED8; } .b-side .feed-row { color: #111827; } .b-side .feed .mono-label { font: 600 12px Inter, sans-serif; letter-spacing: .04em; }
+
 /* a plugin that threw while rendering: a small card in its place (map layers float over the map box) */
 .ext-failed { position: relative; z-index: 6; margin: 8px; padding: 6px 12px; background: var(--solid); border: 1px solid var(--round-line); border-radius: 12px; box-shadow: 0 8px 24px var(--shadow-cmd); color: var(--ink); font: 500 13px Outfit, sans-serif; }
 .mapbox > .ext-failed { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); margin: 0; }

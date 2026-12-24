@@ -4,7 +4,7 @@ import { setConfig } from '../mock/data'
 import type { Config } from '../gen/types'
 import { live, type Snapshot } from './store'
 import { deploy } from './demo'
-import { staleText, summarize } from '../summary'
+import { reasonOf, staleText, summarize, wordOf } from '../summary'
 
 const node = (id: string, type: string) => ({ id, type, name: `${id} name`, checks: [] })
 setConfig({ estates: [{ id: 'fernhill', label: 'fernhill', nodes: [node('fernhill-repo', 'repo'), node('fernhill-site', 'site'), node('fernhill-cms', 'cms')], edges: [{ from: 'fernhill-repo', to: 'fernhill-site', type: 'deploy' }] }] } as unknown as Config)
@@ -204,4 +204,20 @@ test('no snapshot (the server is starting): the map gets unknown statuses at onc
   assert.equal(await b, true)
   assert.deepEqual([st().link, st().nodes['fernhill-site'].status], ['live', 'down'])
   mock.restoreAll()
+})
+
+test('a check with words of its own: they name the problem everywhere, and its results add no response time', () => {
+  const words = { ci: { degraded: 'CI failing' } }, bad = { id: 'ci', status: 'degraded', detail: 'x', at: 2000, ms: null }
+  load(snap({ words, nodes: { 'fernhill-repo': entry('degraded', { responseMs: null, history: [], checks: [bad] }), 'fernhill-site': entry('ok') } as unknown as Snapshot['nodes'] }))
+  const sum = () => summarize(st(), Date.now())
+  assert.deepEqual([sum().word, sum().quiet, sum().estates[0].text], ['CI failing', 'needs a look: CI failing', 'CI failing'])
+  assert.equal(reasonOf(st().nodes['fernhill-repo'], Date.now(), st().words), 'CI failing')
+  live.apply('check.result', { node: 'fernhill-site', check: 'ci', status: 'degraded' }, 11)
+  assert.deepEqual([st().nodes['fernhill-site'].history, st().nodes['fernhill-site'].responseMs], [[100, 120], 120])
+  live.apply('node.status', { node: 'fernhill-site', status: 'down' }, 12)
+  assert.deepEqual([sum().first?.id, sum().word], ['fernhill-site', undefined]) // an outage goes first
+  live.apply('node.status', { node: 'fernhill-site', status: 'degraded' }, 12.5)
+  assert.equal(sum().estates[0].text, '2 CI failing')
+  live.apply('check.result', { node: 'fernhill-site', check: 'http', status: 'degraded', ms: 4000 }, 13)
+  assert.equal(wordOf(st().words, { status: 'down', checks: [bad as never] }), undefined) // the word of another status
 })

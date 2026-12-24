@@ -76,6 +76,8 @@ Every `/hooks/*` request is verified before anything else happens (see §4).
 | `GITHUB_DEPLOY` | Actions: **write** | `workflow_dispatch`, re-run, cancel |
 | `GITHUB_ADMIN` (optional, short-lived) | Webhooks: write, Issues: write | One-off webhook setup, "incident → issue" |
 
+`GITHUB_READ` as used by `plugins/github` since 1.6.0 needs only Contents, Actions and Pull requests, all read. It leaves the server in one place, the `Authorization` header to `api.github.com`; the browser learns only whether it is set. Text from GitHub (titles, messages, names) is shown as text, cut to a length, without control and direction characters; addresses GitHub sends are ignored, links are built from checked parts and lead to `https://github.com` only.
+
 Confirmed facts:
 
 - `workflow_dispatch` needs **Actions: write**. `repository_dispatch` needs **Contents: write**, which can also push code. So deploys use `workflow_dispatch`.

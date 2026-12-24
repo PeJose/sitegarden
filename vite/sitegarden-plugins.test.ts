@@ -20,6 +20,15 @@ test('imports the web entry of each listed plugin that has one, skips the others
 
 test('no plugins or no config: an empty list; an unreadable manifest fails naming the plugin', () => {
   assert.equal(webPluginsModule(config(['./server-only'])), '\nexport default []')
-  assert.equal(webPluginsModule(path.join(dir, 'nope.yaml')), 'export default []')
+  assert.equal(webPluginsModule(path.join(dir, 'nope.yaml')), '\nexport default []')
   assert.throws(() => webPluginsModule(config(['./missing'])), /web plugin "\.\/missing": cannot read its manifest/)
+})
+
+test('the app\'s own plugins are always in, once', () => {
+  const own = path.join(dir, 'own')
+  fs.mkdirSync(own); fs.mkdirSync(path.join(own, 'x')); fs.mkdirSync(path.join(own, 'empty'))
+  fs.writeFileSync(path.join(own, 'x/package.json'), JSON.stringify({ sitegarden: { id: 'x', web: './web.tsx' } }))
+  const want = `import p0 from ${JSON.stringify(path.join(own, 'x/web.tsx'))}\nexport default [p0]`
+  assert.equal(webPluginsModule(config(['./server-only']), undefined, own), want)
+  assert.equal(webPluginsModule(config(['./own/x']), undefined, own), want)
 })

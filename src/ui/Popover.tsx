@@ -1,9 +1,10 @@
 import { edges, nodeById, nodes } from '../mock/data'
 import { live, useEngine } from '../live/store'
 import { NO_DEPLOY, deploy } from '../live/demo'
-import type { LinkItem, MockNode, Status } from '../mock/types'
-import { minutesSince, statusTime } from '../summary'
+import type { LinkItem, MockNode, NodeState, Words } from '../mock/types'
+import { minutesSince, statusTime, wordOf } from '../summary'
 import { ago, useNow } from '../lib/time'
+import { extConfig, registry } from '../ext/registry'
 import { Dot, COLOR } from './Dots'
 
 const TYPE = { cms: 'STUDIO', repo: 'REPO', site: 'SITE', job: 'JOB', db: 'DATABASE' } as const
@@ -28,15 +29,16 @@ const BLOCK: Record<string, { bg: string; fg: string }> = {
 }
 const BAR = { ok: COLOR.ok, warn: COLOR.warn, down: COLOR.down, idle: COLOR.idle }
 
-function describe(status: Status, ms: number | null, since: number, now: number) {
+function describe({ status, responseMs: ms, since, checks }: NodeState, now: number, words: Words) {
   const mins = minutesSince(since, now)
+  const word = status === 'degraded' || status === 'unknown' ? wordOf(words, { status, checks }) : undefined, timed = checks.some((c) => !words[c.id])
   switch (status) {
     case 'down': return { tone: 'down', title: mins < 1 ? 'Just went down' : `Down for ${mins} min`, side: 'timeout 10 s' }
     case 'working': return { tone: 'warn', title: 'Deploying', side: 'in progress' }
-    case 'degraded': return { tone: 'warn', title: 'Slow', side: ms ? `${ms} ms` : 'no answer' }
+    case 'degraded': return { tone: 'warn', title: word ?? 'Slow', side: word ? '' : ms ? `${ms} ms` : 'no answer' }
     case 'paused': return { tone: 'idle', title: 'Paused', side: '' }
-    case 'unknown': return { tone: 'idle', title: 'Not checked yet', side: '' }
-    default: return { tone: 'ok', title: 'Healthy', side: ms ? `200 · ${ms} ms` : 'answering' }
+    case 'unknown': return { tone: 'idle', title: word ?? 'Not checked yet', side: '' }
+    default: return { tone: 'ok', title: 'Healthy', side: ms ? `200 · ${ms} ms` : timed || !checks.length ? 'answering' : '' }
   }
 }
 
@@ -55,15 +57,19 @@ function Spark({ values, down }: { values: number[]; down: boolean }) {
   )
 }
 
+// Sections that plugins add to the details of a node.
+export const nodeDetails = (nodeId: string) => registry.resolve('node', 'details', extConfig.extensions).map((x) => x.render({ nodeId }))
+
 // What the details of a node are made of, for the card beside its pin and the sheet on phones.
 export function useNodeCard(nodeId: string) {
   const n = nodeById(nodeId)!
   const st = useEngine((s) => s.nodes[nodeId])
   const demo = useEngine((s) => s.demo)
   const link = useEngine((s) => s.link), seen = useEngine((s) => s.seen)
+  const words = useEngine((s) => s.words)
   const now = useNow(15000)
   const edge = edges.find((e) => e.type === 'deploy' && (e.from === nodeId || e.to === nodeId)) ?? edges.find((e) => e.type === 'deploy' && nodeById(e.from)?.group === n.group)
-  const d = describe(st.status, st.responseMs, st.since, statusTime({ link, seen }, now))
+  const d = describe(st, statusTime({ link, seen }, now), words)
   const links = popLinks(n)
   const shape = st.status === 'down' ? 'diamond' : st.status === 'working' || st.status === 'degraded' ? 'square' : 'circle'
   return {
@@ -89,6 +95,7 @@ export function useNodeCard(nodeId: string) {
             <div className="cap">Response time, last 24 h</div>
           </div>
         )}
+        {nodeDetails(nodeId)}
         <div className="links">
           {links.map((l) => <a key={l.label} href={l.url} target="_blank" rel="noreferrer">{l.label} ↗</a>)}
         </div>

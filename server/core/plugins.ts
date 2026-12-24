@@ -20,6 +20,7 @@ export const Manifest = z.object({
   contributes: z.looseObject({ themes: list, buildingPacks: list, edgeTypes: list, nodeTypes: z.array(z.object({ id: z.string(), extends: z.string().optional() })).optional() }).default({}),
   permissions: z.object({ network: z.array(z.string()).default([]), secrets: z.array(z.string()).default([]), actions: z.array(z.string()).default([]) }).default({ network: [], secrets: [], actions: [] }), // network and secrets are enforced by ctx.http; actions are stored only
   tier: z.literal('trusted').default('trusted'),
+  offer: z.string().optional(), // bundled plugins only: Settings shows a switch for it with this line
 })
 export type Manifest = z.output<typeof Manifest>
 
@@ -35,6 +36,7 @@ export function satisfies(version: string, range: string): boolean {
 }
 
 export interface PluginRecord { id: string; dir: string; version: string; manifest?: Manifest; status: 'loaded' | 'failed'; error?: string }
+type Configured = Omit<Planned, 'check'> & { check: Omit<CheckDef, 'run'> & { run(node: CheckNode): ReturnType<CheckTypeDef['run']> } }
 interface Entry extends PluginRecord { manifest: Manifest }
 export interface HostOptions { baseDir: string; db?: Db; http?: ReturnType<typeof createHttp>; emit?: (type: string, data: unknown) => void; importModule?: (file: string) => Promise<{ default?: Plugin }> }
 
@@ -82,6 +84,7 @@ export function createHost({ baseDir, db, http = createHttp({ secrets: createSec
       },
       emit,
       http: http.forPlugin(manifest),
+      secret(name) { if (!manifest.permissions.secrets.includes(name)) throw new Error(`plugin ${id} may not use secret ${name}`); return http.secretState(name) },
     }
     return c
   }
@@ -161,7 +164,7 @@ export function createHost({ baseDir, db, http = createHttp({ secrets: createSec
     shorthands: () => shorthands.map((s) => s.def),
     checkTypes: () => [...checkTypes.values()].map((c) => c.def),
     // The `checks:` entries of the given nodes, each as a check that runs with its own config.
-    configured: (nodes: CheckNode[]): Planned[] => nodes.flatMap((node) => ((node.checks ?? []) as { type: string; every: string }[]).flatMap((e, index) => {
+    configured: (nodes: CheckNode[]): Configured[] => nodes.flatMap((node) => ((node.checks ?? []) as { type: string; every: string }[]).flatMap((e, index) => {
       const t = checkTypes.get(e.type)
       return t ? [{ node, cfg: JSON.stringify(e), check: { id: `${e.type}#${index}`, every: e.every, run: (n: CheckNode) => t.def.run(e, n, { ...t.ctx, index }) } }] : []
     })),
@@ -170,8 +173,16 @@ export function createHost({ baseDir, db, http = createHttp({ secrets: createSec
 }
 export type Host = ReturnType<typeof createHost>
 
+const BUNDLED = path.resolve(import.meta.dirname, '../../plugins')
+export interface Offer { id: string; dir: string; offer: string; secrets: string[] }
+// Plugins that come with the app and can be turned on in Settings.
+export const offers = (): Offer[] => fs.readdirSync(BUNDLED).flatMap((d) => {
+  const file = path.join(BUNDLED, d, 'package.json'), m = fs.existsSync(file) ? Manifest.safeParse(JSON.parse(fs.readFileSync(file, 'utf8')).sitegarden) : undefined
+  return m?.success && m.data.offer ? [{ id: m.data.id, dir: path.join(BUNDLED, d), offer: m.data.offer, secrets: m.data.permissions.secrets }] : []
+})
+
 // `SITEGARDEN_DEMO=1` adds the mock plugin to the list unless some entry already points at it.
 export function withDemo(list: string[], baseDir: string, demo = process.env.SITEGARDEN_DEMO === '1') {
-  const mock = path.resolve(import.meta.dirname, '../../plugins/mock')
+  const mock = path.join(BUNDLED, 'mock')
   return demo && !list.some((e) => path.resolve(baseDir, e) === mock) ? [...list, mock] : list
 }

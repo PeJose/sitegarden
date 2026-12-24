@@ -30,7 +30,7 @@ fs.writeFileSync(path.join(dir, 'web/assets/app-1a2b.js'), 'console.log(1)')
 fs.writeFileSync(path.join(dir, 'web/favicon.svg'), '<svg/>')
 for (const f of ['manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'badge-96.png', 'apple-touch-icon.png']) fs.copyFileSync(path.join(root, 'public', f), path.join(dir, 'web', f))
 fs.writeFileSync(process.env.SITEGARDEN_CONFIG, base)
-const { bootstrap, bus, db, host, http } = await import('./config')
+const { bootstrap, bus, db, host, http, secrets } = await import('./config')
 const clients: { id: string; hops?: number }[] = [], forPlugin = http.forPlugin
 http.forPlugin = (m, hops) => { clients.push({ id: m.id, hops }); return forPlugin(m, hops) }
 const { alerts, app, scheduler } = await import('./app')
@@ -435,6 +435,56 @@ test('/api/push with auth on: a signed-in user sees and removes only their own d
 test('the push client follows no redirect, and a test takes JSON only', async () => {
   assert.deepEqual(clients.filter((c) => c.id === 'push'), [{ id: 'push', hops: 0 }])
   assert.equal((await app.request('/api/push/1/test', { method: 'POST', body: '{}', headers: { 'Content-Type': 'text/plain' } })).status, 415)
+})
+
+test('/api/details: only what an active check says about its node, with secrets redacted', async () => {
+  const details = (n: { id: string }) => ({ of: n.id, note: 'tok-abcdef123' }), off = host.checks, def = { id: 'x', every: '1d', run: () => undefined, details }
+  host.checks = () => [def]
+  secrets.value('SG_TEST_TOKEN') // used once: known from here on
+  try {
+    const get = (check: string, node?: string) => app.request(`/api/details/${check}${node === undefined ? '' : `?node=${encodeURIComponent(node)}`}`)
+    assert.equal((await get('x', 'a')).status, 404) // not running
+    scheduler.set([{ id: 'a', type: 'repo' }], [def])
+    const r = await get('x', 'a')
+    assert.deepEqual([r.status, r.headers.get('Cache-Control')], [200, 'no-store'])
+    assert.deepEqual(await r.json(), { of: 'a', note: '[secret:SG_TEST_TOKEN]' })
+    for (const [c, n] of [['x'], ['x', 'b'], ['x', 'nope'], ['y', 'a'], ['http', 'a']]) assert.equal((await get(c, n)).status, 404)
+  } finally { host.checks = off; scheduler.set([], []) }
+})
+
+test('/api/plugins/:id turns a bundled plugin on and off in the config, keeps the rest of it, and knows no other name', async () => {
+  const put = (id: string, body: unknown, headers = {}) => app.request(`/api/plugins/${id}`, { method: 'PUT', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', ...headers } })
+  const offer = async () => (await json(app.request('/api/settings')))[1].offers.find((o: any) => o.id === 'github'), before = db.latestRev(), rests = db.getRev(before)!.yaml
+  assert.deepEqual([(await offer()).on, (await offer()).secrets], [false, [{ name: 'GITHUB_READ', state: 'missing' }]])
+  for (const id of ['nope', 'mock', '..%2Fmock', 'essentials']) assert.equal((await put(id, { on: true })).status, 404, id)
+  for (const b of [null, {}, { on: 'yes' }]) assert.equal((await put('github', b)).status, 400)
+  assert.equal((await put('github', { on: true }, { 'Content-Type': 'text/plain' })).status, 415)
+  assert.equal(db.latestRev(), before)
+  assert.equal((await put('github', { on: true })).status, 200)
+  assert.equal(db.latestRev(), before + 1)
+  assert.deepEqual([(await offer()).on, host.plugins().map((p) => [p.id, p.status])], [true, [['essentials', 'loaded'], ['github', 'loaded']]])
+  assert.deepEqual((await json(app.request('/api/config')))[1].plugins, ['essentials', 'github'])
+  assert.equal((await put('github', { on: true })).status, 200)
+  assert.equal(db.latestRev(), before + 1) // nothing to change
+  assert.equal((await put('github', { on: false })).status, 200)
+  const flat = (y: string) => y.replace(/[\[\]\s]/g, '')
+  assert.equal(flat(db.getRev(before + 2)!.yaml), flat(rests))
+  assert.ok(!JSON.stringify(await json(app.request('/api/settings'))).includes(root))
+})
+
+test('with auth on, details need a sign-in and plugins one who may manage: not a generated token', async () => {
+  const who = { 'Tailscale-User-Login': 'owner@example.com' }, rev = db.latestRev(), kept = db.getRev(rev)!.yaml
+  db.storeRev(rev, base + 'auth: { enabled: true, mode: tailscale, users: [Owner@example.com] }\n', 'test')
+  try {
+    const call = (method: string, url: string, headers: Record<string, string>, body?: unknown) => app.request(url, { method, headers: { ...headers, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+    const { id, token } = await (await call('POST', '/api/tokens', who, { name: 'bot' })).json() as { id: number; token: string }, at = db.latestRev()
+    assert.equal((await call('GET', '/api/details/github?node=a', {})).status, 401)
+    assert.equal((await call('GET', '/api/details/github?node=a', who)).status, 404)
+    assert.equal((await call('PUT', '/api/plugins/github', {}, { on: true })).status, 401)
+    assert.equal((await call('PUT', '/api/plugins/github', { Authorization: `Bearer ${token}` }, { on: true })).status, 403)
+    assert.equal(db.latestRev(), at)
+    await call('DELETE', `/api/tokens/${id}`, who)
+  } finally { db.storeRev(db.latestRev(), kept, 'test') }
 })
 
 test('results on the event bus reach the alerts, and what was sent is stored', async () => {

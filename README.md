@@ -2,7 +2,7 @@
 
 A self-hosted map of everything you run: repositories, CMS studios, hosts and sites, drawn as a hand-painted garden. Each project is a plot; each repo, studio or site is a building on it. You see what connects to what, whether it is up, and what is moving right now, and every link and action is one click away.
 
-> **Status: 1.0, the first milestone (Seed).** The map shows real check results from the server, runs in Docker behind Tailscale with auth, and is updated with `sg deploy` (the sample config runs a `mock` plugin so it looks alive). GitHub status and deploys come next (see [Roadmap](#roadmap)); breaking config changes are listed in the [changelog](CHANGELOG.md).
+> **Status: 1.0, the first milestone (Seed).** The map shows real check results from the server, runs in Docker behind Tailscale with auth, and is updated with `sg deploy` (the sample config runs a `mock` plugin so it looks alive). Repos can show their CI, runs and pull requests ([GitHub status](#github-status)); deploys come next (see [Roadmap](#roadmap)); breaking config changes are listed in the [changelog](CHANGELOG.md).
 
 ## Why
 
@@ -12,6 +12,7 @@ Homelab mappers think in servers and racks, link dashboards are tiles, and uptim
 
 - **Garden map.** Projects are laid out as plots with streets, buildings and paths, generated from a seed so the layout is stable. Light and night themes, plus a plain list view ("Boring") with the same data.
 - **Status at a glance.** Every status has a colour, a shape and a label; nothing relies on colour alone.
+- **GitHub status.** A repo shows whether its CI passes, its recent runs, the latest commits and the pull requests waiting to ship. Read only, off until you turn it on.
 - **Rendered on the server.** The map is rendered once into content-addressed image tiles; the browser only downloads them. Unchanged config renders nothing.
 - **Config in git.** One `sitegarden.yaml` describes your projects. `plan` shows what would change on the server, `apply` stores it as the next revision and renders it.
 
@@ -93,7 +94,46 @@ The map, popover, status strip, Inventory and Links show the server's statuses: 
 
 ### Mock plugin and demo mode
 
-`plugins/mock` provides a `mock` check type that makes up statuses and response times from a node's `mock:` block (`initialStatus` for the first run, `baseMs` for the timing), with the occasional slow or broken site that recovers by itself. The sample config lists it and gives each mocked node `checks: [{ type: mock, every: 15s }]`. While it is loaded, the map also plays demo deploy and webhook flows; without it, deploy buttons are disabled until the GitHub plugin (M3). `SITEGARDEN_DEMO=1` loads it even when the config does not list it.
+`plugins/mock` provides a `mock` check type that makes up statuses and response times from a node's `mock:` block (`initialStatus` for the first run, `baseMs` for the timing), with the occasional slow or broken site that recovers by itself. The sample config lists it and gives each mocked node `checks: [{ type: mock, every: 15s }]`. While it is loaded, the map also plays demo deploy and webhook flows; without it, deploy buttons are disabled: real deploys are not built yet. `SITEGARDEN_DEMO=1` loads it even when the config does not list it.
+
+### GitHub status
+
+`plugins/github` reads GitHub for every `repo` node: from its `repo: owner/name`, or else from its GitHub links when they all lead to one repo. A node with a `mock:` block gets made-up data. Nothing is sent to GitHub until the plugin is on.
+
+- **CI failing** (degraded) means that on the default branch the newest finished run of some workflow failed. Cancelled and skipped runs do not count, nor do pull request runs, disabled workflows and Dependabot's own jobs. A run in progress does not hide the failure before it. It is never "down", so it sends no notification.
+- When GitHub cannot be reached or the request limit is used up, the last data stays with its age; after a day the status is "No news from GitHub". A refused token, a repo that is not found and a missing permission are explained in the node details.
+- Without a token only public repos work, and GitHub allows 60 requests an hour from your server's address: one repo is looked at every 10 minutes, five about every half an hour. With a token it is every 2 minutes. "Check now" asks at once.
+
+**Turn it on.** For public repos open Settings on the map and switch on "GitHub status" under Plugins; that is all. For private repos, first give the server a token:
+
+1. On GitHub: your picture, Settings, Developer settings, Personal access tokens, Fine-grained tokens, "Generate new token". Choose the owner of the repos, an expiry date, "Only select repositories" with the repos on your map, and under Repository permissions **Read-only** for **Actions**, **Contents** and **Pull requests** (Metadata comes by itself). Nothing else. Copy the token.
+2. On the server, over SSH, in the sitegarden folder. The second line waits for you to paste the token and press Enter; it is not shown and does not end up in the shell history:
+
+   ```sh
+   cd /opt/sitegarden && install -d -m 700 secrets
+   read -rs T && (umask 077; printf %s "$T" > secrets/github_read); unset T
+   chown 1000:1000 secrets/github_read && chmod 400 secrets/github_read   # the app runs as user 1000
+   ```
+
+3. Tell Docker about it in `docker-compose.override.yml`, which Compose reads next to `docker-compose.yml` and which updates leave alone. This writes the file; if you already have one, add these lines to it by hand:
+
+   ```sh
+   [ -e docker-compose.override.yml ] && echo "you already have one, edit it" || cat > docker-compose.override.yml <<'EOF'
+   services:
+     sitegarden:
+       environment:
+         GITHUB_READ_FILE: /run/secrets/github_read
+       secrets: [github_read]
+   secrets:
+     github_read:
+       file: ./secrets/github_read
+   EOF
+   docker compose up -d --no-deps sitegarden   # restarts the app only, not Tailscale
+   ```
+
+4. On the phone: Settings, Plugins, switch on "GitHub status". Below it stands "GITHUB_READ is set".
+
+A new token goes into the same file (steps 2, then `docker compose restart sitegarden`). `GITHUB_READ` as a plain environment variable works too, but then `docker inspect` shows it. Instead of the switch you can add `./plugins/github` to `plugins:` in the config and run `sg apply`; the switch makes the same edit, so run `sg pull` afterwards if you keep the config in git.
 
 ### Secrets
 
@@ -115,7 +155,7 @@ services:
     secrets: [github_read]
 secrets:
   github_read:
-    file: ./github_read.txt
+    file: ./secrets/github_read
 ```
 
 Plugins never see a value. A plugin makes requests only through `ctx.http(url, init)`, which replaces `${secret:NAME}` in the URL and header values at send time, and only for names in the plugin's manifest `permissions.secrets`. `permissions.network` lists the hosts it may call (`api.github.com`, `*.example.org`, or `*`). Requests to loopback, private, link-local, CGNAT and metadata addresses are refused after DNS resolution (every answer is checked, and the connection uses the checked address); `allowPrivate: true` on a request opts in for an internal service (cloud metadata addresses stay blocked). Redirects are followed at most 5 times, each hop re-checked, and `authorization` and secret headers are dropped when the origin (scheme, host or port) changes. Requests time out after 10 s and responses are capped at 5 MB. Secret values (and their base64 form) are replaced with `[secret:NAME]` in logs, events and check details.

@@ -1,0 +1,47 @@
+# Test fixture for the GitHub plugin. It starts switched off, as after an upgrade; github.spec.ts turns it on in Settings.
+world:
+  seed: e2e
+plugins:
+  - ../plugins/essentials
+  - ../plugins/mock
+groups:
+  - id: fernhill
+    label: fernhill
+  - id: copperleaf
+    label: copperleaf
+nodes:
+  - id: fernhill-repo
+    type: repo
+    group: fernhill
+    name: acme/fernhill
+    host: GitHub
+    repo: acme/fernhill
+  - id: fernhill-site
+    type: site
+    group: fernhill
+    name: fernhill.example
+    host: host.example
+    url: https://fernhill.example
+    checks:
+      - type: mock
+        every: 2s
+    mock: { checks: [], baseMs: 150, initialStatus: ok }
+  - id: notes-repo # its repo comes from the link
+    type: repo
+    group: copperleaf
+    name: notes
+    host: GitHub
+    links:
+      - label: Actions
+        url: https://github.com/acme/notes/actions
+  - id: copperleaf-repo # not found: private, or a typo
+    type: repo
+    group: copperleaf
+    name: acme/copperleaf
+    host: GitHub
+    repo: acme/copperleaf
+edges:
+  - from: fernhill-repo
+    to: fernhill-site
+    type: deploy
+    label: FTPS

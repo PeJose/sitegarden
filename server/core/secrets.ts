@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 
 type Got = { value: string } | { error?: string }
+export type SecretState = 'set' | 'missing' | 'unreadable'
 
 // Values come from env NAME or the file named by NAME_FILE (trimmed). Read on first use and kept; a restart picks up new values.
 export function createSecrets(env: Record<string, string | undefined> = process.env, readFile: (f: string) => string = (f) => fs.readFileSync(f, 'utf8')) {
@@ -20,6 +21,7 @@ export function createSecrets(env: Record<string, string | undefined> = process.
   const value = (name: string) => 'value' in get(name) ? (get(name) as { value: string }).value : undefined
   return {
     value,
+    state: (name: string): SecretState => { const g = get(name); return 'value' in g ? 'set' : g.error ? 'unreadable' : 'missing' },
     // A secret the server made itself: from here on it is redacted like the others.
     keep(name: string, value: string) { known.add(name); cache.set(name, { value }) },
     // Declared names with no value, with the reason when the file could not be read.

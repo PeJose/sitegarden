@@ -12,3 +12,5 @@ playwright-report
 .env
 .env.*
 *.hash
+secrets
+docker-compose.override.yml
