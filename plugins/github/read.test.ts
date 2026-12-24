@@ -75,6 +75,10 @@ test('the repo of a node: `repo:`, else the one all GitHub links lead to', () =>
   assert.equal(links('https://github.com/acme/notes/actions', 'https://github.com/Acme/notes/pulls', 'https://example.com/a/b'), 'Acme/notes')
   assert.equal(links('https://github.com/acme/notes/actions', 'https://github.com/acme/fernhill'), null)
   assert.equal(links('https://github.com/acme', 'https://github.com.evil.example/a/b', 'https://gitlab.com/a/b'), null)
+  for (const u of ['orgs/acme/projects/1', 'settings/tokens', 'sponsors/acme', 'marketplace/actions', 'apps/dependabot', 'features/actions', 'topics/garden', 'Users/acme']) {
+    assert.equal(links(`https://github.com/${u}`), null, u)
+    assert.equal(links(`https://github.com/${u}`, 'https://github.com/acme/notes'), 'acme/notes', u)
+  }
   assert.equal(repoOf({ id: 'n', type: 'repo' }), null)
   for (const r of ['a/..', './b', 'a/b/c', 'a', 'a b/c', 'a/b?x', '']) assert.equal(isRepo(r), false, r)
 })

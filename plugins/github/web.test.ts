@@ -8,7 +8,7 @@ import type { Details } from './types'
 
 const { Panel, ago, link } = await import('./web')
 const NOW = Date.parse('2027-01-10T12:00:00Z')
-const base: Details = { repo: 'acme/fernhill', renamed: false, branch: 'main', at: NOW - 5 * 60_000, problem: null, retryAt: null, failing: [], runs: [], commits: [], pulls: [], morePulls: false }
+const base: Details = { repo: 'acme/fernhill', renamed: false, branch: 'main', at: NOW - 5 * 60_000, problem: null, retryAt: null, failing: [], runs: [], partial: false, commits: [], pulls: [], morePulls: false }
 const html = (d: Partial<Details>, failed = false) => render(createElement(Panel, { d: { ...base, ...d }, now: NOW, failed }))
 const hrefs = (s: string) => [...s.matchAll(/href="([^"]*)"/g)].map((m) => m[1])
 
@@ -35,6 +35,8 @@ test('a link is built only from parts that are what they should be', () => {
 test('says what is known, how old it is, and what is wrong', () => {
   assert.match(html({}), /No CI runs on main · asked 5 min ago/)
   assert.match(html({}), /No open pull requests/)
+  const passed = html({ partial: true, runs: readRuns({ total_count: 1, workflow_runs: [run(1)] }).runs })
+  assert.match(passed, /No failed run among the latest on main/); assert.ok(!passed.includes('CI passed'))
   assert.match(html({ pulls: null, commits: null, runs: null, at: null }), /not asked yet/)
   assert.ok(!html({ pulls: null }).includes('WAITING TO SHIP'))
   assert.match(html({ problem: 'GitHub does not answer.', retryAt: NOW + 90_000 }), /does not answer\. Next try in 2 min\. What you see is from 5 min ago\./)

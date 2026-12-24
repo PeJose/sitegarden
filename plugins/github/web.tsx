@@ -43,7 +43,7 @@ export function Panel({ d, now, failed }: { d: Details; now: number; failed?: bo
         {d.renamed && <p className="feed-note warn">This repo is now called {d.repo}. Change it in the config too.</p>}
         {d.failing.map((f) => <Row key={f.workflow} href={link(d.repo, 'actions/runs', f.run)} mark="bad" title={f.name}><span className="bad">failed</span> on {dots(branch, ago(f.at, now))}</Row>)}
         {(d.at || !d.problem) && <p className="feed-note">
-          {runs && dots(!d.failing.length && (runs.some((r) => r.state === 'passed') ? `CI passed on ${branch}` : runs.length ? `No finished run on ${branch} yet` : `No CI runs on ${branch}`), running > 0 && `${running} running now`)}
+          {runs && dots(!d.failing.length && (d.partial ? `No failed run among the latest on ${branch}` : runs.some((r) => r.state === 'passed') ? `CI passed on ${branch}` : runs.length ? `No finished run on ${branch} yet` : `No CI runs on ${branch}`), running > 0 && `${running} running now`)}
           {runs && ' · '}{d.demo ? 'made-up data' : failed ? 'could not be read again' : d.at ? `asked ${ago(d.at, now)}` : 'not asked yet'}
         </p>}
       </section>

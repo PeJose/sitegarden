@@ -4,14 +4,15 @@ import type { Commit, Details, Failing, Pull, Run } from './types'
 
 const SECOND = 1000, MIN = 60 * SECOND, HOUR = 60 * MIN, DAY = 24 * HOUR
 const COST = 3.5 // requests per look: runs, commits, pull requests, and now and then the repo or its workflows
-const RUNS = 20, SHOWN = 10 // runs asked for (half a page: one takes about 14 KB) and kept for the details
+const RUNS = 20, MANY = 100, SHOWN = 10 // runs asked for each time (one takes about 14 KB), when that does not reach what is known, and kept for the details
 const AGAIN = 15 * SECOND // "Check now" asks GitHub at most this often
 
-type Part = 'info' | 'runs' | 'commits' | 'pulls' | 'workflows'
-const NEEDS: Record<Part, string> = { info: 'Metadata', runs: 'Actions', workflows: 'Actions', commits: 'Contents', pulls: 'Pull requests' }
+type Part = 'info' | 'runs' | 'commits' | 'pulls' | 'many' | 'run' | 'workflows'
+const TAGGED: Part[] = ['info', 'runs', 'commits', 'pulls'] // asked again and again with the same address
+const NEEDS: Record<Part, string> = { info: 'Metadata', runs: 'Actions', many: 'Actions', run: 'Actions', workflows: 'Actions', commits: 'Contents', pulls: 'Pull requests' }
 type Kind = 'offline' | 'garbled' | 'limit' | 'token' | 'missing' | 'denied'
 interface Problem { kind: Kind; text: string }
-class Trouble extends Error { kind: Kind; constructor(kind: Kind, text: string) { super(text); this.kind = kind } }
+class Trouble extends Error { kind: Kind; status?: number; constructor(kind: Kind, text: string, status?: number) { super(text); this.kind = kind; this.status = status } }
 const GARBLED = 'GitHub sent an answer that could not be read.'
 const BAD_TOKEN = 'GitHub refused the token. It may have expired or been copied incompletely: make a new one and put it in GITHUB_READ.'
 
@@ -23,6 +24,9 @@ interface Repo {
   at: number // the last complete look
   tags: Partial<Record<Part, string>>
   runs: Run[] | null // null: not known
+  last: number // the newest run seen
+  gap: boolean // the last list did not reach back to it
+  partial: boolean // there are older runs that were never seen
   failing: Failing[]
   idle: { of: string; at: number; workflows: number[] } // which of the failing workflows are disabled or gone
   commits: Commit[] | null
@@ -30,7 +34,7 @@ interface Repo {
   morePulls: boolean
   problem: Problem | null
 }
-const empty = () => ({ tags: {}, runs: null, failing: [], idle: { of: '', at: 0, workflows: [] }, commits: null, pulls: null, morePulls: false })
+const empty = () => ({ tags: {}, runs: null, last: 0, gap: false, partial: false, failing: [], idle: { of: '', at: 0, workflows: [] }, commits: null, pulls: null, morePulls: false })
 const blank = (name: string): Repo => ({ name, branch: null, infoAt: 0, at: 0, problem: null, ...empty() })
 const whole = (v: string | null) => (v !== null && /^\d{1,15}$/.test(v.trim()) ? Number(v) : null)
 
@@ -38,7 +42,7 @@ export function createGithub(ctx: Pick<PluginContext, 'http' | 'secret' | 'store
   const repos = new Map<string, Repo>(), tried = new Map<string, number>(), seen = new Map<string, number>(), told = new Map<string, string>()
   // One queue and one limit for all repos. While `hold` lasts nothing is asked on a timer, and when it is `hard` not by hand either.
   let queue: Promise<unknown> = Promise.resolve()
-  let limit: number | null = null, failures = 0, hold: { until: number; hard: boolean; problem: Problem | null } = { until: 0, hard: false, problem: null }
+  let limit: number | null = null, failures = 0, failedAt = 0, hold: { until: number; hard: boolean; problem: Problem | null } = { until: 0, hard: false, problem: null }
 
   const token = () => ctx.secret('GITHUB_READ')
   const keyOf = (repo: string) => `repo:${repo.toLowerCase()}`
@@ -52,7 +56,7 @@ export function createGithub(ctx: Pick<PluginContext, 'http' | 'secret' | 'store
 
   // How long a repo rests between two looks: long enough for all of them to share the limit of an hour.
   function rest() {
-    seen.forEach((t, k) => { if (now() - t > 15 * MIN) seen.delete(k) }) // no longer on the map
+    seen.forEach((t, k) => { if (now() - t > HOUR) seen.delete(k) }) // no longer on the map
     const authed = token() === 'set'
     return Math.max(authed ? 2 * MIN : 10 * MIN, (seen.size * COST * HOUR) / ((limit ?? (authed ? 5000 : 60)) * 0.6))
   }
@@ -61,10 +65,11 @@ export function createGithub(ctx: Pick<PluginContext, 'http' | 'secret' | 'store
   function account(h: Headers, status: number, body: string) {
     const max = whole(h.get('x-ratelimit-limit')), left = whole(h.get('x-ratelimit-remaining')), reset = whole(h.get('x-ratelimit-reset')), after = h.get('retry-after')
     if (max) limit = max
-    const renewed = reset === null ? now() + HOUR : Math.min(Math.max(reset * SECOND, now() + 5 * SECOND), now() + 65 * MIN) // our clock may be off
+    const date = Date.parse(h.get('date') ?? ''), theirs = Number.isFinite(date) ? date : now() // times in the answer are by GitHub's clock, ours may be off
+    const renewed = now() + (reset === null ? HOUR : Math.min(Math.max(reset * SECOND - theirs, 5 * SECOND), 65 * MIN))
     if (status === 429 || (status === 403 && (left === 0 || after !== null || /rate limit/i.test(body)))) {
-      const wait = whole(after) !== null ? whole(after)! * SECOND : after !== null ? Date.parse(after) - now() : NaN
-      const until = Number.isFinite(wait) ? now() + Math.min(Math.max(wait, 5 * SECOND), DAY) : left === 0 ? renewed : now() + Math.min(MIN * 2 ** failures++, HOUR)
+      const wait = whole(after) !== null ? whole(after)! * SECOND : after !== null ? Date.parse(after) - theirs : NaN
+      const until = Number.isFinite(wait) ? now() + Math.min(Math.max(wait, 5 * SECOND), DAY) : Math.max(left === 0 ? renewed : 0, now() + Math.min(MIN * 2 ** failures++, HOUR)) // longer each time, should the reset make no sense
       hold = { until, hard: true, problem: usedUp() }
       throw new Trouble('limit', hold.problem!.text)
     }
@@ -78,7 +83,7 @@ export function createGithub(ctx: Pick<PluginContext, 'http' | 'secret' | 'store
     if (token() === 'set') headers.Authorization = 'Bearer ${secret:GITHUB_READ}'
     if (tag) headers['If-None-Match'] = tag
     let status: number, h: Headers, body: string
-    try { const res = await ctx.http(`https://api.github.com${path}`, { headers }); status = res.status; h = res.headers; body = await res.text() } catch { throw new Trouble('offline', 'GitHub does not answer.') }
+    try { const res = await ctx.http(`https://api.github.com${path}`, { headers, ...(part === 'many' && { timeoutMs: 30 * SECOND }) }); status = res.status; h = res.headers; body = await res.text() } catch { throw new Trouble('offline', 'GitHub does not answer.') }
     account(h, status, body)
     if (status === 304) return
     if (status === 401) {
@@ -86,11 +91,11 @@ export function createGithub(ctx: Pick<PluginContext, 'http' | 'secret' | 'store
       throw new Trouble('token', BAD_TOKEN)
     }
     if (status === 409 && part === 'commits') return read([], false) // a repo without a commit
-    if ([403, 404, 410, 451].includes(status)) throw new Trouble(part === 'info' && status === 404 ? 'missing' : 'denied', '')
+    if ([403, 404, 410, 451].includes(status)) throw new Trouble(part === 'info' && status === 404 ? 'missing' : 'denied', '', status)
     if (status !== 200) throw new Trouble('offline', `GitHub has a problem (it answered ${status}).`)
     try { read(JSON.parse(body), /rel="next"/.test(h.get('link') ?? '')) } catch { throw new Trouble('garbled', GARBLED) }
     const etag = h.get('etag')
-    if (etag && etag.length < 200) r.tags[part] = etag // only now: a tag of an answer that was not understood would keep it away for good
+    if (etag && etag.length < 200 && TAGGED.includes(part)) r.tags[part] = etag // only now: a tag of an answer that was not understood would keep it away for good
     else delete r.tags[part]
   }
 
@@ -117,32 +122,50 @@ export function createGithub(ctx: Pick<PluginContext, 'http' | 'secret' | 'store
       r.infoAt = now()
     }
     const at = `/repos/${r.name}`, branch = encodeURIComponent(r.branch!)
-    await may('runs', `${at}/actions/runs?branch=${branch}&per_page=${RUNS}&exclude_pull_requests=true`, (j) => {
-      const { runs, oldest, repo: name } = readRuns(j)
-      r.failing = failing(runs, oldest, r.failing)
-      r.runs = runs.slice(0, SHOWN)
+    const list = (part: 'runs' | 'many') => may(part, `${at}/actions/runs?branch=${branch}&per_page=${part === 'runs' ? RUNS : MANY}&exclude_pull_requests=true`, (j) => {
+      const { runs, oldest, last, repo: name } = readRuns(j)
       if (name && name !== r.name) r.infoAt = 0 // renamed since: ask about the repo next time
-    }, () => { r.runs = null; r.failing = [] })
-    const suspects = r.failing.map((f) => f.workflow), of = r.failing.map((f) => f.run).join()
-    if (suspects.length && (r.idle.of !== of || now() - r.idle.at > HOUR)) {
+      r.gap = oldest !== null && oldest > r.last
+      if (r.gap && part === 'runs') return
+      r.failing = failing(runs, oldest, r.failing)
+      r.runs = [...runs, ...(oldest === null ? [] : r.runs ?? []).filter((x) => x.id < oldest!)].slice(0, SHOWN)
+      r.partial = oldest !== null && (r.gap || r.partial)
+      r.last = last
+      r.gap = false // once is enough
+    }, () => Object.assign(r, { runs: null, last: 0, gap: false, partial: false, failing: [] }))
+    if (r.runs && !r.gap) await list('runs')
+    if (r.gap || (!r.runs && !denied.size)) await list('many')
+    const of = () => r.failing.map((f) => f.run).join()
+    if (r.failing.length && (r.idle.of !== of() || now() - r.idle.at > HOUR)) {
+      const suspects = r.failing.map((f) => f.workflow)
       let workflows: number[] = []
       await may('workflows', `${at}/actions/workflows?per_page=100`, (j) => { workflows = readInactive(j, suspects) }, () => {})
-      delete r.tags.workflows // the answer depends on what was asked about
-      r.idle = { of, at: now(), workflows }
+      // A failure that is no longer in the list: was its run deleted, or passed when it was run again? Three of them an hour, in turn.
+      const old = r.failing.filter((f) => !workflows.includes(f.workflow) && !r.runs?.some((x) => x.id === f.run)), from = old.length > 3 ? Math.floor(now() / HOUR) * 3 % old.length : 0
+      for (const f of [...old.slice(from), ...old.slice(0, from)].slice(0, 3)) {
+        let over = false
+        await ask(r, 'run', `${at}/actions/runs/${f.run}`, (j) => { over = readRuns({ workflow_runs: [j] }).runs[0]?.state === 'passed' }).catch((e) => {
+          if (!(e instanceof Trouble) || e.kind !== 'denied') throw e
+          if (e.status === 404) over = r.partial = true // what came before it is not known
+        })
+        if (over) r.failing = r.failing.filter((x) => x !== f)
+      }
+      r.idle = { of: of(), at: now(), workflows }
     }
     await may('commits', `${at}/commits?sha=${branch}&per_page=5`, (j) => { r.commits = readCommits(j) }, () => { r.commits = null })
     await may('pulls', `${at}/pulls?state=open&per_page=10`, (j, more) => { r.pulls = readPulls(j); r.morePulls = more }, () => { r.pulls = null; r.morePulls = false })
     r.at = now()
     r.problem = denied.size ? { kind: 'denied', text: `GitHub does not let ${token() === 'set' ? 'this token' : 'us'} read everything here. Missing permission: ${[...denied].join(', ')} (read-only).` } : null
-    failures = 0
+    failures = failedAt = 0
   }
 
   // Looks when it is time to, or when somebody asks. Says whether it did.
   async function visit(repo: string, r: Repo, asked: boolean): Promise<boolean> {
     const k = keyOf(repo), last = tried.get(k)
-    const due = asked ? now() - (last ?? -DAY) >= AGAIN : now() - Math.max(last ?? 0, r.at) >= rest() * 0.85 || (last === undefined && (!!r.problem || !r.at))
+    const ours = r.problem && r.problem.kind !== 'limit' && r.problem.kind !== 'offline' // a restart may have brought what was missing
+    const due = asked ? now() - (last ?? -DAY) >= AGAIN : now() - Math.max(last ?? 0, r.at) >= rest() * 0.85 || (last === undefined && (!!ours || !r.at))
     if (!due) return false
-    if (now() < hold.until && (hold.hard || !asked)) {
+    if (now() < hold.until && (hold.hard || !asked || now() - failedAt < AGAIN)) { // "Check everything" does not wait for a dead line once per repo
       r.problem = hold.problem ?? r.problem ?? (r.at ? null : usedUp())
       return false
     }
@@ -150,6 +173,7 @@ export function createGithub(ctx: Pick<PluginContext, 'http' | 'secret' | 'store
     try { await look(repo, r) } catch (e) {
       const { kind, message: text } = e instanceof Trouble ? e : new Trouble('garbled', GARBLED)
       r.problem = { kind, text }
+      if (kind === 'offline') failedAt = now()
       if (kind === 'offline') hold = { until: now() + Math.min(MIN * 2 ** failures++, 15 * MIN), hard: false, problem: r.problem }
       if (kind === 'missing') Object.assign(r, empty(), { branch: null, name: repo })
     }
@@ -163,14 +187,16 @@ export function createGithub(ctx: Pick<PluginContext, 'http' | 'secret' | 'store
     if (!r.at || !r.runs || now() - r.at > DAY) return { status: 'unknown', detail: p?.text ?? 'GitHub has not been asked yet.' }
     const bad = broken(r)
     if (bad.length) return { status: 'degraded', detail: `CI failed ${on}: ${bad.slice(0, 3).map((f) => f.name).join(', ')}${bad.length > 3 ? ` and ${bad.length - 3} more` : ''}` }
-    return { status: 'ok', detail: !r.runs.length ? `no CI runs ${on}` : r.runs.some((x) => x.state === 'passed') ? `CI passed ${on}` : `no finished CI run ${on}` }
+    return { status: 'ok', detail: r.partial ? `no failed CI run among the latest ${on}` : !r.runs.length ? `no CI runs ${on}` : r.runs.some((x) => x.state === 'passed') ? `CI passed ${on}` : `no finished CI run ${on}` }
   }
   const facts = (repo: string, r: Repo) => ({
-    repo: r.name, renamed: r.name.toLowerCase() !== repo.toLowerCase(), branch: r.branch, failing: broken(r), runs: r.runs, commits: r.commits, pulls: r.pulls, morePulls: r.morePulls,
+    repo: r.name, renamed: r.name.toLowerCase() !== repo.toLowerCase(), branch: r.branch, failing: broken(r), runs: r.runs, partial: r.partial, commits: r.commits, pulls: r.pulls, morePulls: r.morePulls,
     problem: r.problem?.text ?? (token() === 'unreadable' ? 'The app cannot read the file in GITHUB_READ_FILE, so it asks GitHub without a token.' : null),
   })
 
   return {
+    // A repo that is on the map: it gets its share of the limit before it is looked at.
+    expect: (repo: string) => void seen.set(keyOf(repo), now()),
     // For the scheduler: nothing when there was no reason to look, `same` when GitHub had nothing new.
     async check(node: CheckNode, repo: string, asked: boolean): Promise<CheckResult | undefined> {
       const r = get(repo), k = keyOf(repo), all = () => JSON.stringify([status(r), facts(repo, r)]), before = told.get(node.id) ?? all(), stored = JSON.stringify(r), first = !told.has(node.id)

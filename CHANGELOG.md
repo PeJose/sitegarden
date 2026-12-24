@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Plugin API 1.4 and web SDK 1.1: checks that attach themselves to nodes, have their own words for a status, report "nothing new", and give details to a section in the node details. See `docs/plugins.md`.
 
 ### Changed
+- A plugin's check can run for one node at a time, so waiting for a slow service never delays the checks of your sites.
 - When something is down and something else only slow, the menu names what is down first.
 - The published image contains the web part of every plugin that comes with the app, so turning one on needs no build.
 

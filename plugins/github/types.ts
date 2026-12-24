@@ -15,6 +15,7 @@ export interface Details {
   runs: Run[] | null // null: not known
   commits: Commit[] | null
   pulls: Pull[] | null
+  partial: boolean // GitHub has older runs that were never seen, so a failure may hide there
   morePulls: boolean
   demo?: boolean
 }
