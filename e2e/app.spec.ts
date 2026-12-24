@@ -182,7 +182,7 @@ test.describe('on a phone', () => {
 })
 
 test('Settings offers an update, asks for it, follows it, and tells about a rollback', async ({ page }) => {
-  const info = { enabled: true, current: '1.2.0', latest: '1.3.0', available: true, auto: false, agent: false, last: null as { state: string; version: string } | null }
+  const info = { enabled: true, current: '1.2.0', latest: '1.3.0', checkedAt: Date.now(), failed: false, available: true, auto: false, agent: false, last: null as { state: string; version: string } | null }
   const sent: [string, unknown][] = []
   await page.route('**/api/update', async (route) => {
     const request = route.request()
@@ -216,6 +216,28 @@ test('Settings offers an update, asks for it, follows it, and tells about a roll
   Object.assign(info, { current: '1.3.0', available: false, last: { state: 'done', version: '1.3.0' } })
   await reloaded
   await expect(settings).toContainText('This is the newest version.')
+})
+
+test('Check for updates asks the server, shows what it found, and rests for 30 seconds', async ({ page }) => {
+  await page.clock.install()
+  const info = { enabled: true, current: '1.2.0', latest: '1.2.0', checkedAt: Date.now(), failed: false, available: false, auto: false, agent: true, last: null }
+  let checks = 0
+  await page.route('**/api/update', (route) => route.fulfill({ json: info }))
+  await page.route('**/api/update/check', (route) => { checks++; Object.assign(info, checks === 1 ? { latest: '1.3.0', available: true } : { latest: '1.2.0', available: false, failed: true }); return route.fulfill({ json: { ok: true } }) })
+  await page.goto('/settings')
+  const settings = page.getByRole('region', { name: 'Settings' }), check = settings.getByRole('button', { name: 'Check for updates' })
+  await expect(settings).toContainText('This is the newest version.')
+  await expect(settings).toContainText('Last checked')
+  await check.click()
+  await expect(settings.getByRole('button', { name: 'Update to 1.3.0' })).toBeVisible()
+  await expect(check).toHaveAttribute('aria-disabled', 'true')
+  await check.click({ force: true })
+  expect(checks).toBe(1)
+  await page.clock.fastForward(31_000)
+  await expect(check).toHaveAttribute('aria-disabled', 'false')
+  await check.click()
+  await expect(settings).toContainText('Could not check for a new version')
+  expect(checks).toBe(2)
 })
 
 test('Settings recovers from failed and hung requests, and offers to try again when they keep failing', async ({ page }) => {

@@ -66,6 +66,7 @@ export const updates = createUpdates({ db, dir: DATA, current: VERSION, enabled:
 const jsonOnly = async (c: Context, next: Next) => c.req.header('content-type')?.startsWith('application/json') ? next() : c.json({ error: 'send JSON' }, 415)
 app.get('/api/update', async (c) => c.json(await updates.info(), 200, { 'Cache-Control': 'no-store' }))
 app.on(['POST', 'PUT'], '/api/update', manage, guard, jsonOnly)
+app.on('POST', '/api/update/check', manage, guard, jsonOnly)
 app.post('/api/update', async (c) => {
   const b = (await c.req.json().catch(() => null)) as { version?: unknown } | null
   const refused = await updates.ask(b?.version)
@@ -73,6 +74,7 @@ app.post('/api/update', async (c) => {
   log.info(`[update] asked by ${who(c)}`)
   return c.json({ ok: true }, 202)
 })
+app.post('/api/update/check', async (c) => { await updates.check(); return c.json({ ok: true }) })
 app.put('/api/update', async (c) => {
   const b = (await c.req.json().catch(() => null)) as { auto?: unknown } | null
   if (typeof b?.auto !== 'boolean') return c.json({ error: 'auto must be true or false' }, 400)

@@ -26,16 +26,44 @@ test('newer compares versions by number', () => {
   assert.deepEqual([['1.10.0', '1.9.9'], ['1.2.0', '1.2.0'], ['1.2.0', '1.2.1'], ['2.0.0', '1.9.0']].map(([a, b]) => newer(a, b)), [true, false, false, true])
 })
 
-test('the newest release is asked for once in six hours; a failed check keeps the last answer', async () => {
+test('the newest release is asked for once in 30 minutes; a failed check keeps the last answer and says so', async () => {
   const { updates, calls, state } = setup()
   assert.equal((await updates.info()).latest, '1.3.0')
   await updates.info()
   assert.equal(calls.length, 1)
-  state.now += 7 * 3_600_000
+  state.now += 29 * 60_000
+  await updates.info()
+  assert.equal(calls.length, 1)
+  state.now += 2 * 60_000
   state.ok = false
   assert.equal((await updates.info()).latest, '1.3.0')
-  await updates.info()
+  const info = await updates.info()
+  assert.deepEqual([info.failed, info.checkedAt], [true, state.now - 31 * 60_000])
   assert.equal(calls.length, 2)
+  state.ok = true
+  state.now += 11 * 60_000
+  assert.equal((await updates.info()).failed, false)
+})
+
+test('a check by hand skips the wait, but asks once in 30 seconds, also after a failure and for several at once', async () => {
+  const { updates, calls, state } = setup()
+  await updates.info()
+  await updates.check()
+  assert.equal(calls.length, 1)
+  state.now += 31_000
+  state.tag = 'v1.4.0'
+  await Promise.all([updates.check(), updates.check(), updates.info()])
+  assert.equal(calls.length, 2)
+  assert.equal((await updates.info()).latest, '1.4.0')
+  state.now += 31_000
+  state.ok = false
+  await updates.check()
+  await updates.check()
+  assert.equal(calls.length, 3)
+  state.now += 31_000
+  state.ok = true
+  await updates.check()
+  assert.deepEqual([calls.length, (await updates.info()).failed], [4, false])
 })
 
 test('a release is offered once its image is published, and never a tag that is not a version', async () => {
@@ -59,6 +87,7 @@ test('turned off: nothing is fetched and nothing can be asked for', async () => 
   put('agent')
   assert.equal((await updates.info()).latest, null)
   assert.ok(await updates.ask('1.3.0'))
+  await updates.check()
   updates.setAuto(true)
   await updates.tick()
   assert.deepEqual([calls.length, asked()], [0, null])
