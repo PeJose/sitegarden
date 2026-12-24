@@ -3,6 +3,7 @@ import { streamSSE } from 'hono/streaming'
 import type { Db, StoredEvent } from './db'
 
 export const KEEP_DAYS = 30
+const OVERLAP_MS = 60_000 // a fresh page reads /api/status beside the stream: this much history covers events between the two
 
 // Every event is stored first, then pushed to live listeners with its row ID, so a reconnecting client can catch up from the store.
 // `redact` runs over every string in an event before it is stored or pushed.
@@ -26,7 +27,8 @@ export type Bus = ReturnType<typeof createBus>
 
 // Catch-up and live events share one sequence: the listener is attached before the stored rows are read, and anything at or below the last sent ID is skipped.
 export const eventsHandler = (bus: Bus, initial: () => string | null, keepAliveMs = 25_000) => (c: Context) => streamSSE(c, async (s) => {
-  let sent = Number(c.req.header('Last-Event-ID')) || 0
+  const resumed = c.req.header('Last-Event-ID'), fresh = !resumed
+  let sent = fresh ? bus.db.lastEventIdBefore(Date.now() - OVERLAP_MS) : Number(resumed) || 0
   const send = (e: StoredEvent) => {
     if (e.id <= sent) return
     sent = e.id
@@ -35,7 +37,10 @@ export const eventsHandler = (bus: Bus, initial: () => string | null, keepAliveM
   const off = bus.on(send)
   s.onAbort(off)
   const first = initial()
-  if (!c.req.header('Last-Event-ID') && first) void s.writeSSE({ event: 'release', data: JSON.stringify(first) }) // no id: a fresh page learns the current release without moving the cursor
-  bus.db.eventsAfter(sent).forEach(send)
+  if (fresh && first) void s.writeSSE({ event: 'release', data: JSON.stringify(first) }) // no id: a fresh page learns the current release without moving the cursor
+  // One release event is enough to load the map: a fresh page already got the current one, a returning page gets the newest it missed.
+  const missed = bus.db.eventsAfter(sent), newest = fresh ? undefined : missed.findLast((e) => e.type === 'release')
+  missed.filter((e) => e.type !== 'release' || e === newest).forEach(send)
+  if (fresh) void s.writeSSE({ id: String(Math.max(sent, bus.db.lastEventId())), event: 'ready', data: '' }) // the cursor for a reconnect, even when nothing has happened yet
   while (!s.aborted) await s.sleep(keepAliveMs).then(() => s.write(': keep-alive\n\n')) // keeps proxies from closing an idle stream
 })

@@ -58,7 +58,7 @@ async function plan() {
 async function release(id: string, ctl: AbortController) {
   const done = async () => { const r = (await (await go(`${server}/api/release`)).json().catch(() => null)) as { id?: string; complete?: boolean } | null; return r?.id === id && !!r.complete }
   const res = await go(`${server}/api/events`, { signal: ctl.signal })
-  return { done, wait: async (rev: number) => { // the stream replays stored events first, so progress is filtered by rev
+  return { done, wait: async (rev: number) => { // the stream replays recent events first, so progress is filtered by rev
     let buf = ''
     for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
       buf += Buffer.from(chunk).toString()
