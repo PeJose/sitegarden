@@ -22,7 +22,7 @@ With no network the app SHALL open the last map from the device, with names and 
 
 #### Scenario: Nothing answers
 - **WHEN** requests neither succeed nor fail, or a phone wakes after more than a minute in the background with no way to reach the server
-- **THEN** the page says "Offline" within about 15 seconds, and keeps trying about every 15 seconds while it is visible
+- **THEN** the page says "Offline" within about 15 seconds, and keeps trying while it is visible, at most 15 seconds after the last try ended
 
 #### Scenario: New map while catching up
 - **WHEN** a new map loads while the statuses are being read again

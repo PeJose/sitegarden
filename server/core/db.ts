@@ -9,6 +9,10 @@ export class DriftError extends Error {
 }
 export interface HistoryRow { check_id: string; status: string; at: number; ms: number | null }
 export interface ApiToken { id: number; name: string; created: number; last_used: number | null }
+// A check's status changing: `prev` is null for its first result.
+export interface StatusChange { check_id: string; prev: string | null; at: number }
+// A node's status, when it began, and which checks counted.
+export interface NodeStatus { status: string; since: number; checks: string }
 export interface Snapshot { node: string; check_id: string; status: string; at: number; detail: string | null; ms: number | null }
 
 // Everything the server remembers besides render artifacts. One writer, WAL; `user_version` is for later migrations.
@@ -57,12 +61,44 @@ export function openDb(file: string, now = Date.now) {
       CREATE TABLE IF NOT EXISTS api_tokens(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, created INTEGER NOT NULL, last_used INTEGER);
       PRAGMA user_version=6`)
   }
+  if ((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version < 7) {
+    // Where every check changed status, so the start of a status is found without reading its history. Filled once from all history, archive first.
+    // Rows are streamed (no sort, constant memory) and it is one transaction, so a server killed halfway starts over.
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      db.exec(`
+        DROP TABLE IF EXISTS status_changes;
+        DROP TABLE IF EXISTS node_status;
+        CREATE TABLE status_changes(id INTEGER PRIMARY KEY, node TEXT NOT NULL, check_id TEXT NOT NULL, prev TEXT, status TEXT NOT NULL, at INTEGER NOT NULL);
+        CREATE TABLE node_status(node TEXT PRIMARY KEY, status TEXT NOT NULL)`)
+      const add = db.prepare('INSERT INTO status_changes(node, check_id, prev, status, at) VALUES(?, ?, ?, ?, ?)'), last = new Map<string, string>()
+      for (const t of ['archive_history', 'snapshot_history', 'snapshots']) for (const r of db.prepare(`SELECT node, check_id, status, at FROM ${t} ORDER BY rowid`).iterate() as Iterable<{ node: string; check_id: string; status: string; at: number }>) {
+        const k = `${r.check_id}@${r.node}`, prev = last.get(k)
+        if (prev === r.status) continue
+        add.run(r.node, r.check_id, prev ?? null, r.status, r.at)
+        last.set(k, r.status)
+      }
+      // Triggers, so that an older version that runs on this file for a while (a downgrade) records its changes too.
+      db.exec(`
+        CREATE INDEX status_changes_node ON status_changes(node);
+        CREATE TRIGGER IF NOT EXISTS snapshot_first AFTER INSERT ON snapshots BEGIN
+          INSERT INTO status_changes(node, check_id, prev, status, at) VALUES(NEW.node, NEW.check_id, NULL, NEW.status, NEW.at);
+        END;
+        CREATE TRIGGER IF NOT EXISTS snapshot_changed AFTER UPDATE OF status ON snapshots WHEN OLD.status != NEW.status BEGIN
+          INSERT INTO status_changes(node, check_id, prev, status, at) VALUES(NEW.node, NEW.check_id, OLD.status, NEW.status, NEW.at);
+        END;
+        PRAGMA user_version=7;
+        COMMIT`)
+    } catch (e) { db.exec('ROLLBACK'); throw e }
+  }
   for (const t of ['snapshots', 'snapshot_history']) if (!(db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).some((c) => c.name === 'ms')) db.exec(`ALTER TABLE ${t} ADD COLUMN ms INTEGER`)
   const q = <T>(sql: string) => { const s = db.prepare(sql); return { all: (...a: any[]) => s.all(...a) as T[], get: (...a: any[]) => s.get(...a) as T | undefined, run: (...a: any[]) => s.run(...a) } }
   const insEvent = q('INSERT INTO events(at, type, data) VALUES(?, ?, ?)'), after = q<{ id: number; at: number; type: string; data: string }>('SELECT * FROM events WHERE id > ? ORDER BY id'), idBefore = q<{ m: number | null }>('SELECT MAX(id) AS m FROM events WHERE at < ?')
   const upsert = q('INSERT INTO snapshots(node, check_id, status, at, detail, ms) VALUES(?, ?, ?, ?, ?, ?) ON CONFLICT(node, check_id) DO UPDATE SET status=excluded.status, at=excluded.at, detail=excluded.detail, ms=excluded.ms')
   const hist = q('INSERT INTO snapshot_history(node, check_id, status, at, detail, ms) VALUES(?, ?, ?, ?, ?, ?)')
   const recent = q<HistoryRow>('SELECT check_id, status, at, ms FROM snapshot_history WHERE node = ? ORDER BY rowid DESC LIMIT ?')
+  const changes = db.prepare('SELECT check_id, prev, at FROM status_changes WHERE node = ? ORDER BY id DESC')
+  const ofNode = q<Snapshot>('SELECT * FROM snapshots WHERE node = ? ORDER BY check_id'), putStatus = q('INSERT OR REPLACE INTO node_status(node, status) VALUES(?, ?)'), delStatus = q('DELETE FROM node_status WHERE node = ?')
   const getCache = q<{ value: string; fetched_at: number }>('SELECT value, fetched_at FROM cache WHERE key = ?'), putCache = q('INSERT OR REPLACE INTO cache(key, value, fetched_at) VALUES(?, ?, ?)')
   const getKv = q<{ value: string }>('SELECT value FROM kv WHERE plugin = ? AND key = ?'), putKv = q('INSERT OR REPLACE INTO kv(plugin, key, value) VALUES(?, ?, ?)'), delKv = q('DELETE FROM kv WHERE plugin = ? AND key = ?')
   const latest = () => q<{ m: number | null }>('SELECT MAX(rev) AS m FROM config_revs').get()!.m ?? 0
@@ -103,11 +139,20 @@ export function openDb(file: string, now = Date.now) {
     removeToken: (id: number) => Number(delToken.run(id).changes) > 0,
     saveSnapshot(node: string, checkId: string, status: string, detail?: string, ms?: number) {
       const at = now()
-      upsert.run(node, checkId, status, at, detail ?? null, ms ?? null)
-      hist.run(node, checkId, status, at, detail ?? null, ms ?? null)
+      db.exec('BEGIN')
+      try {
+        upsert.run(node, checkId, status, at, detail ?? null, ms ?? null) // its triggers fill status_changes
+        hist.run(node, checkId, status, at, detail ?? null, ms ?? null)
+        db.exec('COMMIT')
+      } catch (e) { db.exec('ROLLBACK'); throw e }
     },
     history: (node: string, limit: number) => recent.all(node, limit).reverse(), // oldest first
     snapshots: () => q<Snapshot>('SELECT * FROM snapshots ORDER BY node, check_id').all(),
+    nodeSnapshots: (node: string) => ofNode.all(node),
+    statusChanges: (node: string) => changes.iterate(node) as Iterable<unknown> as Iterable<StatusChange>, // newest first, read as far as the caller goes
+    // The status each node was last announced with.
+    announced: () => new Map(q<{ node: string; status: string }>('SELECT node, status FROM node_status').all().map((r) => [r.node, r.status])),
+    setAnnounced: (node: string, status?: string) => void (status ? putStatus.run(node, status) : delStatus.run(node)),
     cacheGet: (key: string) => { const r = getCache.get(key); return r && { value: JSON.parse(r.value) as unknown, fetched_at: r.fetched_at } },
     cacheSet: (key: string, value: unknown) => void putCache.run(key, JSON.stringify(value), now()),
     kv: (plugin: string) => ({

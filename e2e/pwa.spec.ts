@@ -1,3 +1,5 @@
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { expect, test, type Page } from '@playwright/test'
 
 test.use({ serviceWorkers: 'allow' }) // the shared config blocks them
@@ -7,8 +9,8 @@ const drawn = (page: Page) => page.evaluate(() => (window as unknown as { __sgTi
 const saved = (page: Page) => page.evaluate(async () => (await (await caches.open('sitegarden-v1')).keys()).map((r) => new URL(r.url).pathname))
 
 // The page, its map and its statuses are on the device.
-async function visit(page: Page) {
-  await page.goto('/')
+async function visit(page: Page, url = '/') {
+  await page.goto(url)
   await expect(pins(page, /: (ok|degraded|down|working)$/)).toHaveCount(3)
   await expect.poll(() => drawn(page), { timeout: 60_000 }).toBeGreaterThan(0)
   await expect.poll(async () => { const s = await saved(page); return ['/', '/api/release', '/api/status', '/api/config'].every((p) => s.includes(p)) && s.some((p) => p.endsWith('.webp')) }, { timeout: 30_000 }).toBe(true)
@@ -64,6 +66,42 @@ test('files of an older map and an older version are dropped', async ({ page }) 
   expect((await saved(page)).some((p) => p.endsWith('.webp'))).toBe(true)
 })
 
+// Routes do not see what the worker fetches, so the server itself has to refuse: it answers 503 to the next `refuse` status requests, as it does while it starts.
+const starting = async (upstream: string) => {
+  const state = { refuse: 0 }
+  const server = http.createServer((q, r) => {
+    if (q.url === '/api/status' && state.refuse > 0) { state.refuse--; r.writeHead(503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return r.end('{"pending":true}') }
+    const up = http.request(new URL(q.url!, upstream), { method: q.method, headers: q.headers }, (a) => { r.writeHead(a.statusCode!, a.headers); a.pipe(r) }).on('error', () => r.destroy())
+    r.on('close', () => up.destroy())
+    q.pipe(up)
+  })
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+  return { state, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, close: () => { server.closeAllConnections(); server.close() } }
+}
+for (const saved of [true, false]) test(`a page opened while the server starts, ${saved ? 'with' : 'without'} saved statuses, gets live ones without a reload`, async ({ page, baseURL }) => {
+  const { state, url, close } = await starting(baseURL!)
+  try {
+    if (saved) await visit(page, url)
+    state.refuse = 2
+    // The old statuses show for about a second: write down what each paint says, from the first one on.
+    await page.addInitScript(() => {
+      const seen: string[] = ((window as unknown as { __seen: string[] }).__seen = [])
+      const look = () => {
+        const pin = document.querySelector('.pin')?.getAttribute('aria-label')?.replace(/^.*: /, ''), text = pin && `${document.querySelector('.strip .when')?.textContent} | ${pin}`
+        if (text && seen.at(-1) !== text) seen.push(text)
+        requestAnimationFrame(look)
+      }
+      look()
+    })
+    await page.goto(url)
+    await expect(pins(page, /: (ok|degraded|down|working)$/)).toHaveCount(3, { timeout: 10_000 })
+    const seen = await page.evaluate(() => (window as unknown as { __seen: string[] }).__seen) // a reload would have emptied it
+    expect(seen[0]).toMatch(saved ? /^Offline, last seen \d+[smh] ago \| last seen (ok|degraded|down)$/ : /^Offline \| unknown$/)
+    await expect(page.locator('.strip')).toContainText('checked')
+    expect(state.refuse).toBe(0)
+  } finally { close() }
+})
+
 test('a font host that never answers does not hold back the map', async ({ page }) => {
   await page.route(/fonts\.googleapis/, () => {})
   await page.goto('/', { waitUntil: 'commit' })
@@ -94,7 +132,7 @@ test.describe('without the worker', () => {
     await expect(page.getByRole('status').filter({ hasText: /^Offline$/ })).toHaveCount(1)
     await page.waitForTimeout(20_000)
     expect(asked.events).toBeGreaterThan(1)
-    expect(asked.events).toBeLessThan(5)
+    expect(asked.events).toBeLessThan(6)
     expect(asked.status).toBeLessThan(6)
     await page.unrouteAll()
     await expect(strip(page)).toContainText('checked just now', { timeout: 20_000 })

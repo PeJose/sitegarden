@@ -13,7 +13,7 @@ test('password mode: login page, wrong and right password, API 401 and the beare
 
   expect((await request.get('/api/status')).status()).toBe(401) // the request fixture has no cookie
   expect((await request.get('/api/status', { headers: { authorization: 'Bearer nope' } })).status()).toBe(401)
-  expect((await request.get('/api/status', { headers: { authorization: `Bearer ${TOKEN}` } })).status()).toBe(200)
+  await expect.poll(async () => (await request.get('/api/status', { headers: { authorization: `Bearer ${TOKEN}` } })).status()).toBe(200) // 503 while the server starts
 })
 
 test('a generated token works as a bearer until it is revoked, and cannot manage tokens', async ({ page, request }) => {

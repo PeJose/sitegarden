@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -246,6 +247,12 @@ test('the server refuses a non-loopback address with auth off unless SITEGARDEN_
 const nap = () => new Promise((r) => setTimeout(r, 5))
 const status = async () => (await json(app.request('/api/status')))[1]
 
+test('status: 503 while the server has no config yet, so a page asks again instead of showing no nodes', async () => {
+  const script = `const { app } = await import('./server/app.ts'); (await import('./server/config.ts')).bootstrap(); const r = await app.request('/api/status'); console.log(r.status, r.headers.get('Cache-Control')); process.exit()`
+  const out = execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], { cwd: root, encoding: 'utf8', env: { ...process.env, SITEGARDEN_DATA: fs.mkdtempSync(path.join(dir, 'fresh-')) }, stdio: ['ignore', 'pipe', 'ignore'] })
+  assert.match(out, /^503 no-store$/m)
+})
+
 test('status: a node with no results is unknown with empty data; every node of the graph is there; demo is off', async () => {
   const s = await status()
   assert.deepEqual(s.nodes.a, { status: 'unknown', since: null, lastChecked: null, responseMs: null, history: [], checks: [] })
@@ -291,6 +298,24 @@ test('status: a check the config no longer runs does not count', async () => {
   assert.deepEqual((await status()).nodes.b.checks.map((c: { id: string }) => c.id), ['http'])
   scheduler.set([], [])
   assert.equal((await status()).nodes.b.status, 'unknown')
+})
+
+test('status: since is the true start after thousands of unchanged results', async () => {
+  runs()
+  db.saveSnapshot('b', 'http', 'down', 'boom')
+  const { at } = db.history('b', 1)[0]
+  await nap()
+  for (let i = 0; i < 1500; i++) db.saveSnapshot('b', 'http', 'down', 'boom')
+  const { status: now, since, history } = (await status()).nodes.b
+  assert.deepEqual([now, since, history], ['down', at, Array(48).fill(0)])
+})
+
+test('status: untimed ok results of one check do not push out the history of another', async () => {
+  runs()
+  for (let i = 1; i <= 20; i++) db.saveSnapshot('b', 'http', 'ok', undefined, i)
+  for (let i = 0; i < 100; i++) db.saveSnapshot('b', 'other', 'ok')
+  const { history } = (await status()).nodes.b
+  assert.deepEqual([history.length, history.slice(-20)], [48, Array.from({ length: 20 }, (_, i) => i + 1)])
 })
 
 test('/api/settings: versions, config revision, plugins with id, version and status only (never a failure reason or a path)', async () => {

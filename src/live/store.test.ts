@@ -32,6 +32,8 @@ test('events: node.status, check.result, old ids ignored, unknown node ignored, 
   live.apply('node.status', { node: 'fernhill-site', status: 'ok' }, 11)
   assert.equal(st().nodes['fernhill-site'].status, 'ok')
   assert.ok(st().nodes['fernhill-site'].since >= before)
+  live.apply('node.status', { node: 'fernhill-cms', status: 'ok', since: 500 }, 11.5) // the server knows when it began
+  assert.equal(st().nodes['fernhill-cms'].since, 500)
   live.apply('check.result', { node: 'fernhill-repo', status: 'ok', ms: 150 }, 12)
   assert.deepEqual([st().nodes['fernhill-repo'].responseMs, st().nodes['fernhill-repo'].history], [150, [100, 120, 150]])
   live.apply('check.result', { node: 'fernhill-repo', status: 'ok' }, 13) // no time: no new point, last time kept
@@ -183,4 +185,23 @@ test('load with no answer keeps known statuses; an event does not refresh the ti
   assert.deepEqual([st().seen, st().nodes['fernhill-site'].status, st().nodes['fernhill-cms'].status], [5000, 'down', 'unknown'])
   live.apply('node.status', { node: 'fernhill-site', status: 'ok' }, 11)
   assert.deepEqual([st().seen, st().nodes['fernhill-site'].status], [5000, 'ok'])
+})
+
+test('no snapshot (the server is starting): the map gets unknown statuses at once, events count meanwhile, and the answer brings the rest', async () => {
+  mock.timers.reset() // left on by a test above
+  load(snap({ nodes: {} }))
+  load(null, 'offline', 0)
+  assert.deepEqual([st().link, st().nodes['fernhill-site'].status], ['offline', 'unknown'])
+  let answer!: (r: Response) => void
+  mock.method(globalThis, 'fetch', () => new Promise<Response>((r) => { answer = r }))
+  const a = live.resync()
+  live.apply('node.status', { node: 'fernhill-cms', status: 'ok' }, 11)
+  answer(new Response('{}', { status: 503 }))
+  assert.equal(await a, false)
+  assert.deepEqual([st().link, st().nodes['fernhill-cms'].status], ['offline', 'ok'])
+  const b = live.resync()
+  answer(answerOf(12, 'down'))
+  assert.equal(await b, true)
+  assert.deepEqual([st().link, st().nodes['fernhill-site'].status], ['live', 'down'])
+  mock.restoreAll()
 })

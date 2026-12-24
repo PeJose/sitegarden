@@ -56,7 +56,7 @@ class Live {
     return r.link === 'live'
   })().finally(() => { this.syncing = null }))
 
-  apply(type: string, e: { node: string; status: NodeState['status']; ms?: number; check?: string; detail?: string }, id: number) {
+  apply(type: string, e: { node: string; status: NodeState['status']; ms?: number; check?: string; detail?: string; since?: number }, id: number) {
     this.count++
     this.recent.push([type, e, id])
     if (this.recent.length > 1000) this.recent.splice(0, 500)
@@ -68,7 +68,7 @@ class Live {
     if (id > this.lastId) this.lastId = id
     const now = Date.now()
     let next: NodeState
-    if (type === 'node.status') next = { ...cur, status: e.status, since: now }
+    if (type === 'node.status') next = { ...cur, status: e.status, since: e.since ?? now }
     else if (type === 'check.result') {
       const ok = e.status === 'ok', hist = ok && e.ms == null ? cur.history : [...cur.history, ok ? e.ms! : 0].slice(-48) // an ok result without a time adds no point
       const c = { id: e.check ?? '', status: e.status, detail: e.detail ?? null, at: now, ms: e.ms ?? null }
