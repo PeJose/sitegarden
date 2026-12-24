@@ -4,6 +4,7 @@ import { flyTo } from '../map/MapView'
 import { viewport } from '../map/viewport'
 import { live } from '../live/store'
 import { deploy, webhook } from '../live/demo'
+import type { Style } from '../prefs'
 import { WEB_SDK_VERSION } from '../ext/sdk'
 import { useLoad } from '../lib/load'
 import { ago } from '../lib/time'
@@ -40,7 +41,7 @@ function PluginSwitch({ id, offer, on, secrets }: Offer) {
 }
 
 // A plain page over the map (which stays mounted underneath): what is running, API tokens, and the demo controls that used to be the map's `mock` tab.
-export function Settings({ onClose }: { onClose: () => void }) {
+export function Settings({ onClose, style, setStyle }: { onClose: () => void; style: Style; setStyle: (s: Style) => void }) {
   const { data: info, problem: infoProblem, load: loadInfo } = useLoad<Info>('/api/settings')
   const { data: tokens, problem: tokensProblem, load: loadTokens } = useLoad<Tok[]>('/api/tokens')
   const [name, setName] = useState('')
@@ -66,6 +67,16 @@ export function Settings({ onClose }: { onClose: () => void }) {
         <button className="x" onClick={onClose} aria-label="Close (Esc)">×</button>
         <div className="mono-label accent">SETTINGS</div>
         <h2>Settings</h2>
+
+        <div className="group">
+          <div className="mono-label">LOOK</div>
+          <div className="look">
+            <div className="funswitch" role="group" aria-label="Look">
+              {(['fun', 'boring'] as const).map((s) => <button key={s} aria-pressed={style === s} onClick={() => setStyle(s)}>{s === 'fun' ? 'Fun' : 'Boring'}</button>)}
+            </div>
+            <span className="muted">{style === 'fun' ? 'The garden map.' : 'A plain board with the same data.'}</span>
+          </div>
+        </div>
 
         <div className="group">
           <div className="mono-label">ABOUT</div>

@@ -5,11 +5,12 @@ import { reasonOf, statusTime, summarize } from '../summary'
 import { useNow } from '../lib/time'
 import { Dot } from './Dots'
 import { Stale } from './Stale'
+import { gear } from './icons'
 
 const PROBLEM = ['down', 'degraded', 'working']
 
 // Only nodes that need a look get a dot; hover, focus or tap opens the list, a row flies to that node.
-export function StatusStrip({ onPick }: { onPick: (id: string) => void }) {
+export function StatusStrip({ onPick, onSettings }: { onPick: (id: string) => void; onSettings: () => void }) {
   const st = useEngine((s) => s)
   const now = useNow(15000)
   const sum = summarize(st, now)
@@ -27,6 +28,7 @@ export function StatusStrip({ onPick }: { onPick: (id: string) => void }) {
         <button className="round" aria-label="Refresh everything" onClick={() => live.checkAll()}>
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
         </button>
+        <button className="round to-settings" aria-label="Settings" onClick={onSettings}>{gear}</button>
       </div>
       {open && probs.length > 0 && (
         <div className="strip-card" role="menu">

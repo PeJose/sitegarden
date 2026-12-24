@@ -104,7 +104,7 @@ The map, popover, status strip, Inventory and Links show the server's statuses: 
 - When GitHub cannot be reached or the request limit is used up, the last data stays with its age; after a day the status is "No news from GitHub". A refused token, a repo that is not found and a missing permission are explained in the node details.
 - Without a token only public repos work, and GitHub allows 60 requests an hour from your server's address: one repo is looked at every 10 minutes, five about every half an hour. With a token it is every 2 minutes. "Check now" asks at once.
 
-**Turn it on.** For public repos open Settings on the map and switch on "GitHub status" under Plugins; that is all. For private repos, first give the server a token:
+**Turn it on.** For public repos open Settings (the gear beside Refresh) and switch on "GitHub status" under Plugins; that is all. For private repos, first give the server a token:
 
 1. On GitHub: your picture, Settings, Developer settings, Personal access tokens, Fine-grained tokens, "Generate new token". Choose the owner of the repos, an expiry date, "Only select repositories" with the repos on your map, and under Repository permissions **Read-only** for **Actions**, **Contents** and **Pull requests** (Metadata comes by itself). Nothing else. Copy the token.
 2. On the server, over SSH, in the sitegarden folder. Run these one at a time. The second one waits: paste the token and press Enter. It is not shown and does not end up in the shell history:
@@ -239,7 +239,7 @@ auth:
 - `mode: tailscale` (default): a request without the header gets 401, a login not in `users` gets 403. The header is only trustworthy on loopback behind `tailscale serve`, so the server refuses to start in this mode on another address.
 - `mode: password`: a login page, a 30-day session cookie (HttpOnly, Secure, SameSite=Strict) and 5 tries per 15 minutes. Make the hash with `pnpm sg hash-password` and pass it as the secret `SITEGARDEN_PASSWORD_HASH` (or `SITEGARDEN_PASSWORD_HASH_FILE`). Setting it in tailscale mode also gives tagged devices, which have no Tailscale login, a way in.
 - API token, both modes: requests with `Authorization: Bearer <token>` matching the secret `SITEGARDEN_API_TOKEN` are let in. The CLI sends `SITEGARDEN_TOKEN`, so `SITEGARDEN_TOKEN=... pnpm sg apply --server https://sitegarden.<tailnet>.ts.net` works against a locked server.
-- Generated API tokens: Settings (hero menu, or `/settings`) has an "API tokens" section. Name a token, copy it once (only its SHA-256 is stored), revoke it in one click. It works like `SITEGARDEN_API_TOKEN` for API calls but cannot create or revoke tokens; the env token stays as the bootstrap and recovery token.
+- Generated API tokens: Settings (the gear beside Refresh, or `/settings`) has an "API tokens" section. Name a token, copy it once (only its SHA-256 is stored), revoke it in one click. It works like `SITEGARDEN_API_TOKEN` for API calls but cannot create or revoke tokens; the env token stays as the bootstrap and recovery token.
 
 The server listens on `HOST` (default `127.0.0.1`) and refuses a non-loopback address while auth is off, unless `SITEGARDEN_INSECURE=1`. `GET /api/health` is open, for health checks.
 

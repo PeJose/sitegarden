@@ -31,7 +31,7 @@ function HeroTab({ onToggle }: { onToggle: () => void }) {
   )
 }
 
-export function Hero({ onPanel, onSettings, say, collapsed, onToggle, phone, menu, setMenu }: { onPanel: (tabId: string) => void; onSettings: () => void; say: (m: string) => void; collapsed: boolean; onToggle: () => void; phone: boolean; menu: boolean; setMenu: (open: boolean) => void }) {
+export function Hero({ onPanel, say, collapsed, onToggle, phone, menu, setMenu }: { onPanel: (tabId: string) => void; say: (m: string) => void; collapsed: boolean; onToggle: () => void; phone: boolean; menu: boolean; setMenu: (open: boolean) => void }) {
   const st = useEngine((s) => s)
   const now = useNow(15000)
   const sum = summarize(st, now)
@@ -79,7 +79,6 @@ export function Hero({ onPanel, onSettings, say, collapsed, onToggle, phone, men
         ))}
         <div className="more">
           {registry.resolve('sidepanel', 'tabs', extConfig.extensions).map((t) => <button key={t.id} onClick={() => onPanel(t.id)}>{t.title ?? t.id} →</button>)}
-          <button onClick={onSettings}>Settings →</button>
         </div>
       </nav>
     </>
