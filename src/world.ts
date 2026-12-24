@@ -19,17 +19,18 @@ export const useWorld = () => useSyncExternalStore((f) => (subs.add(f), () => vo
 
 // The server renders everything: a release is a tiny manifest naming immutable files (world JSON, config, tiles, previews).
 // One load at a time: releases announced meanwhile are covered by a single further load.
-let loading: Promise<void> | null = null, more = false
+let loading: Promise<void> | null = null, more = false, missed = false // missed: the last load failed, so the map may be older than the server's
 function loadRelease(): Promise<void> {
   if (loading) { more = true; return loading }
-  return (loading = (async () => { do { more = false; await fetchRelease() } while (more) })().catch(() => again.later()).finally(() => { loading = null })) // a new connection announces the release again
+  return (loading = (async () => { do { more = false; await fetchRelease() } while (more); missed = false })().catch(() => { missed = true; again.later() }).finally(() => { loading = null }))
 }
 // Every request ends: one that hangs would hold back all later loads.
 const file = (name: string) => fetch(`/a/${name}`, { signal: AbortSignal.timeout(60_000) }).then((x) => x.json())
 async function fetchRelease() {
   const fresh = !!world // a page that opens may show the saved map and statuses; an open one takes only the server's
   const res = await fetch('/api/release', { signal: AbortSignal.timeout(fresh ? 10_000 : 30_000), cache: fresh ? 'no-store' : 'default' })
-  if (!res.ok) return // nothing rendered yet; the event stream announces the first release
+  if (res.status === 503) return // nothing rendered yet; the event stream announces the first release
+  if (!res.ok) throw new Error(`release: ${res.status}`)
   const r: Release = await res.json()
   if (r.id === world?.id) { // same map, more tiles rendered since
     if (r.rev === rev) return
@@ -67,10 +68,11 @@ async function sync() {
   const was = live.getState().link
   if (still && was === 'live') return
   const ok = await live.resync()
-  if (ok && isOpen()) again.reset()
+  if (ok && isOpen() && !missed) again.reset()
   else again.later()
   if (!ok) return
-  if (!world) return void loadRelease()
+  if (!world || missed) void loadRelease()
+  if (!world) return
   if (was === 'live') return
   start()
   world = { ...world } // tiles that could not be loaded meanwhile are asked for again
@@ -105,7 +107,7 @@ export async function loadWorld() {
     addEventListener('offline', startOver) // the old stream can look open for long, and a last answer may still get through: a new one has to open
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) hiddenAt = Date.now()
-      else if (Date.now() - hiddenAt > AWAY_MS || !isOpen() || live.getState().link !== 'live') startOver()
+      else if (Date.now() - hiddenAt > AWAY_MS || !isOpen() || missed || live.getState().link !== 'live') startOver()
     })
   }
   await loadRelease()
