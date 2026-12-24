@@ -4,7 +4,7 @@
 const CACHE = 'sitegarden-v1' // the name and keys of the first worker: an installed copy keeps its map through an upgrade
 const PAGE = '/', RELEASE = '/api/release'
 const SAVED_AT = 'X-Saved-At' // on answers served from here: src/live/store.ts reads it to tell old statuses from current ones
-const SLOW_MS = 2000
+const SLOW_MS = 2000, GIVE_UP_MS = 30_000
 
 const good = (res) => res.status === 200 && !res.redirected // a redirect ends on someone's sign-in page
 const find = async (key) => { try { return await (await caches.open(CACHE)).match(key, { ignoreVary: true }) } catch { return undefined } } // broken storage must not break the app: it is the same as nothing saved
@@ -55,7 +55,8 @@ const cacheFirst = async (e, key) => {
 }
 // The saved copy answers when there is no network, when it takes too long, or when the server is down behind its proxy. `cache: 'no-store'` asks for the network only.
 const networkFirst = (e, key, keep) => {
-  const net = fetch(e.request).then((res) => { if (good(res)) e.waitUntil(keep(res.clone())); return res })
+  // The page giving up does not end this request: hung ones would use up the browser's connections to the server and block it when it is back.
+  const net = fetch(e.request, e.request.mode === 'navigate' ? {} : { signal: AbortSignal.timeout(GIVE_UP_MS) }).then((res) => { if (good(res)) e.waitUntil(keep(res.clone())); return res })
   e.waitUntil(net.catch(() => {}))
   if (e.request.cache === 'no-store') return net
   const slow = new Promise((r) => setTimeout(r, SLOW_MS)).then(() => find(key)).then((hit) => hit ?? net)

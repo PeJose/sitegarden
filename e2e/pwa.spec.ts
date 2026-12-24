@@ -148,6 +148,29 @@ test.describe('without the worker', () => {
     await expect(strip(page)).not.toContainText('Offline')
   })
 
+  test('a new map that could not be loaded is asked for again while the stream stays open', async ({ page }) => {
+    await page.addInitScript(() => {
+      class Stream extends EventTarget {
+        static readonly CONNECTING = 0
+        static readonly OPEN = 1
+        static readonly CLOSED = 2
+        readyState = 1
+        onopen?: () => void
+        constructor() { super(); Object.assign(window, { stream: this }); setTimeout(() => this.onopen?.()) }
+        close() { this.readyState = 2 }
+      }
+      Object.assign(window, { EventSource: Stream })
+    })
+    await page.goto('/')
+    await expect(strip(page)).toContainText('checked')
+    let asked = 0
+    await page.route('**/api/release', (route) => { asked++; return asked < 3 ? route.fulfill({ status: 502 }) : route.continue() })
+    await page.evaluate(() => (window as unknown as { stream: EventTarget }).stream.dispatchEvent(new Event('release')))
+    await expect.poll(() => asked, { timeout: 8_000 }).toBe(3)
+    await page.waitForTimeout(5_000)
+    expect(asked).toBe(3) // and no more once it worked
+  })
+
   test('an open page recovers after a proxy answered 502 to its stream', async ({ page }) => {
     await page.goto('/')
     await expect(strip(page)).toContainText('checked')

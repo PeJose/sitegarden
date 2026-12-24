@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { test } from 'node:test'
+import { mock, test } from 'node:test'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-app-'))
 process.env.SITEGARDEN_DATA = dir // before store.ts and config.ts load
@@ -266,8 +266,12 @@ test('/api/config lists the loaded plugins next to the extensions', async () => 
   assert.deepEqual(await json(app.request('/api/config')), [200, { extensions: {}, plugins: ['essentials'] }])
 })
 
-// The status only counts checks the config runs; these two never fire during the test.
-const runs = () => scheduler.set([{ id: 'a', type: 'repo' }, { id: 'b', type: 'site' }], ['http', 'other'].map((id) => ({ id, every: '1d', run: () => ({ status: 'ok' as const }) })))
+// The status only counts checks the config runs; these two never fire during the test: the timers are not armed (a first check would come within 5 s).
+const runs = () => {
+  const timers = mock.method(globalThis, 'setTimeout', () => ({ unref() {} }))
+  scheduler.set([{ id: 'a', type: 'repo' }, { id: 'b', type: 'site' }], ['http', 'other'].map((id) => ({ id, every: '1d', run: () => ({ status: 'ok' as const }) })))
+  timers.mock.restore()
+}
 
 test('status: worst of the checks, history oldest first with 0 for failures, since from the trailing run, responseMs from the newest timed result', async () => {
   runs()
