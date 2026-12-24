@@ -31,12 +31,12 @@ export function nodeStatus(db: Db, node: string, own: Snapshot[], known?: NodeSt
 }
 
 export interface Timers { set(f: () => void, ms: number): () => void }
-const realTimers: Timers = { set: (f, ms) => { const t = setTimeout(f, ms); t.unref(); return () => clearTimeout(t) } }
+export const realTimers: Timers = { set: (f, ms) => { const t = setTimeout(f, ms); t.unref(); return () => clearTimeout(t) } }
 export interface SchedulerOptions { db: Db; emit: (type: string, data: unknown) => void; limit?: number; redact?: (s: string) => string; now?: () => number; random?: () => number; timers?: Timers }
 
 // A check bound to one node; `cfg` is the config entry it came from, so an unchanged entry keeps its instance.
 export interface Planned { node: CheckNode; check: CheckDef; cfg: string }
-interface Inst { key: string; check: CheckDef; node: CheckNode; cfg: string; every: number; fails: number; cancel?: () => void; queued: boolean }
+interface Inst { key: string; check: CheckDef; node: CheckNode; cfg: string; every: number; fails: number; cancel?: () => void; queued: boolean; extra?: boolean }
 
 // One timer per (check, node). First run lands anywhere in the first interval (within 5 s for a check with no stored result), later ones every ±10 %; a `down` result backs off 2^n up to 4x.
 export function createScheduler({ db, emit, limit = 4, redact = (s) => s, random = Math.random, timers = realTimers }: SchedulerOptions) {
@@ -79,7 +79,8 @@ export function createScheduler({ db, emit, limit = 4, redact = (s) => s, random
     res.detail = res.detail && redact(res.detail)
     i.queued = false
     if (stopped || insts.get(i.key) !== i) return
-    i.fails = res.status === 'down' ? i.fails + 1 : 0
+    i.fails = res.status !== 'down' ? 0 : i.extra ? i.fails : i.fails + 1
+    i.extra = false
     db.saveSnapshot(i.node.id, i.check.id, res.status, res.detail, res.ms)
     status.set(i.key, res.status)
     emit('check.result', { node: i.node.id, check: i.check.id, status: res.status, detail: res.detail, ms: res.ms })
@@ -109,6 +110,14 @@ export function createScheduler({ db, emit, limit = 4, redact = (s) => s, random
       const hit = [...insts.values()].filter((i) => !node || i.node.id === node)
       hit.forEach((i) => { i.cancel?.(); i.cancel = undefined; enqueue(i) })
       return hit.length
+    },
+    // Runs one check (`check@node`) ahead of its timer, to confirm what it said. Another failure then does not lengthen its backoff.
+    recheck(key: string) {
+      const i = insts.get(key)
+      if (!i || i.queued) return
+      i.extra = true
+      i.cancel?.(); i.cancel = undefined
+      enqueue(i)
     },
     // Keys (`check@node`) of the checks the current config runs.
     active: () => new Set(insts.keys()),

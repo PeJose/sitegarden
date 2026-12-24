@@ -13,6 +13,10 @@ export interface ApiToken { id: number; name: string; created: number; last_used
 export interface StatusChange { check_id: string; prev: string | null; at: number }
 // A node's status, when it began, and which checks counted.
 export interface NodeStatus { status: string; since: number; checks: string }
+// A browser that gets notifications. `endpoint` is a capability: whoever has it can send to the device, so it never leaves the server or reaches the log.
+export interface PushDevice { id: number; endpoint: string; p256dh: string; auth: string; label: string; user: string; created: number; last_ok: number | null }
+// An outage somebody is, or is about to be, notified of (see server/alerts.ts). `at`: when the node went down; `grp`: the shared notification it is part of.
+export interface Alert { node: string; state: 'pending' | 'confirmed' | 'sent' | 'up'; at: number; grp: string | null }
 export interface Snapshot { node: string; check_id: string; status: string; at: number; detail: string | null; ms: number | null }
 
 // Everything the server remembers besides render artifacts. One writer, WAL; `user_version` is for later migrations.
@@ -91,6 +95,14 @@ export function openDb(file: string, now = Date.now) {
         COMMIT`)
     } catch (e) { db.exec('ROLLBACK'); throw e }
   }
+  if ((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version < 8) {
+    // Phone notifications. A device removed in Settings leaves the hash of its endpoint in push_removed, so it does not sign up again by itself.
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS push_devices(id INTEGER PRIMARY KEY AUTOINCREMENT, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL, label TEXT NOT NULL, user TEXT NOT NULL, created INTEGER NOT NULL, last_ok INTEGER);
+      CREATE TABLE IF NOT EXISTS push_removed(hash TEXT PRIMARY KEY, at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS alerts(node TEXT PRIMARY KEY, state TEXT NOT NULL, at INTEGER NOT NULL, grp TEXT);
+      PRAGMA user_version=8`)
+  }
   for (const t of ['snapshots', 'snapshot_history']) if (!(db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).some((c) => c.name === 'ms')) db.exec(`ALTER TABLE ${t} ADD COLUMN ms INTEGER`)
   const q = <T>(sql: string) => { const s = db.prepare(sql); return { all: (...a: any[]) => s.all(...a) as T[], get: (...a: any[]) => s.get(...a) as T | undefined, run: (...a: any[]) => s.run(...a) } }
   const insEvent = q('INSERT INTO events(at, type, data) VALUES(?, ?, ?)'), after = q<{ id: number; at: number; type: string; data: string }>('SELECT * FROM events WHERE id > ? ORDER BY id'), idBefore = q<{ m: number | null }>('SELECT MAX(id) AS m FROM events WHERE at < ?')
@@ -107,6 +119,10 @@ export function openDb(file: string, now = Date.now) {
   const extSession = q('UPDATE sessions SET expires = ? WHERE id_hash = ?'), delSession = q('DELETE FROM sessions WHERE id_hash = ?')
   const insToken = q('INSERT INTO api_tokens(name, hash, created) VALUES(?, ?, ?)'), listTokens = q<ApiToken>('SELECT id, name, created, last_used FROM api_tokens ORDER BY id')
   const byHash = q<{ id: number; name: string; last_used: number | null }>('SELECT id, name, last_used FROM api_tokens WHERE hash = ?'), useToken = q('UPDATE api_tokens SET last_used = ? WHERE id = ?'), delToken = q('DELETE FROM api_tokens WHERE id = ?')
+  const listDevices = q<PushDevice>('SELECT * FROM push_devices ORDER BY id'), oneDevice = q<PushDevice>('SELECT * FROM push_devices WHERE id = ?'), okDevice = q('UPDATE push_devices SET last_ok = ? WHERE id = ?'), delDevice = q('DELETE FROM push_devices WHERE id = ?')
+  const putDevice = q('INSERT INTO push_devices(endpoint, p256dh, auth, label, user, created) VALUES(?, ?, ?, ?, ?, ?) ON CONFLICT(endpoint) DO UPDATE SET p256dh=excluded.p256dh, auth=excluded.auth, label=excluded.label, user=excluded.user')
+  const isRemoved = q('SELECT 1 FROM push_removed WHERE hash = ?'), addRemoved = q('INSERT OR REPLACE INTO push_removed(hash, at) VALUES(?, ?)'), delRemoved = q('DELETE FROM push_removed WHERE hash = ?')
+  const listAlerts = q<Alert>('SELECT * FROM alerts ORDER BY at, node'), oneAlert = q<Alert>('SELECT * FROM alerts WHERE node = ?'), putAlert = q('INSERT OR REPLACE INTO alerts(node, state, at, grp) VALUES(?, ?, ?, ?)'), delAlert = q('DELETE FROM alerts WHERE node = ?')
   return {
     append(type: string, data: unknown): StoredEvent {
       const at = now(), r = insEvent.run(at, type, JSON.stringify(data))
@@ -124,6 +140,7 @@ export function openDb(file: string, now = Date.now) {
         q('INSERT INTO archive_history(node, check_id, status, at, detail, ms) SELECT node, check_id, status, at, detail, ms FROM snapshot_history WHERE at < ?').run(olderThan)
         const n = Number(q('DELETE FROM events WHERE at < ?').run(olderThan).changes) + Number(q('DELETE FROM snapshot_history WHERE at < ?').run(olderThan).changes)
         q('DELETE FROM sessions WHERE expires < ?').run(now()) // expired logins go with the daily prune
+        q('DELETE FROM push_removed WHERE at < ?').run(now() - 365 * 86_400_000)
         db.exec('COMMIT')
         return n
       } catch (e) { db.exec('ROLLBACK'); throw e }
@@ -137,6 +154,18 @@ export function openDb(file: string, now = Date.now) {
     tokenByHash: (hash: string) => byHash.get(hash),
     touchToken: (id: number, at: number) => void useToken.run(at, id),
     removeToken: (id: number) => Number(delToken.run(id).changes) > 0,
+    pushDevices: () => listDevices.all(),
+    pushDevice: (id: number) => oneDevice.get(id),
+    // Adds a device, or updates the one with this endpoint, which keeps its id.
+    savePushDevice: (d: Omit<PushDevice, 'id' | 'last_ok'>) => { putDevice.run(d.endpoint, d.p256dh, d.auth, d.label, d.user, d.created); return listDevices.all().find((x) => x.endpoint === d.endpoint)!.id },
+    pushDelivered: (id: number, at: number) => void okDevice.run(at, id),
+    removePushDevice: (id: number) => void delDevice.run(id),
+    pushRemoved: (hash: string) => !!isRemoved.get(hash),
+    setPushRemoved: (hash: string, removed: boolean) => void (removed ? addRemoved.run(hash, now()) : delRemoved.run(hash)),
+    alerts: () => listAlerts.all(), // oldest outage first
+    alert: (node: string) => oneAlert.get(node),
+    setAlert: (a: Alert) => void putAlert.run(a.node, a.state, a.at, a.grp),
+    removeAlert: (node: string) => void delAlert.run(node),
     saveSnapshot(node: string, checkId: string, status: string, detail?: string, ms?: number) {
       const at = now()
       db.exec('BEGIN')

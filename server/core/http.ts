@@ -40,7 +40,7 @@ export interface HttpResponse { status: number; headers: Headers; text(): Promis
 export function createHttp({ secrets, lookup = dns.lookup, isBlocked = blocked }: { secrets: Secrets; lookup?: Lookup; isBlocked?: (addr: string) => boolean }) {
   const agents = { guarded: new Agent({ connect: { lookup: checkedLookup(lookup, isBlocked) } }), open: new Agent({ connect: { lookup: checkedLookup(lookup, isMetadata) } }) }
   return {
-    forPlugin: (m: Pick<Manifest, 'id' | 'permissions'>) => async (url: string, init: HttpInit = {}): Promise<HttpResponse> => {
+    forPlugin: (m: Pick<Manifest, 'id' | 'permissions'>, maxHops = MAX_HOPS) => async (url: string, init: HttpInit = {}): Promise<HttpResponse> => {
       const { timeoutMs = 10_000, maxBytes = 5 * MB } = init
       // Only names the plugin lists may be substituted, and only in the URL and header values.
       const sub = (v: string) => v.replace(/\$\{secret:([^}]*)\}/g, (_, name: string) => {
@@ -66,7 +66,7 @@ export function createHttp({ secrets, lookup = dns.lookup, isBlocked = blocked }
           const to = res.headers.get('location')
           if (res.status >= 300 && res.status < 400 && to) {
             await res.body?.cancel()
-            if (hop === MAX_HOPS) throw new HttpError(`more than ${MAX_HOPS} redirects, last to ${u}`)
+            if (hop === maxHops) throw new HttpError(`more than ${maxHops} redirects, last to ${u}`)
             const next = new URL(to, u)
             if (next.origin !== u.origin) headers = Object.fromEntries(Object.entries(headers).filter(([k]) => !carrying.has(k.toLowerCase())))
             if (res.status === 303 || (method === 'POST' && (res.status === 301 || res.status === 302))) { method = 'GET'; body = undefined }

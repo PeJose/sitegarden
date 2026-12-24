@@ -28,7 +28,7 @@ fs.mkdirSync(path.join(dir, 'web/assets'), { recursive: true })
 fs.writeFileSync(path.join(dir, 'web/index.html'), '<title>app</title>')
 fs.writeFileSync(path.join(dir, 'web/assets/app-1a2b.js'), 'console.log(1)')
 fs.writeFileSync(path.join(dir, 'web/favicon.svg'), '<svg/>')
-for (const f of ['manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png']) fs.copyFileSync(path.join(root, 'public', f), path.join(dir, 'web', f))
+for (const f of ['manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'badge-96.png', 'apple-touch-icon.png']) fs.copyFileSync(path.join(root, 'public', f), path.join(dir, 'web', f))
 fs.writeFileSync(process.env.SITEGARDEN_CONFIG, base)
 const { app, scheduler } = await import('./app')
 const { bootstrap, db, host } = await import('./config')
@@ -380,6 +380,57 @@ test('with auth on: a generated token works on the API but gets 403 on token rou
     assert.equal((await app.request(`/api/tokens/${made.id}`, { method: 'DELETE', headers: env })).status, 204)
     assert.equal((await app.request('/api/state', { headers: gen })).status, 401) // revoked
   } finally { db.storeRev(db.latestRev(), base, 'test') }
+})
+
+const { push } = await import('./app')
+const { createECDH } = await import('node:crypto')
+const subscription = (endpoint = 'https://push.example/secret-path') => { const e = createECDH('prime256v1'); e.generateKeys(); return { endpoint, keys: { p256dh: e.getPublicKey('base64url'), auth: Buffer.alloc(16, 1).toString('base64url') } } }
+
+test('/api/push: subscribe, list, remove; the endpoint and the private key are never in an answer; internal addresses are refused', async () => {
+  const phone = 'Mozilla/5.0 (Linux; Android 10; K) Chrome/140.0.0.0 Mobile Safari/537.36'
+  const sub = (body: unknown, type = 'application/json') => app.request('/api/push', { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': type, 'User-Agent': phone } })
+  const [, empty] = await json(app.request('/api/push'))
+  assert.deepEqual([empty.devices, Buffer.from(empty.key, 'base64url').length], [[], 65])
+  assert.equal((await sub(subscription(), 'text/plain')).status, 415)
+  for (const bad of [null, [], {}, { ...subscription(), endpoint: 'http://push.example/x' }, ...['https://169.254.169.254/latest', 'https://10.0.0.5/', 'https://[::1]/', 'https://localhost/', 'https://box:22/'].map((u) => subscription(u))]) assert.equal((await sub(bad)).status, 400, JSON.stringify(bad))
+  assert.equal((await sub({ ...subscription(), pad: 'x'.repeat(9000) })).status, 413)
+  const [s, { id }] = await json(sub(subscription()))
+  assert.equal(s, 200)
+  const text = await (await app.request('/api/push')).text(), { privateKey } = db.kv('_push').get('vapid') as { privateKey: string }
+  assert.deepEqual(JSON.parse(text).devices.map((d: any) => [d.id, d.label, d.last_ok]), [[id, 'Chrome on Android', null]])
+  assert.ok(!text.includes('secret-path') && !text.includes(privateKey))
+  assert.equal((await app.request('/api/push/999', { method: 'DELETE' })).status, 404)
+  assert.equal((await app.request(`/api/push/${id}`, { method: 'DELETE' })).status, 204)
+  assert.deepEqual((await json(app.request('/api/push')))[1].devices, [])
+})
+
+test('/api/push with auth on: a signed-in user sees and removes only their own devices; no bearer token may touch them; nobody gets 401', async () => {
+  const as = (u: string) => ({ 'Tailscale-User-Login': u }), rev = db.latestRev()
+  db.storeRev(rev, base + 'auth: { enabled: true, mode: tailscale, users: [Owner@example.com, two@example.com] }\n', 'test')
+  try {
+    const call = (method: string, url: string, headers: Record<string, string>, body?: unknown) => app.request(url, { method, headers: { ...headers, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
+    const { id } = await (await call('POST', '/api/push', as('owner@example.com'), subscription('https://push.example/o'))).json() as { id: number }
+    const { token } = await (await call('POST', '/api/tokens', as('owner@example.com'), { name: 'bot' })).json() as { token: string }
+    for (const [headers, want] of [[{ Authorization: `Bearer ${token}` }, 403], [{ Authorization: 'Bearer api-tok-123456' }, 403], [{}, 401]] as [Record<string, string>, number][])
+      for (const [m, u, b] of [['GET', '/api/push'], ['POST', '/api/push', subscription()], ['DELETE', `/api/push/${id}`], ['POST', `/api/push/${id}/test`, {}]] as [string, string, unknown?][]) assert.equal((await call(m, u, headers, b)).status, want, `${m} ${u}`)
+    assert.deepEqual((await json(call('GET', '/api/push', as('two@example.com'))))[1].devices, [])
+    assert.equal((await call('DELETE', `/api/push/${id}`, as('two@example.com'))).status, 404)
+    assert.equal((await call('POST', `/api/push/${id}/test`, as('two@example.com'), {})).status, 404)
+    assert.deepEqual((await json(call('GET', '/api/push', as('OWNER@example.com'))))[1].devices.map((d: any) => d.id), [id])
+    assert.equal(push.any(), true)
+    db.storeRev(db.latestRev(), base + 'auth: { enabled: true, mode: tailscale, users: [two@example.com] }\n', 'test')
+    assert.equal(push.any(), false) // no longer allowed in: no longer told
+  } finally { db.storeRev(db.latestRev(), base, 'test') }
+  for (const d of push.devices(null)) push.remove(null, d.id)
+})
+
+test('a test that cannot be delivered says so, and the log does not name the endpoint', async () => {
+  const [, { id }] = await json(post('/api/push', subscription('https://localtest.invalid/secret-path'))), lines: string[] = [], warn = console.warn
+  console.warn = (m: string) => void lines.push(m)
+  try { assert.deepEqual(await json(post(`/api/push/${id}/test`, {})), [502, { error: 'unreachable' }]) } finally { console.warn = warn }
+  assert.equal(lines.length, 1)
+  assert.ok(lines[0].includes('localtest.invalid') && !lines[0].includes('secret-path'))
+  push.remove(null, id)
 })
 
 test('the token value and the env token never reach the log', async () => {

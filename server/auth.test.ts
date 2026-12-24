@@ -21,7 +21,7 @@ const app = new Hono<{ Variables: { user?: string } }>()
 app.use(a.mw)
 app.route('/', a.routes)
 for (const p of ['/api/x', '/a/x', '/page', '/api/health', '/assets/x.js', '/favicon.svg']) app.get(p, (c) => c.json({ user: c.get('user') ?? null }))
-const PWA = ['/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/icon-maskable-512.png', '/apple-touch-icon.png']
+const PWA = ['/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/icon-maskable-512.png', '/badge-96.png', '/apple-touch-icon.png']
 for (const p of [...PWA, '/sw.js', '/icon-1.png', '/manifest.webmanifest/x']) app.get(p, (c) => c.json({ user: c.get('user') ?? null }))
 const get = (p: string, headers: Record<string, string> = {}) => app.request(`http://sg.example${p}`, { headers })
 const user = async (r: Response) => (await r.json() as { user: string | null }).user
