@@ -3,6 +3,20 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.5.2] - 2026-12-24
+
+### Added
+- A Settings button beside Refresh, on the map and in the plain view, where Settings could not be opened before.
+
+### Changed
+- The fun / boring switch moved from the theme button to Settings. "Settings" is no longer in the menu.
+
+### Removed
+- The sound button of the dark theme, which never played anything.
+
+### Fixed
+- "Check for updates" was light text on a light button in the dark theme.
+
 ## [1.5.1] - 2026-12-24
 
 ### Added

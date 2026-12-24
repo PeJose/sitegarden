@@ -256,8 +256,8 @@ for (const [width, height] of [[320, 568], [667, 375]]) test(`everything can be 
   })
   const check = async () => { expect(await small(page)).toEqual([]); expect(await cut(page)).toEqual([]) }
   await open(page)
-  await page.getByRole('button', { name: /^Theme/ }).tap() // slides the look switch out
-  await expect(page.locator('.controls .funswitch')).toHaveCSS('opacity', '1')
+  await page.getByRole('button', { name: /^Theme/ }).tap()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'night')
   await check()
   await page.getByRole('button', { name: /^Theme/ }).tap() // back to light: on a slow machine the server draws the night map much later
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
@@ -481,14 +481,13 @@ test('turning the phone while typing changes the layout at once and keeps the te
   await page.close()
 })
 
-test('closing Settings on a phone puts the focus on the menu handle, as the menu it was opened from has closed', async ({ browser, baseURL }) => {
+test('closing Settings on a phone puts the focus back on its button', async ({ browser, baseURL }) => {
   const page = await browser.newPage({ baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
   await page.goto('/?still=1')
-  await page.getByRole('button', { name: 'Show the menu' }).tap()
-  await page.getByRole('button', { name: 'Settings →' }).press('Enter')
+  await page.getByRole('button', { name: 'Settings' }).press('Enter')
   await expect(page.getByRole('region', { name: 'Settings' })).toBeVisible()
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('button', { name: 'Show the menu' })).toBeFocused()
+  await expect(page.getByRole('button', { name: 'Settings' })).toBeFocused()
   await page.close()
 })
 

@@ -69,7 +69,7 @@ export function Updates() {
       <div className="update">
         <p role="status">{message} {available && !busy && <a href={`https://github.com/PeJose/sitegarden/releases/tag/v${latest}`} target="_blank" rel="noreferrer">What is new ↗</a>}</p>
         {available && agent && !busy && <button className="btn primary" onClick={() => act('POST', { version: latest })}>Update to {latest}</button>}
-        {!busy && <button className="btn" aria-disabled={!!pressed} onClick={() => void check()}>{pressed === 'checking' ? 'Checking…' : 'Check for updates'}</button>}
+        {!busy && <button className="btn ghost" aria-disabled={!!pressed} onClick={() => void check()}>{pressed === 'checking' ? 'Checking…' : 'Check for updates'}</button>}
       </div>
       {!busy && checkedAt && <p className="muted note">Last checked {new Date(checkedAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}{pressed === 'pause' && '. You can check again in half a minute'}.</p>}
       {past && <p className="muted note">{past}</p>}

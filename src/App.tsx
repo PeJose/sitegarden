@@ -27,21 +27,44 @@ export default function App() {
 }
 
 function View() {
-  const prefs = usePrefs()
+  const prefs = usePrefs(), page = useSettingsPage()
   const world = useWorld()
   const current = useEngine((s) => s.link === 'live')
   if (!world) return <div className="app">{!current && <div className="strip-wrap"><div className="strip bare"><Stale className="when" /></div></div>}</div>
-  if (prefs.style === 'boring') return <Boring setStyle={prefs.setStyle} />
   return (
-    <Fun {...prefs} world={world} current={current} />
+    <>
+      <div style={{ display: 'contents' }} inert={page.open}>{prefs.style === 'boring' ? <Boring page={page} /> : <Fun {...prefs} page={page} world={world} current={current} />}</div>
+      {page.open && <Settings onClose={page.hide} style={prefs.style} setStyle={prefs.setStyle} />}
+    </>
   )
 }
 
-function Fun({ scheme, style, toggleScheme, setStyle, world, current }: ReturnType<typeof usePrefs> & { world: WorldData; current: boolean }) {
+export type SettingsPage = ReturnType<typeof useSettingsPage>
+// /settings is a page over the map or the plain view, which stay mounted.
+function useSettingsPage() {
+  const [open, setOpen] = useState(() => location.pathname === '/settings')
+  const back = useRef(false) // the focus goes back to the button: it is lost when the page behind Settings becomes inert
+  const show = useCallback(() => { back.current = true; history.pushState(null, '', '/settings'); setOpen(true) }, [])
+  const hide = useCallback(() => { history.pushState(null, '', '/' + location.search); setOpen(false) }, [])
+  const leave = useCallback(() => { back.current = false; if (location.pathname === '/settings') hide() }, [hide]) // for something else that takes the focus
+  useEffect(() => {
+    if (open || !back.current) return
+    back.current = false
+    document.querySelector<HTMLElement>('.to-settings')?.focus({ preventScroll: true })
+  }, [open])
+  useEffect(() => {
+    const onPop = () => setOpen(location.pathname === '/settings')
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && location.pathname === '/settings') { e.preventDefault(); hide() } }
+    addEventListener('popstate', onPop); addEventListener('keydown', onKey)
+    return () => { removeEventListener('popstate', onPop); removeEventListener('keydown', onKey) }
+  }, [hide])
+  return { open, show, hide, leave }
+}
+
+function Fun({ scheme, toggleScheme, page, world, current }: ReturnType<typeof usePrefs> & { page: SettingsPage; world: WorldData; current: boolean }) {
   const [picked, setPicked] = useState<Picked | null>(world.estates.some((e) => params.get('select') && e.pins[params.get('select')!]) ? { id: params.get('select')! } : null)
   const selected = picked?.id
   const [panel, setPanel] = useState<string | null>(params.get('panel') && `tab:essentials:${params.get('panel')}`) // a tab id
-  const [settings, setSettings] = useState(() => location.pathname === '/settings') // /settings is a page over the map, which stays mounted
   const [toast, setToast] = useState('')
   const [size, setSize] = useState<{ w: number; h: number } | null>(null) // measured, so the first frame matches the design exactly
   const box = useRef<HTMLDivElement>(null)
@@ -71,33 +94,16 @@ function Fun({ scheme, style, toggleScheme, setStyle, world, current }: ReturnTy
   }, [])
 
   useEffect(() => {
-    const onPop = () => setSettings(location.pathname === '/settings')
-    addEventListener('popstate', onPop)
-    return () => removeEventListener('popstate', onPop)
-  }, [])
-  const opener = useRef<HTMLElement | null>(null) // what the focus goes back to: it is lost when the page behind Settings becomes inert
-  const openSettings = () => { opener.current = document.activeElement as HTMLElement | null; history.pushState(null, '', '/settings'); setSettings(true) }
-  const closeSettings = useCallback(() => { history.pushState(null, '', '/' + location.search); setSettings(false) }, [])
-  useEffect(() => {
-    const el = opener.current
-    if (settings || !el) return
-    opener.current = null
-    el.focus({ preventScroll: true })
-    if (document.activeElement !== el) document.querySelector<HTMLElement>('.peek')?.focus({ preventScroll: true }) // on a phone it was in the menu, which has closed
-  }, [settings])
-
-  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === '[' && !e.metaKey && !e.ctrlKey && !e.altKey && !(e.target instanceof HTMLElement && e.target.closest('input,textarea,[contenteditable]'))) return onPhone() ? undefined : toggleRef.current()
-      if (e.key !== 'Escape') return
-      if (location.pathname === '/settings') return closeSettings()
+      if (e.key !== 'Escape' || e.defaultPrevented || location.pathname === '/settings') return // Settings closes first
       if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur()
       setMenu(false)
       setPanel((p) => { if (!p) setPicked(null); return null })
     }
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
-  }, [closeSettings])
+  }, [])
 
   const pickFromPanel = (id: string) => {
     setPanel(null)
@@ -110,8 +116,7 @@ function Fun({ scheme, style, toggleScheme, setStyle, world, current }: ReturnTy
   askedRef.current = (id) => {
     if (!nodeById(id)) return
     setMenu(false)
-    opener.current = null
-    if (location.pathname === '/settings') closeSettings()
+    page.leave()
     pickFromPanel(id)
   }
   useEffect(() => onAsk((id) => askedRef.current(id)), [])
@@ -121,22 +126,19 @@ function Fun({ scheme, style, toggleScheme, setStyle, world, current }: ReturnTy
 
   return (
     <div className={`app${collapsed ? ' collapsed' : ''}${current ? '' : ' stale'}`} ref={app} style={{ '--inset': `${heroInset(size?.w ?? 1440, collapsed, phone)}px` } as CSSProperties}>
-      <div style={{ display: 'contents' }} inert={settings}>
       <HeroSmear scheme={scheme} seed={world.seed} appRef={app} />
-      <Hero onPanel={(id) => { setMenu(false); setPanel(id) }} onSettings={() => { setMenu(false); openSettings() }} say={say} collapsed={collapsed} onToggle={toggle} phone={phone} menu={menu} setMenu={openMenu} />
+      <Hero onPanel={(id) => { setMenu(false); setPanel(id) }} say={say} collapsed={collapsed} onToggle={toggle} phone={phone} menu={menu} setMenu={openMenu} />
       <div className="mapbox" ref={box} inert={phone && menu}>
         {size && <MapView world={world} scheme={scheme} size={size} collapsed={collapsed} phone={phone} onSelect={(id) => { setPicked(id ? { id } : null); setPanel(null) }} />}
-        <StatusStrip onPick={pickFromPanel} />
+        <StatusStrip onPick={pickFromPanel} onSettings={page.show} />
         {phone ? size && <NodeSheet picked={picked && nodeById(picked.id) ? picked : null} size={size} onClose={() => setPicked(null)} />
           : selected && nodeById(selected) && <Anchored key={selected} id={selected} boxW={size?.w ?? 1440} />}
         {panel && registry.resolve('sidepanel', 'tabs', extConfig.extensions).find((t) => t.id === panel)?.render({ onClose: () => setPanel(null), onPick: pickFromPanel })}
         {!phone && said}
         {!phone && <CommandBar say={say} />}
-        <Controls scheme={scheme} style={style} toggleScheme={toggleScheme} setStyle={setStyle}  />
+        <Controls scheme={scheme} toggleScheme={toggleScheme} />
       </div>
       {phone && said /* outside the box, which is inert while a command is typed in the menu */}
-      </div>
-      {settings && <Settings onClose={closeSettings} />}
     </div>
   )
 }
