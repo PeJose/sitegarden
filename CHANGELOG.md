@@ -16,11 +16,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A repo and its site show "Deploying" while a deploy runs, wherever it was started, but never over a problem. A failed deploy is "Deploy failed" on the repo and no longer counts as "CI failing" as well.
 - A site that stops answering during its deploy is not announced as down until it still fails after the deploy, or 15 minutes after it stopped answering.
 - API tokens generated in Settings can no longer apply a config that changes `auth:`, `plugins:`, or what a node deploys. `sg plan` warns of it. Make such changes in the app, or apply them with `SITEGARDEN_API_TOKEN`.
+- `sg plan` exits with 1 when the apply would be refused, so a check of a pull request fails before the merge.
+- A link in the config that would run script (`javascript:`, `data:`) is an error.
 - The server refuses requests that a browser marks as sent by another website, and `POST /api/apply` and `POST /api/estates` need `Content-Type: application/json` (the app and the `sg` command send it).
 
 ### Fixed
 - A run that left the list of recent runs while it was in progress is no longer shown as running for ever.
 - With many old failures the map asked GitHub more often than its share of the request limit allows; the requests are counted now.
+
+### Security
+- In earlier versions a program with an API token generated in Settings could make the server load code that it had uploaded. Such a token can no longer do that. Update, and revoke tokens you do not use.
 
 ### Upgrade notes
 - To go back to 1.6.0 after choosing a deploy workflow, first press "Change" and "No deploys from here" on each repo that has one: 1.6.0 does not know `deploy:` in the config, starts, and shows no statuses until it is gone. The database needs nothing.

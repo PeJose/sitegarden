@@ -151,12 +151,12 @@ app.get('/api/release', (c) => {
 })
 
 // Content-addressed files (tiles, previews, world JSON): the name is the hash, so they never change.
-const TYPE: Record<string, string> = { webp: 'image/webp', json: 'application/json', png: 'image/png' }
+const TYPE = new Map([['webp', 'image/webp'], ['json', 'application/json'], ['png', 'image/png']])
 app.get('/a/:file', (c) => {
   const f = c.req.param('file')
   const file = path.join(ART, f)
   if (!/^[\w.-]+$/.test(f) || !fs.existsSync(file)) return c.text('not found', 404)
-  return c.body(fs.readFileSync(file), 200, { 'Content-Type': TYPE[f.split('.').pop()!] ?? 'application/octet-stream', 'Cache-Control': 'public, max-age=31536000, immutable' })
+  return c.body(fs.readFileSync(file), 200, { 'Content-Type': TYPE.get(f.split('.').pop()!) ?? 'application/octet-stream', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'public, max-age=31536000, immutable' })
 })
 
 // A client that renders locally asks which artifacts the server lacks, then uploads them. Names are input hashes, so the content is trusted, not checked: only for authorized clients.
@@ -226,7 +226,7 @@ app.post('/api/plan', async (c) => {
   if ('issues' in r) return c.json({ rev, ok: false, issues: r.issues })
   const plan = computePlan(toRenderConfig(r.graph), loadPositions()), todo = missing(plan)
   const refused = no ? [no.auth, await tokenPins(r.graph)].flatMap((m) => m ? [{ message: `applying this will be refused. ${m}` }] : []) : []
-  return c.json({ rev, ok: true, warnings: [...refused, ...secretWarnings(r.graph)], diff: diffGraphs(await validate(latestYaml()), r.graph), render: todo.tiles.length ? { jobs: todo.jobs.length, tiles: todo.tiles.length, ms: estimateMs(todo.jobs, todo.tiles.length) } : { jobs: 0, tiles: 0, ms: 0 }, planId: planId(rev, b.yaml), release: plan.id })
+  return c.json({ rev, ok: true, refused: refused.length > 0, warnings: [...refused, ...secretWarnings(r.graph)], diff: diffGraphs(await validate(latestYaml()), r.graph), render: todo.tiles.length ? { jobs: todo.jobs.length, tiles: todo.tiles.length, ms: estimateMs(todo.jobs, todo.tiles.length) } : { jobs: 0, tiles: 0, ms: 0 }, planId: planId(rev, b.yaml), release: plan.id })
 })
 
 app.get('/api/state', (c) => c.json({ rev: db.latestRev(), yaml: latestYaml(), renderer: RENDERER, positions: loadPositions() }, 200, { 'Cache-Control': 'no-store' }))

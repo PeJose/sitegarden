@@ -128,7 +128,7 @@ test('against a locked server sg needs SITEGARDEN_TOKEN: without or with a wrong
   db.addToken('ci', createHash('sha256').update('sg_ci').digest('hex'), Date.now())
   const ci = { SITEGARDEN_TOKEN: 'sg_ci' } // a generated token: the plan warns, the apply is refused, and both say what to do
   const planned = await sgWith(ci, 'plan'), refused = await sgWith(ci, 'apply', '--yes')
-  assert.deepEqual([planned.code, refused.code, db.latestRev()], [0, 1, 6])
+  assert.deepEqual([planned.code, refused.code, db.latestRev()], [1, 1, 6])
   assert.match(planned.out, /warning: applying this will be refused\. A generated API token may not change "auth:"/)
   assert.match(refused.out, /403 A generated API token may not change "auth:".*SITEGARDEN_API_TOKEN/)
   const r = await sgWith(tok, 'apply', '--yes')

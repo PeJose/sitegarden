@@ -208,6 +208,14 @@ test('with auth enabled, config changes need a user, and one signed in can still
   assert.equal((await app.request('/api/state')).status, 200)
 })
 
+test('an uploaded file is never served as a page, whatever its name', async () => {
+  for (const name of ['page.html', 'x.constructor', 'x.toString']) {
+    assert.equal((await app.request(`/a/${name}`, { method: 'PUT', body: '<script>1</script>' })).status, 200)
+    const r = await app.request(`/a/${name}`)
+    assert.deepEqual([r.status, r.headers.get('content-type'), r.headers.get('x-content-type-options')], [200, 'application/octet-stream', 'nosniff'], name)
+  }
+})
+
 test('serves the built app: assets cached for good, the page revalidated, deep links get the page, API and asset misses stay 404', async () => {
   const asset = await app.request('/assets/app-1a2b.js'), page = await app.request('/'), deep = await app.request('/some/deep/link')
   assert.deepEqual([asset.status, asset.headers.get('Cache-Control'), await asset.text()], [200, 'public, max-age=31536000, immutable', 'console.log(1)'])

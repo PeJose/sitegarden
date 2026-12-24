@@ -95,6 +95,12 @@ const gh: ShorthandDef = { nodeType: 'repo', field: 'repo', schema: z.string().r
 const repoTypes: NodeTypes = { repo: { repo: gh.schema.optional() } }
 const withRepo = (extra: string) => `world: { seed: s }\ngroups:\n  - { id: g, label: G }\nnodes:\n  - { id: a, type: repo, group: g, ${extra} }\n`
 
+test('a link may not run script, however it is spelled; other schemes stay valid', () => {
+  const urls = (u: string) => parseGraph(withRepo(`links: [{ label: x, url: ${JSON.stringify(u)} }]`), 'x.yaml', repoTypes, [gh])
+  for (const bad of ['javascript:alert(1)', ' JavaScript:alert(1)', 'java\nscript:alert(1)', '\u0001javascript:alert(1)', 'data:text/html,x', 'vbscript:x']) assert.throws(() => urls(bad), /may not run script/, bad)
+  for (const good of ['https://a.example', 'mailto:a@a.example', 'ssh://a.example', '/settings', 'a.example/javascript:']) urls(good)
+})
+
 test('a shorthand adds its links before the explicit ones; an explicit link with the same label replaces the generated one', () => {
   const links = (extra: string) => parseGraph(withRepo(extra), 'x.yaml', repoTypes, [gh]).nodes[0].links
   assert.deepEqual(links('repo: acme/fern'), [{ label: 'Actions', url: 'https://github.com/acme/fern/actions' }, { label: 'Issues', url: 'https://github.com/acme/fern/issues' }])
