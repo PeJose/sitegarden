@@ -83,7 +83,7 @@ Confirmed facts:
 - `workflow_dispatch` needs **Actions: write**. `repository_dispatch` needs **Contents: write**, which can also push code. So deploys use `workflow_dispatch`.
 - Actions: write cannot push code or edit `.github/workflows/*` (that needs Contents: write and the separate Workflows permission).
 - But Actions: write **can dispatch any workflow on any ref** in the selected repos. So `workflow` and `ref` are pinned server-side from YAML. The browser never sends a ref or inputs unless they are on an allowlist. Protect production with GitHub environment rules.
-- The dispatch call now returns **200 with `workflow_run_id`, `run_url` and `html_url`**, so sitegarden tracks the exact run it started (no guessing by timestamp).
+- The dispatch call answers **200 with `workflow_run_id`, `run_url` and `html_url`** when the body has `return_run_details: true` (GitHub changelog, 2026-02-19), and 204 with nothing otherwise. So sitegarden asks for it and tracks the exact run it started. Without an id it claims a run only when exactly one new run was started by hand.
 - Workflow logs: `GET .../runs/{id}/logs` returns a 302 to a zip that expires in 1 minute. Download server-side and redact before showing.
 
 Expiry:
@@ -150,7 +150,18 @@ What leaves the server: for each notification, one HTTPS request to the push ser
 
 ### Actions
 
-Confirm dialog, CSRF token, rate limit, audit log (who, when, what, result). `SITEGARDEN_READ_ONLY=1` disables every action.
+Since 1.7.0. Every request that is not a read counts as an action unless it is on a short list of harmless ones in `server/app.ts`; so a new route is covered from the start.
+
+- **Who:** signed-in people and `SITEGARDEN_API_TOKEN`. Generated API tokens get 403 on `/api/actions` and `/api/audit`. Choosing the deploy workflow needs a person.
+- **From another website:** in `tailscale` mode there is no cookie, so any page open in your browser could send a request. Requests other than reads are refused when the browser marks them as coming from another site (`Sec-Fetch-Site`), and actions take JSON only, which a page of another site cannot send without asking first.
+- **What:** the browser sends a node id and, to run again or cancel, a run id. Repo, workflow and branch come from the config, there are no inputs, and any other field is an error. A run id must be in the list of runs that the server itself read for that workflow and branch.
+- **Once:** one start at a time per repo, workflow and branch, a minute apart, ten an hour. The intent is stored before the request leaves. No writing request is ever repeated, whatever happened to its answer.
+- **Two tokens, two functions.** `GITHUB_DEPLOY` is used in one place, for three POST addresses on `api.github.com`, without following redirects. `GITHUB_READ` never writes. The browser learns only whether they are set.
+- **Audit log:** who, when, what, on what and the result, also of refused and failed attempts, in SQLite. Secrets are redacted. It keeps 2000 entries and 500 refused ones apart, so refusals cannot push the rest out; the same refusal again within an hour is counted, not added.
+- **`SITEGARDEN_READ_ONLY=1`** refuses every action on the server, updates and config changes included.
+- **Demo mode** refuses every action on the server.
+
+What remains: whoever is signed in can deploy, so a phone that is unlocked in someone else's hand can too. Whoever takes over the server has the deploy token: it can start, repeat and cancel any workflow of the repos it was given, on any branch, but not change code. Give it only the repos you deploy from the map, and protect production with GitHub environment rules.
 
 ### Plugins
 

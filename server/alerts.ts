@@ -33,6 +33,7 @@ interface Deps {
   db: Db
   push: { any(): boolean; send(m: Message): void }
   scheduler: { active(): Set<string>; recheck(key: string): void }
+  held?: (node: string) => boolean // a deploy to the node is under way: its failures are not told yet
   about?: (node: string) => string | undefined // the project a node belongs to
   redact?: (s: string) => string
   now?: () => number
@@ -40,7 +41,7 @@ interface Deps {
 }
 // Turns check results into "down" and "back up" notifications. Each outage is a row in `alerts`, written before anything is sent, so a restart
 // neither repeats nor forgets one: pending (failed once) -> confirmed -> sent -> up (shared ones wait here for the rest) -> gone.
-export function createAlerts({ db, push, scheduler, about = () => undefined, redact = (s) => s, now = Date.now, timers = realTimers }: Deps) {
+export function createAlerts({ db, push, scheduler, about = () => undefined, held = () => false, redact = (s) => s, now = Date.now, timers = realTimers }: Deps) {
   const failures = new Map<string, number>() // check@node -> failures in a row seen by this process
   const waiting = new Map<string, () => void>() // timers by name
   const once = (name: string, ms: number, f: () => void) => { if (!waiting.has(name)) waiting.set(name, timers.set(() => { waiting.delete(name); guarded(f) }, ms)) }
@@ -60,6 +61,7 @@ export function createAlerts({ db, push, scheduler, about = () => undefined, red
     const a = db.alert(node)
     if (a?.state !== 'pending') return
     if (n < 2) return confirmSoon(key, node)
+    if (held(node)) return once(`held:${key}`, MINUTE, () => { if (db.alert(node)?.state === 'pending') scheduler.recheck(key) })
     if (push.any()) db.setAlert({ ...a, state: 'confirmed' })
     else db.removeAlert(node) // nobody to tell, now or when it recovers
     settle()

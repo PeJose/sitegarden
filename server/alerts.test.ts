@@ -17,12 +17,12 @@ const ids = (n: number) => Array.from({ length: n }, (_, i) => `n${i + 1}`)
 function setup(o: { every?: string; checks?: string[]; random?: () => number } = {}) {
   const c = clock(START), sent: (Message & { at: number })[] = [], ran: { node: string; at: number }[] = [], res: Record<string, CheckResult | CheckResult['status']> = {}
   const db = openDb(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sg-alerts-')), 'sg.db'), c.now)
-  const env = { listening: true }
+  const env = { listening: true, held: new Set<string>() }
   let latest!: ReturnType<typeof createAlerts>
   const start = (nodes: string[], checks = o.checks ?? ['c']) => {
     const bus: { f?: ReturnType<typeof createAlerts>['on'] } = {}
     const s = createScheduler({ db, emit: (type, data) => bus.f?.({ type, data }), random: o.random ?? (() => 0.5), timers: c.timers })
-    const alerts = createAlerts({ db, push: { any: () => env.listening, send: (m) => void sent.push({ ...m, at: c.now() - START }) }, scheduler: s, about: () => 'fernhill', redact: (t) => t.replaceAll('hunter22', '[secret:PW]'), now: c.now, timers: c.timers })
+    const alerts = createAlerts({ db, push: { any: () => env.listening, send: (m) => void sent.push({ ...m, at: c.now() - START }) }, scheduler: s, about: () => 'fernhill', held: (n) => env.held.has(n), redact: (t) => t.replaceAll('hunter22', '[secret:PW]'), now: c.now, timers: c.timers })
     bus.f = alerts.on
     latest = alerts
     const set = (nodes: string[], checks: string[]) => {
@@ -391,4 +391,26 @@ test('whatever the ids, a message fits the 3993 bytes a push can carry and keeps
     assert.deepEqual(read.close!.slice(0, 4), m.close!.slice(0, 4))
   }
   for (const id of ['\u0001'.repeat(9000), 'ż'.repeat(9000)]) assert.ok(Buffer.byteLength(payload({ title: id, body: id, tag: 'x', node: id, close: Array(300).fill('node:123456789012') })) <= 3993)
+})
+
+test('a node that fails while a deploy to it runs is not told about, unless it still fails afterwards; others are', async () => {
+  const t = setup()
+  t.start(['a', 'b'])
+  await t.c.advance(10 * MIN)
+  t.env.held.add('a')
+  t.res.a = t.res.b = 'down'
+  await t.c.advance(8 * MIN)
+  assert.deepEqual(t.titles(), ['b is down'])
+  t.res.a = 'ok'
+  await t.c.advance(2 * MIN)
+  t.env.held.clear()
+  await t.c.advance(30 * MIN)
+  assert.deepEqual(t.titles(), ['b is down']) // it was the deploy
+  t.env.held.add('a')
+  t.res.a = 'down'
+  await t.c.advance(12 * MIN)
+  assert.equal(t.titles().length, 1)
+  t.env.held.clear()
+  await t.c.advance(2 * MIN)
+  assert.deepEqual(t.titles(), ['b is down', 'a is down'])
 })

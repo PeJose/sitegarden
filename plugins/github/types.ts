@@ -17,4 +17,22 @@ export interface Details {
   pulls: Pull[] | null
   morePulls: boolean
   demo?: boolean
+  deploy?: boolean // whether the node has `deploy:`
 }
+
+// A run of the deploy workflow. `attempt` grows when it is run again; `live`: not over yet.
+export interface DeployRun { id: number; attempt: number; workflow: number; name: string; title: string; who: string; sha: string; event: string; state: RunState; live: boolean; at: number; ms: number | null }
+// What somebody asked for and GitHub has not shown yet. taken: GitHub said yes; lost: its answer never came.
+export interface Ask { act: 'deploy' | 'rerun'; by: string; at: number; state: 'sending' | 'taken' | 'lost'; after: number; run: number | null; attempt: number }
+export interface DeployDetails {
+  repo: string; workflow: string; ref: string
+  why: string | null // why nothing can be started
+  at: number | null // the last answer about the runs
+  problem: string | null
+  runs: DeployRun[]
+  ask: Pick<Ask, 'act' | 'by' | 'at' | 'state'> | null
+  mine: { run: number; attempt: number; by: string; likely: boolean } | null // the last run that was started here; likely: GitHub's answer was lost, so it is not certain
+  note: { text: string; at: number } | null // how the last wish ended, when no run came of it
+  cancelling: number | null
+}
+export interface Choice { file: string; name: string; why: string | null } // why: why it cannot be chosen

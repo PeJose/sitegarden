@@ -1,0 +1,39 @@
+import type { Db } from './db'
+
+export type FlowResult = 'ok' | 'failed' | 'cancelled' | 'unknown'
+export interface FlowStart { id: string; kind: 'deploy'; node: string; check: string; t0: number }
+// Something on its way from a node, along each of its `deploy` edges; with no edge it is only at the node.
+export interface Flow { id: string; kind: 'deploy'; node: string; to: string | null; edgeId: string | null; t0: number }
+type Kept = Flow & { of: string; check: string }
+interface Deps { db: Db; emit: (type: string, data: unknown) => void; edges: () => { from: string; to: string; type: string }[]; now?: () => number; ended?: (f: Flow, result: FlowResult) => void }
+
+const HOLD_MS = 15 * 60_000
+// Emits `flow.started` {id, kind, edgeId, node, to, t0} and `flow.finished` {id, kind, edgeId, node, to, t1, result}, each once. What is on its way is stored, so a restart goes on with it.
+export function createFlows({ db, emit, edges, now = Date.now, ended = () => {} }: Deps) {
+  const kv = db.kv('_flows')
+  let on = (kv.get('active') ?? []) as Kept[]
+  const save = (next: Kept[]) => { on = next; kv.set('active', next) }
+  const plain = ({ of: _of, check: _check, ...f }: Kept): Flow => f
+  function finish(which: (f: Kept) => boolean, result: FlowResult, t1 = now()) {
+    const over = on.filter(which)
+    if (!over.length) return
+    save(on.filter((f) => !which(f)))
+    for (const f of over) { const { t0: _t0, ...rest } = plain(f); emit('flow.finished', { ...rest, t1, result }); ended(plain(f), result) }
+  }
+  return {
+    start({ id, kind, node, check, t0 }: FlowStart) {
+      if (on.some((f) => f.of === id && f.node === node)) return
+      const to = [...new Set(edges().filter((e) => e.type === kind && e.from === node).map((e) => e.to))]
+      const add = (to.length ? to : [null]).map((x, i): Kept => ({ id: i ? `${id}:${i}` : id, of: id, kind, node, check, to: x, edgeId: x && `${node}>${x}`, t0: Math.min(t0 || now(), now()) }))
+      save([...on, ...add])
+      add.forEach((f) => emit('flow.started', plain(f)))
+    },
+    finish: (id: string, node: string, result: FlowResult, t1?: number) => finish((f) => f.of === id && f.node === node, result, t1),
+    // After the config changed: what nobody follows any more is over.
+    keep: (checks: Set<string>) => finish((f) => !checks.has(`${f.check}@${f.node}`), 'unknown'),
+    active: () => on.map(plain),
+    // Whether something arriving at the node may be why it does not answer.
+    arriving: (node: string) => on.some((f) => f.to === node && now() - f.t0 < HOLD_MS),
+  }
+}
+export type Flows = ReturnType<typeof createFlows>

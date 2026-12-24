@@ -3,6 +3,23 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.7.0] - 2026-12-24
+
+### Added
+- Deploy from the map: the details of a repo, and of the site it deploys to, start the repo's deploy workflow, run the failed jobs of the last deploy again, cancel a running one and follow that exact run to its end. Each asks first, naming the repo, the workflow and the branch. It needs a second GitHub token and a choice of workflow, see "Deploy from the map" in the README; until then nothing can be started and the details say why.
+- "Who did what" in Settings: the latest actions with who, when, on what and how it ended, refused and failed ones too. The server keeps at most 2500.
+- `SITEGARDEN_READ_ONLY=1` makes the server refuse everything that changes something, see "Read-only mode" in the README.
+- `deploy:` on a repo node: the workflow and branch that the Deploy button starts.
+- Plugin API 1.5 and web SDK 1.2: actions, flows, checks that ask to run again soon and checks that share one place in the queue. See `docs/plugins.md`.
+
+### Changed
+- A repo and its site show "Deploying" while a deploy runs, wherever it was started, but never over a problem. A failed deploy is "Deploy failed" on the repo and no longer counts as "CI failing" as well.
+- A site that stops answering during its deploy is not announced as down until it still fails after the deploy, or after 15 minutes.
+- The server refuses requests that a browser marks as sent by another website, and `POST /api/apply` needs `Content-Type: application/json` (the `sg` command sends it).
+
+### Upgrade notes
+- To go back to 1.6.0 after choosing a deploy workflow, first press "Change" and "No deploys from here" on each repo that has one: 1.6.0 does not start with `deploy:` in the config. The database needs nothing.
+
 ## [1.6.0] - 2026-12-24
 
 ### Added

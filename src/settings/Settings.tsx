@@ -7,6 +7,7 @@ import { deploy, webhook } from '../live/demo'
 import { WEB_SDK_VERSION } from '../ext/sdk'
 import { useLoad } from '../lib/load'
 import { ago } from '../lib/time'
+import { Activity } from './Activity'
 import { LoadFailed } from './LoadFailed'
 import { Notifications } from './Notifications'
 import { Updates } from './Updates'
@@ -122,6 +123,8 @@ export function Settings({ onClose }: { onClose: () => void }) {
             </>
           )}
         </div>
+
+        <Activity />
 
         <div className="group">
           <div className="mono-label">DEV TOOLS</div>

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { edges, groups, nodeById, nodes } from './mock/data'
 import { live, useEngine } from './live/store'
-import { NO_DEPLOY, deploy } from './live/demo'
+import { deploy } from './live/demo'
 import type { MockNode, Status } from './mock/types'
 import type { Style } from './prefs'
 import { FunSwitch } from './ui/Controls'
@@ -80,7 +80,7 @@ function Side({ n }: { n: MockNode }) {
         <div className="b-links">{boringLinks(n).map((l) => <a key={l.url} href={l.url} target="_blank" rel="noreferrer">{l.label}</a>)}</div>
       </div>
       <div className="b-actions">
-        <button className="p" disabled={st.status === 'working' || !edge || !demo} title={demo ? undefined : NO_DEPLOY} onClick={() => edge && deploy(edge.id)}>Deploy</button>
+        {demo && <button className="p" disabled={st.status === 'working' || !edge} onClick={() => edge && deploy(edge.id)}>Deploy</button>}
         <button onClick={() => live.check(n.id)}>Refresh</button>
       </div>
     </aside>

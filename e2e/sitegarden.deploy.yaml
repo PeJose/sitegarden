@@ -1,0 +1,27 @@
+# Test fixture for deploys: the GitHub plugin is on, no workflow is chosen yet, and there is no mock plugin (with it nothing is started).
+world:
+  seed: e2e
+plugins:
+  - ../plugins/essentials
+  - ../plugins/github
+groups:
+  - id: fernhill
+    label: fernhill
+nodes:
+  - id: fernhill-repo
+    type: repo
+    group: fernhill
+    name: acme/fernhill
+    host: GitHub
+    repo: acme/fernhill
+  - id: fernhill-site
+    type: site
+    group: fernhill
+    name: fernhill.example
+    host: host.example
+    url: https://fernhill.example
+edges:
+  - from: fernhill-repo
+    to: fernhill-site
+    type: deploy
+    label: FTPS

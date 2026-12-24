@@ -41,6 +41,7 @@ interface Inst { key: string; check: CheckDef; node: CheckNode; cfg: string; eve
 // One timer per (check, node). First run lands anywhere in the first interval (within 5 s for a check with no stored result), later ones every ±10 %; a `down` result backs off 2^n up to 4x.
 export function createScheduler({ db, emit, limit = 4, redact = (s) => s, random = Math.random, timers = realTimers }: SchedulerOptions) {
   const insts = new Map<string, Inst>(), queue: Inst[] = [], status = new Map<string, Status>() // status: instance key -> last result
+  const busy = new Set<string>(), line = ({ id, serial }: CheckDef) => serial === true ? id : serial // the `serial` lines in which a check is running
   let active = 0, stopped = false
   for (const s of db.snapshots()) status.set(`${s.check_id}@${s.node}`, s.status as Status)
   const known = new Map<string, NodeStatus>(), announced = db.announced() // stored, so a restart does not announce an unchanged status again
@@ -67,10 +68,13 @@ export function createScheduler({ db, emit, limit = 4, redact = (s) => s, random
     pump()
   }
   function pump() {
-    while (active < limit && queue.length) {
-      const i = queue.shift()!
+    while (active < limit) {
+      const at = queue.findIndex((i) => !busy.has(line(i.check) || '')) // who waits for a busy line lets the others pass
+      if (at < 0) return
+      const [i] = queue.splice(at, 1), own = line(i.check)
       active++
-      void run(i).finally(() => { active--; pump() })
+      if (own) busy.add(own)
+      void run(i).finally(() => { active--; if (own) busy.delete(own); pump() })
     }
   }
   async function run(i: Inst) {
@@ -79,10 +83,11 @@ export function createScheduler({ db, emit, limit = 4, redact = (s) => s, random
     i.queued = i.asked = false
     if (stopped || insts.get(i.key) !== i) return
     if (!res) return arm(i, next(i))
+    const wait = res.soon ? Math.min(Math.max(res.soon, 1000), next(i)) : next(i)
     res.detail = res.detail && redact(res.detail)
     if (res.same && db.nodeSnapshots(i.node.id).some((s) => s.check_id === i.check.id && s.status === res.status && s.detail === (res.detail ?? null))) {
       db.touchSnapshot(i.node.id, i.check.id)
-      return arm(i, next(i))
+      return arm(i, wait)
     }
     i.fails = res.status !== 'down' ? 0 : i.extra ? i.fails : i.fails + 1
     i.extra = false
@@ -90,7 +95,7 @@ export function createScheduler({ db, emit, limit = 4, redact = (s) => s, random
     status.set(i.key, res.status)
     emit('check.result', { node: i.node.id, check: i.check.id, status: res.status, detail: res.detail, ms: res.ms })
     settle(i.node.id)
-    arm(i, next(i))
+    arm(i, res.soon ? wait : next(i))
   }
 
   return {

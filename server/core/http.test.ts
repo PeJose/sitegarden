@@ -150,3 +150,9 @@ test('a redirect to another port of the same host also drops authorization and s
     assert.deepEqual([h.authorization, h['x-key'], h['x-plain']], [undefined, undefined, 'v'])
   } finally { other.close() }
 })
+
+test('redirect: manual gives the redirect as the answer, and nothing is sent on', async () => {
+  conns = 0
+  const r = await ask(local(['*'], ['TOK']), `/redir?to=${encodeURIComponent('/x')}`, { method: 'POST', body: '{}', redirect: 'manual', headers: { authorization: 'Bearer ${secret:TOK}' } })
+  assert.deepEqual([r.status >= 300 && r.status < 400, conns <= 1], [true, true])
+})

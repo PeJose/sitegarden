@@ -10,8 +10,8 @@ const AGAIN = 15 * SECOND // "Check now" asks GitHub at most this often
 type Part = 'info' | 'runs' | 'commits' | 'pulls' | 'workflows'
 const NEEDS: Record<Part, string> = { info: 'Metadata', runs: 'Actions', workflows: 'Actions', commits: 'Contents', pulls: 'Pull requests' }
 type Kind = 'offline' | 'garbled' | 'limit' | 'token' | 'missing' | 'denied'
-interface Problem { kind: Kind; text: string }
-class Trouble extends Error { kind: Kind; constructor(kind: Kind, text: string) { super(text); this.kind = kind } }
+export interface Problem { kind: Kind; text: string }
+export class Trouble extends Error { kind: Kind; status: number; constructor(kind: Kind, text: string, status = 0) { super(text); this.kind = kind; this.status = status } }
 const GARBLED = 'GitHub sent an answer that could not be read.'
 const BAD_TOKEN = 'GitHub refused the token. It may have expired or been copied incompletely: make a new one and put it in GITHUB_READ.'
 
@@ -32,6 +32,8 @@ interface Repo {
 }
 const empty = () => ({ tags: {}, runs: null, failing: [], idle: { of: '', at: 0, workflows: [] }, commits: null, pulls: null, morePulls: false })
 const blank = (name: string): Repo => ({ name, branch: null, infoAt: 0, at: 0, problem: null, ...empty() })
+// The deploy workflow has a check of its own, which tells about its failures: they are not told twice.
+type Told = { workflow: number | null; ref: string } | undefined
 const whole = (v: string | null) => (v !== null && /^\d{1,15}$/.test(v.trim()) ? Number(v) : null)
 
 export function createGithub(ctx: Pick<PluginContext, 'http' | 'secret' | 'store'>, now: () => number = Date.now) {
@@ -73,7 +75,7 @@ export function createGithub(ctx: Pick<PluginContext, 'http' | 'secret' | 'store
   }
 
   // One request; `read` gets the answer unless GitHub says it is still the last one.
-  async function ask(r: Repo, part: Part, path: string, read: (json: any, more: boolean) => void) {
+  async function ask(r: { tags: Partial<Record<string, string>> }, part: string, path: string, read: (json: any, more: boolean) => void) {
     const tag = r.tags[part], headers: Record<string, string> = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'sitegarden' }
     if (token() === 'set') headers.Authorization = 'Bearer ${secret:GITHUB_READ}'
     if (tag) headers['If-None-Match'] = tag
@@ -86,7 +88,7 @@ export function createGithub(ctx: Pick<PluginContext, 'http' | 'secret' | 'store
       throw new Trouble('token', BAD_TOKEN)
     }
     if (status === 409 && part === 'commits') return read([], false) // a repo without a commit
-    if ([403, 404, 410, 451].includes(status)) throw new Trouble(part === 'info' && status === 404 ? 'missing' : 'denied', '')
+    if ([403, 404, 410, 451].includes(status)) throw new Trouble(part === 'info' && status === 404 ? 'missing' : 'denied', '', status)
     if (status !== 200) throw new Trouble('offline', `GitHub has a problem (it answered ${status}).`)
     try { read(JSON.parse(body), /rel="next"/.test(h.get('link') ?? '')) } catch { throw new Trouble('garbled', GARBLED) }
     const etag = h.get('etag')
@@ -156,36 +158,42 @@ export function createGithub(ctx: Pick<PluginContext, 'http' | 'secret' | 'store
     return true
   }
 
-  const broken = (r: Repo) => r.failing.filter((f) => !r.idle.workflows.includes(f.workflow))
-  function status(r: Repo): CheckResult {
+  const broken = (r: Repo, but: Told) => r.failing.filter((f) => !r.idle.workflows.includes(f.workflow) && !(f.workflow === but?.workflow && r.branch === but.ref))
+  function status(r: Repo, but: Told): CheckResult {
     const p = r.problem, on = `on ${r.branch}`
     if (p && (p.kind === 'token' || p.kind === 'missing' || (p.kind === 'denied' && !r.runs))) return { status: 'unknown', detail: p.text }
     if (!r.at || !r.runs || now() - r.at > DAY) return { status: 'unknown', detail: p?.text ?? 'GitHub has not been asked yet.' }
-    const bad = broken(r)
+    const bad = broken(r, but)
     if (bad.length) return { status: 'degraded', detail: `CI failed ${on}: ${bad.slice(0, 3).map((f) => f.name).join(', ')}${bad.length > 3 ? ` and ${bad.length - 3} more` : ''}` }
     return { status: 'ok', detail: !r.runs.length ? `no CI runs ${on}` : r.runs.some((x) => x.state === 'passed') ? `CI passed ${on}` : `no finished CI run ${on}` }
   }
-  const facts = (repo: string, r: Repo) => ({
-    repo: r.name, renamed: r.name.toLowerCase() !== repo.toLowerCase(), branch: r.branch, failing: broken(r), runs: r.runs, commits: r.commits, pulls: r.pulls, morePulls: r.morePulls,
+  const facts = (repo: string, r: Repo, but: Told) => ({
+    repo: r.name, renamed: r.name.toLowerCase() !== repo.toLowerCase(), branch: r.branch, failing: broken(r, but), runs: r.runs, commits: r.commits, pulls: r.pulls, morePulls: r.morePulls,
     problem: r.problem?.text ?? (token() === 'unreadable' ? 'The app cannot read the file in GITHUB_READ_FILE, so it asks GitHub without a token.' : null),
   })
 
   return {
     // For the scheduler: nothing when there was no reason to look, `same` when GitHub had nothing new.
-    async check(node: CheckNode, repo: string, asked: boolean): Promise<CheckResult | undefined> {
-      const r = get(repo), k = keyOf(repo), all = () => JSON.stringify([status(r), facts(repo, r)]), before = told.get(node.id) ?? all(), stored = JSON.stringify(r), first = !told.has(node.id)
+    async check(node: CheckNode, repo: string, asked: boolean, pinned: () => Told = () => undefined): Promise<CheckResult | undefined> {
+      const r = get(repo), k = keyOf(repo), all = () => JSON.stringify([status(r, pinned()), facts(repo, r, pinned())]), before = told.get(node.id) ?? all(), stored = JSON.stringify(r), first = !told.has(node.id)
       seen.set(k, now())
       const turn = queue.then(() => visit(repo, r, asked))
       queue = turn.catch(() => {})
       const looked = await turn, after = all()
       if (JSON.stringify(r) !== stored) ctx.store.cache.set(k, r)
       told.set(node.id, after)
-      if (asked || before !== after) return status(r)
-      return looked || first ? { ...status(r), same: true } : undefined
+      if (asked || before !== after) return status(r, pinned())
+      return looked || first ? { ...status(r, pinned()), same: true } : undefined
     },
-    details(repo: string): Details {
+    details(repo: string, but?: Told): Details {
       const r = get(repo), waits = r.problem?.kind === 'limit' || r.problem?.kind === 'offline'
-      return { ...facts(repo, r), at: r.at || null, retryAt: waits && now() < hold.until ? hold.until : null }
+      return { ...facts(repo, r, but), at: r.at || null, retryAt: waits && now() < hold.until ? hold.until : null }
+    },
+    // For deploy.ts: the same queue, limit and read token.
+    shared: {
+      queued<T>(f: () => Promise<T>): Promise<T> { const turn = queue.then(f); queue = turn.catch(() => {}); return turn },
+      read: ask, rest, token,
+      held: (asked: boolean) => now() < hold.until && (hold.hard || !asked) ? hold.problem ?? usedUp() : null,
     },
   }
 }

@@ -278,3 +278,33 @@ test('`when` picks the nodes, and a run learns whether somebody asked for it', a
   assert.deepEqual(runs, [['a', false], ['a', true], ['a', false]])
   s.stop()
 })
+
+test('`soon` brings the next run forward, never closer than a second nor later than `every`; without it the pace is the usual one', async () => {
+  const { c, s } = setup(), at: number[] = []
+  let soon: number | undefined = 15_000
+  s.set([node('a')], [{ id: 'c', every: '5m', run: () => { at.push(c.now()); return { status: 'working', same: true, soon } } }])
+  await c.advance(MIN)
+  assert.ok(at.length >= 4 && at.slice(1).every((x, i) => x - at[i] === 15_000))
+  soon = 1
+  await c.advance(20_000)
+  soon = 99 * MIN
+  await c.advance(1000)
+  const n = at.length
+  await c.advance(6 * MIN)
+  assert.ok(at.length - n >= 1 && at[n] - at[n - 1] <= 5.5 * MIN)
+  soon = undefined
+  s.stop()
+})
+
+test('checks in one `serial` line take one place together, however slow they are, and everything else goes past them', async () => {
+  const { c, s } = setup(), open: (() => void)[] = [], ran: string[] = []
+  let most = 0, now = 0
+  const slow = (id: string, serial: string | boolean) => ({ id, every: '5m', serial, run: () => { most = Math.max(most, ++now); return new Promise<CheckResult>((ok) => open.push(() => { now--; ok({ status: 'ok' }) })) } })
+  s.set(['a', 'b', 'c', 'd', 'e'].map(node), [slow('x', 'hub'), slow('y', 'hub'), { id: 'http', every: '5m', run: (n) => { ran.push(n.id); return { status: 'ok' } } }])
+  assert.equal(s.refresh(), 15)
+  await c.advance(0)
+  assert.deepEqual([ran.sort().join(''), open.length], ['abcde', 1])
+  for (let i = 0; i < 10; i++) { open[i](); await c.advance(0) }
+  assert.deepEqual([most, now, open.length], [1, 0, 10])
+  s.stop()
+})

@@ -241,7 +241,7 @@ async function world(plugins: string[], file: string) {
   const c = clock(T0), gh = fakeGithub({ 'acme/fernhill': repo({ runs: [run(10, FAIL)] }), 'acme/notes': repo() }, c.now)
   Date.now = c.now // the plugin takes the system's clock
   const db = openDb(path.join(dir, file), c.now), events: { type: string; data: any }[] = []
-  const host = createHost({ baseDir, db, http: { secretState: () => 'missing', forPlugin: (m: any) => { assert.ok(m.id !== 'github' || JSON.stringify(m.permissions) === '{"network":["api.github.com"],"secrets":["GITHUB_READ"],"actions":[]}'); return gh.http } } as never })
+  const host = createHost({ baseDir, db, http: { secretState: () => 'missing', forPlugin: (m: any) => { assert.ok(m.id !== 'github' || JSON.stringify(m.permissions) === '{"network":["api.github.com"],"secrets":["GITHUB_READ","GITHUB_DEPLOY"],"actions":["deploy","rerun","cancel","deploy-options","deploy-setup"]}'); return gh.http } } as never })
   await host.load(plugins)
   const graph = parseGraph(yaml, 'x.yaml', host.nodeTypes(), host.shorthands(), host.checkTypes())
   const s = createScheduler({ db, emit: (type, data) => events.push({ type, data }), random: () => 0.5, timers: c.timers, now: c.now })

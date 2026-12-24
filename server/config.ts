@@ -6,6 +6,7 @@ import type { Config, ConfigEstate, Positions } from '../src/gen/types'
 import { jsonSchema, parseGraph, type Graph } from './core/graph'
 import { openDb } from './core/db'
 import { createBus } from './core/events'
+import { createFlows, type Flow, type FlowResult } from './core/flows'
 import { createHttp } from './core/http'
 import { log, sink } from './core/log'
 import { createSecrets } from './core/secrets'
@@ -23,7 +24,10 @@ export const bus = createBus(db, secrets.redact)
 // Declared secrets that have no value: not an error, `sg plan` and the log say so.
 export const secretWarnings = (g: Graph) => secrets.missing(Object.keys(g.secrets))
 export const http = createHttp({ secrets })
-export const host = createHost({ baseDir: path.dirname(CONFIG_FILE), db, http, emit: bus.emit })
+// `edges` and `ended` are filled in by app.ts, which has the running graph.
+export const paths: { edges: () => Graph['edges']; ended: (f: Flow, result: FlowResult) => void } = { edges: () => [], ended: () => {} }
+export const flows = createFlows({ db, emit: bus.emit, edges: () => paths.edges(), ended: (f, r) => paths.ended(f, r) })
+export const host = createHost({ baseDir: path.dirname(CONFIG_FILE), db, http, emit: bus.emit, flows })
 let loaded = ''
 const pluginList = (text: string) => {
   try { const l = (YAML.parse(text) as { plugins?: unknown } | null)?.plugins; return withDemo(Array.isArray(l) ? l.filter((x): x is string => typeof x === 'string') : [], path.dirname(CONFIG_FILE)) } catch { return [] } // a syntax error is reported by parseGraph
@@ -73,7 +77,7 @@ export const schemaJson = async (text?: string) => { await loadPlugins(text); re
 
 // What the render pipeline and the mock UI read: nodes and edges nested per group, mock fields flattened back onto the node.
 export function toRenderConfig(g: Graph): Config {
-  const drop = new Set(['checks', ...host.shorthands().map((s) => s.field)]) // the UI wants the final links and mock.checks, not the config that produced them
+  const drop = new Set(['checks', 'deploy', ...host.shorthands().map((s) => s.field)]) // the UI wants the final links and mock.checks, not the config that produced them
   const home = new Map(g.nodes.map((n) => [n.id, n.group]))
   return {
     accountSeed: g.world.seed,
@@ -114,6 +118,13 @@ export const setPlugin = (text: string, dir: string, on: boolean) => edit(text, 
   const list = seq(doc, 'plugins'), here = (item: unknown) => { const v = YAML.isScalar(item) ? item.value : item; return typeof v === 'string' && path.resolve(configDir, v) === dir }
   if (!on) list.items = list.items.filter((x) => !here(x))
   else if (!list.items.some(here)) { const rel = path.relative(configDir, dir); list.add(doc.createNode(rel.startsWith('.') ? rel : `./${rel}`)) }
+  return {}
+}).yaml
+// Sets fields on a node; null takes one out.
+export const setNode = (text: string, id: string, set: Record<string, unknown>) => edit(text, (doc) => {
+  const node = seq(doc, 'nodes').items.find((n) => YAML.isMap(n) && n.get('id') === id) as YAML.YAMLMap | undefined
+  if (!node) throw new Error(`no node "${id}" in the config`)
+  for (const [k, v] of Object.entries(set)) if (v === null) node.delete(k); else node.set(k, doc.createNode(v))
   return {}
 }).yaml
 // Bundled plugins with a switch in Settings, and whether their secrets have values (never the values).

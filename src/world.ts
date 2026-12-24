@@ -87,7 +87,7 @@ function connect() {
   connectedAt = Date.now()
   watch()
   es.addEventListener('release', () => void loadRelease())
-  for (const t of ['node.status', 'check.result']) es.addEventListener(t, (m) => live.apply(t, JSON.parse((m as MessageEvent).data), +(m as MessageEvent).lastEventId))
+  for (const t of ['node.status', 'check.result', 'flow.started', 'flow.finished']) es.addEventListener(t, (m) => live.apply(t, JSON.parse((m as MessageEvent).data), +(m as MessageEvent).lastEventId))
   es.onopen = () => {
     clearTimeout(blip); blip = undefined
     if (opened || live.getState().link !== 'live') void sync()
@@ -116,7 +116,7 @@ export async function loadWorld() {
 // Planting only edits sitegarden.yaml on the server; resolve once a release containing the change is live.
 const released = (ok: (r: Release) => boolean) => new Promise<void>((done) => { waiting.add({ ok, done }); setTimeout(done, 60_000) })
 export async function plantEstate(): Promise<string | null> {
-  const r = await fetch('/api/estates', { method: 'POST' }).then((x) => x.json())
+  const r = await fetch('/api/estates', { method: 'POST', headers: { 'Content-Type': 'application/json' } }).then((x) => x.json())
   if (r.id) await released((x) => r.id in x.estates)
   return r.id ?? null
 }

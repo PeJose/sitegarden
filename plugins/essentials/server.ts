@@ -12,6 +12,14 @@ export default definePlugin({
       nodeType: 'repo', field: 'repo', schema: z.string().regex(/^[\w.-]+\/[\w.-]+$/, 'must be owner/name'),
       links: (v: string) => path(`https://github.com/${v}/`, [['Actions', 'actions'], ['Settings', 'settings'], ['Secrets', 'settings/secrets/actions'], ['Pull requests', 'pulls'], ['Issues', 'issues']]),
     })
+    // What "Deploy" starts, acted on by plugins/github. Declared here so that a config with it stays valid when that plugin is off.
+    ctx.registerSchema('repo', {
+      deploy: z.strictObject({
+        kind: z.literal('workflow_dispatch').default('workflow_dispatch'),
+        workflow: z.string().regex(/^[\w.-]{1,100}\.ya?ml$/, 'must be the file name of a workflow, like deploy.yml'),
+        ref: z.string().max(200).regex(/^(?![-/.])(?!.*(?:\.\.|\/\/|@\{))[^\s~^:?*[\\\p{Cc}\p{Cf}]+$/u, 'must be the name of a branch'),
+      }).optional().describe('The GitHub workflow that deploys this repo, started from the map'),
+    })
     ctx.registerShorthand({
       nodeType: 'cms', field: 'sanity', schema: z.string().regex(/^[a-z0-9]+$/, 'must be a Sanity project id (lowercase letters and digits)'),
       links: (v: string) => path(`https://www.sanity.io/manage/project/${v}`, [['Sanity manage', ''], ['API', '/api'], ['Webhooks', '/api#webhooks']]),

@@ -1,14 +1,14 @@
 import { useSyncExternalStore } from 'react'
 import { edges, nodeById, nodes } from '../mock/data'
-import type { EngineState, Link, NodeState, Words } from '../mock/types'
+import type { Deploy, EngineState, Link, NodeState, Words } from '../mock/types'
 
 export const still = typeof location !== 'undefined' && new URLSearchParams(location.search).has('still') // screenshots: snapshot only, no events
-export interface Snapshot { lastEventId: number; demo: boolean; words?: Words; nodes: Record<string, Omit<NodeState, 'lastChecked' | 'since'> & { lastChecked: number | null; since: number | null }> }
+export interface Snapshot { lastEventId: number; demo: boolean; readOnly?: boolean; flows?: Deploy[]; words?: Words; nodes: Record<string, Omit<NodeState, 'lastChecked' | 'since'> & { lastChecked: number | null; since: number | null }> }
 export interface Reading { snap: Snapshot | null; link: Link; at: number; from: number } // `at`: when the server gave this answer; `from`: how many events had arrived when it was asked
 
 // Every status comes from the server: /api/status once, then the SSE events. The demo overlay (`working`) is the only thing the client adds.
 class Live {
-  private state: EngineState = { link: 'live', seen: 0, nodes: {}, edges: {}, flows: {}, demo: false, words: {}, updatedAt: Date.now() }
+  private state: EngineState = { link: 'live', seen: 0, nodes: {}, edges: {}, flows: {}, deploys: [], readOnly: false, demo: false, words: {}, updatedAt: Date.now() }
   private server: Record<string, NodeState> = {}
   private working = new Set<string>()
   private lastId = 0
@@ -34,7 +34,7 @@ class Live {
       if (!snap && this.server[n.id]) return [n.id, this.server[n.id]]
       return [n.id, s ? { ...s, lastChecked: s.lastChecked ?? 0, since: s.since ?? now } : { status: 'unknown', lastChecked: 0, since: now, responseMs: null, history: [], checks: [] }]
     }))
-    this.set({ link, words: snap?.words ?? this.state.words, seen: snap ? at : this.state.seen, demo: link === 'live' && !!snap?.demo, edges: Object.fromEntries(edges.map((e) => [e.id, this.state.edges[e.id] ?? { lastResult: 'ok' as const }])) })
+    this.set({ link, words: snap?.words ?? this.state.words, readOnly: snap ? !!snap.readOnly : this.state.readOnly, deploys: snap ? snap.flows ?? [] : this.state.deploys, seen: snap ? at : this.state.seen, demo: link === 'live' && !!snap?.demo, edges: Object.fromEntries(edges.map((e) => [e.id, this.state.edges[e.id] ?? { lastResult: 'ok' as const }])) })
     if (snap && from < this.count) this.recent.slice(from - this.count).forEach((x) => this.update(...x))
   }
   // The service worker answers with the saved statuses when the server does not, and says when they were saved; `fresh` takes only the server's word.
@@ -56,7 +56,7 @@ class Live {
     return r.link === 'live'
   })().finally(() => { this.syncing = null }))
 
-  apply(type: string, e: { node: string; status: NodeState['status']; ms?: number; check?: string; detail?: string; since?: number }, id: number) {
+  apply(type: string, e: { id?: string; to?: string | null; edgeId?: string | null; t0?: number; node: string; status?: NodeState['status']; ms?: number; check?: string; detail?: string; since?: number }, id: number) {
     this.count++
     this.recent.push([type, e, id])
     if (this.recent.length > 1000) this.recent.splice(0, 500)
@@ -64,7 +64,13 @@ class Live {
   }
   private update(...[type, e, id]: Parameters<Live['apply']>) {
     const cur = this.server[e.node]
-    if (still || !cur || id <= this.lastId) return
+    if (still || id <= this.lastId) return
+    if (type === 'flow.started' || type === 'flow.finished') {
+      this.lastId = id
+      const rest = this.state.deploys.filter((d) => d.id !== e.id)
+      return this.set({ deploys: type === 'flow.finished' ? rest : [...rest, { id: e.id!, node: e.node, to: e.to ?? null, edgeId: e.edgeId ?? null, t0: e.t0 ?? Date.now() }] })
+    }
+    if (!cur || !e.status) return
     if (id > this.lastId) this.lastId = id
     const now = Date.now()
     let next: NodeState
@@ -90,8 +96,10 @@ class Live {
   checkAll = () => this.refresh()
 
   // For the demo flows: they write flows, edge results and the working overlay, never the server's fields.
+  // A real deploy shows on both its ends, but never over a problem.
   set(patch: Partial<EngineState>) {
-    const nodes = this.working.size ? Object.fromEntries(Object.entries(this.server).map(([id, n]) => [id, this.working.has(id) ? { ...n, status: 'working' as const } : n])) : this.server
+    const deploys = patch.deploys ?? this.state.deploys, busy = new Map(deploys.flatMap((d) => [d.node, d.to].map((id) => [id, d.t0] as const)))
+    const nodes = this.working.size || busy.size ? Object.fromEntries(Object.entries(this.server).map(([id, n]) => [id, this.working.has(id) ? { ...n, status: 'working' as const } : busy.has(id) && !['down', 'degraded', 'working'].includes(n.status) ? { ...n, status: 'working' as const, since: busy.get(id)! } : n])) : this.server
     this.state = { ...this.state, ...patch, nodes, updatedAt: Date.now() }
     this.subs.forEach((s) => s())
   }

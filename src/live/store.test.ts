@@ -221,3 +221,20 @@ test('a check with words of its own: they name the problem everywhere, and its r
   live.apply('check.result', { node: 'fernhill-site', check: 'http', status: 'degraded', ms: 4000 }, 13)
   assert.equal(wordOf(st().words, { status: 'down', checks: [bad as never] }), undefined) // the word of another status
 })
+
+test('a real deploy shows on the repo and the site, never over a problem, also after a reload; read-only comes with the snapshot', () => {
+  const flow = { id: 'f1', node: 'fernhill-repo', to: 'fernhill-cms', edgeId: null, t0: 5000 }, states = () => ['repo', 'cms', 'site'].map((x) => st().nodes[`fernhill-${x}`].status)
+  load(snap({ readOnly: true, flows: [flow], nodes: { 'fernhill-repo': entry('ok'), 'fernhill-cms': entry('ok'), 'fernhill-site': entry('ok') } as Snapshot['nodes'] }))
+  assert.deepEqual([states(), st().nodes['fernhill-cms'].since, st().readOnly], [['working', 'working', 'ok'], 5000, true])
+  live.apply('node.status', { node: 'fernhill-cms', status: 'down' }, 11)
+  assert.equal(st().nodes['fernhill-cms'].status, 'down')
+  live.apply('flow.finished', { ...flow, node: 'fernhill-repo' }, 12)
+  assert.deepEqual([states(), st().deploys], [['ok', 'down', 'ok'], []])
+  live.apply('flow.started', { id: 'f2', node: 'fernhill-repo', to: 'fernhill-site', edgeId: 'fernhill-repo>fernhill-site', t0: 6000 }, 13)
+  live.apply('flow.started', { id: 'f2', node: 'fernhill-repo', to: 'fernhill-site', edgeId: 'fernhill-repo>fernhill-site', t0: 6000 }, 13) // told twice
+  assert.deepEqual([states(), st().deploys.length], [['working', 'down', 'working'], 1])
+  load(null, 'offline')
+  assert.equal(st().deploys.length, 1)
+  load(snap())
+  assert.deepEqual([st().deploys, st().readOnly], [[], false])
+})

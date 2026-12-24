@@ -12,24 +12,56 @@ import { createAlerts } from './alerts'
 import { apply, want } from './apply'
 import { computePlan, estimateMs, missing } from './plan'
 import { createAuth } from './auth'
-import { addEstate, authConfig, bootstrap, canEditConfig, bus, db, forgetPosition, host, http, latestYaml, loadGraph, loadPositions, offered, removeLastEstate, savePositions, schemaJson, secretWarnings, secrets, setPlugin, toRenderConfig, validate } from './config'
+import { addEstate, authConfig, bootstrap, canEditConfig, bus, db, flows, forgetPosition, host, http, latestYaml, loadGraph, loadPositions, offered, paths, removeLastEstate, savePositions, schemaJson, secretWarnings, secrets, setNode, setPlugin, toRenderConfig, validate } from './config'
+import { createAudit, type Outcome } from './core/audit'
 import { eventsHandler } from './core/events'
 import { log } from './core/log'
 import { ConfigError, diffGraphs, type Graph, type Issue } from './core/graph'
 import { DriftError } from './core/db'
 import { createHolder } from './core/holder'
 import { createScheduler, nodeStatus } from './core/scheduler'
-import { SDK_VERSION } from './core/sdk'
+import { SDK_VERSION, type ActionResult } from './core/sdk'
 import { makeEstate } from './mock'
 import { createUpdates } from './update'
 import { createPush, deviceLabel } from './push'
 import { ART, DATA, RENDERER, currentRelease, has, hash, writeAtomic } from './store'
 
-export const app = new Hono()
+export const app = new Hono<{ Variables: { user: string; cache: string; audit: { target?: string; result?: Outcome; detail?: string } } }>()
 app.use(compress())
 const auth = createAuth({ db, secrets, cfg: authConfig })
 app.use(auth.mw)
 app.route('/', auth.routes)
+
+// Whoever a request came from. In tailscale mode the browser needs no cookie, so any page open in it could send one: only our own page may.
+const who = (c: Context) => (c.get('user') as string | undefined) ?? 'anyone (auth off)'
+const reads = (c: Context) => ['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)
+app.use(async (c, next) => reads(c) || ['same-origin', 'none', undefined].includes(c.req.header('sec-fetch-site')) ? next() : c.json({ error: 'requests from other sites are refused' }, 403))
+
+// Every other request to the API is an action: it is recorded, and refused in read-only mode, unless it is listed here as harmless.
+const HARMLESS = /^\/api\/(refresh|want|plan|update\/check|artifacts\/missing|push(\/\d+(\/test)?)?)$/
+const ACTIONS: [method: string, path: RegExp, name: string][] = [
+  ['POST', /^\/api\/tokens$/, 'token.create'], ['DELETE', /^\/api\/tokens\/\d+$/, 'token.revoke'], ['POST', /^\/api\/update$/, 'update'], ['PUT', /^\/api\/update$/, 'update.auto'],
+  ['POST', /^\/api\/apply$/, 'config.apply'], ['PUT', /^\/api\/plugins\/[a-z-]+$/, 'plugin'], ['POST', /^\/api\/estates$/, 'estate.plant'], ['DELETE', /^\/api\/estates\/last$/, 'estate.remove'],
+]
+export const isOn = (v = '') => !['', '0', 'false', 'off', 'no'].includes(v.trim().toLowerCase())
+export const mode = { readOnly: isOn(process.env.SITEGARDEN_READ_ONLY) } // tests change it
+export const audit = createAudit({ db, redact: secrets.redact })
+const act = async (c: Context, next: Next) => {
+  const p = c.req.path, upload = c.req.method === 'PUT' && p.startsWith('/a/') // the tiles of an apply: too many to record
+  if (reads(c) || HARMLESS.test(p)) return next()
+  const id = /^\/api\/actions\/([\w-]+)$/.exec(p)?.[1], name = id ? (host.action(id) ? id : 'action') : ACTIONS.find(([m, re]) => m === c.req.method && re.test(p))?.[2] ?? 'other'
+  const row = upload ? null : audit.begin(who(c), name)
+  if (mode.readOnly) {
+    if (row) audit.end(row, 'refused', undefined, 'read-only mode')
+    return c.json({ error: 'The server is in read-only mode (SITEGARDEN_READ_ONLY), so nothing can be started or changed.' }, 403)
+  }
+  await next()
+  if (!row) return
+  const s = c.res.status, said = c.get('audit') as { target?: string; result?: Outcome; detail?: string } | undefined
+  audit.end(row, said?.result ?? (s < 400 ? 'done' : s < 500 ? 'refused' : 'failed'), said?.target, said?.detail)
+}
+app.use('/api/*', act)
+app.use('/a/*', act)
 const VERSION = (JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../package.json'), 'utf8')) as { version: string }).version
 app.get('/api/health', (c) => c.json({ ok: true, version: VERSION }, 200, { 'Cache-Control': 'no-store' }))
 
@@ -43,8 +75,7 @@ app.get('/api/settings', (c) => {
 })
 
 // Generated API tokens: the value leaves the server once, in the POST response; only its SHA-256 is stored. A generated token cannot manage tokens.
-const who = (c: Context) => (c.get('user') as string | undefined) ?? 'anyone (auth off)'
-const manage = async (c: Context, next: Next) => !authConfig().enabled || (c.get('user') && !who(c).startsWith('token:')) ? next() : c.json({ error: 'tokens are managed by a signed-in user' }, 403)
+const manage = async (c: Context, next: Next) => !authConfig().enabled || (c.get('user') && !who(c).startsWith('token:')) ? next() : c.json({ error: 'this needs a signed-in user' }, 403)
 app.use('/api/tokens*', manage)
 app.get('/api/tokens', (c) => c.json(db.tokens(), 200, { 'Cache-Control': 'no-store' }))
 app.post('/api/tokens', async (c) => {
@@ -52,24 +83,28 @@ app.post('/api/tokens', async (c) => {
   if (!name || name.length > 64) return c.json({ error: 'name must be 1-64 characters' }, 400)
   const token = `sg_${randomBytes(32).toString('base64url')}`
   const id = db.addToken(name, createHash('sha256').update(token).digest('hex'), Date.now())
+  c.set('audit', { target: name })
   log.info(`[auth] token ${JSON.stringify(name)} created by ${who(c)}`)
   return c.json({ id, name, token }, 201, { 'Cache-Control': 'no-store' })
 })
 app.delete('/api/tokens/:id', (c) => {
   const id = Number(c.req.param('id')), t = db.tokens().find((x) => x.id === id)
   if (!t || !db.removeToken(id)) return c.json({ error: 'no such token' }, 404)
+  c.set('audit', { target: t.name })
   log.info(`[auth] token ${JSON.stringify(t.name)} revoked by ${who(c)}`)
   return c.body(null, 204)
 })
 
 export const updates = createUpdates({ db, dir: DATA, current: VERSION, enabled: process.env.SITEGARDEN_UPDATES !== 'off' })
-const jsonOnly = async (c: Context, next: Next) => c.req.header('content-type')?.startsWith('application/json') ? next() : c.json({ error: 'send JSON' }, 415)
+const isJson = (c: Context) => !!c.req.header('content-type')?.startsWith('application/json')
+const jsonOnly = async (c: Context, next: Next) => isJson(c) ? next() : c.json({ error: 'send JSON' }, 415)
 app.get('/api/update', async (c) => c.json(await updates.info(), 200, { 'Cache-Control': 'no-store' }))
 app.on(['POST', 'PUT'], '/api/update', manage, guard, jsonOnly)
 app.on('POST', '/api/update/check', manage, guard, jsonOnly)
 app.post('/api/update', async (c) => {
   const b = (await c.req.json().catch(() => null)) as { version?: unknown } | null
   const refused = await updates.ask(b?.version)
+  c.set('audit', { target: refused ? '' : String(b?.version), detail: refused ?? undefined })
   if (refused) return c.json({ error: refused }, 409)
   log.info(`[update] asked by ${who(c)}`)
   return c.json({ ok: true }, 202)
@@ -79,8 +114,9 @@ app.put('/api/update', async (c) => {
   const b = (await c.req.json().catch(() => null)) as { auto?: unknown } | null
   if (typeof b?.auto !== 'boolean') return c.json({ error: 'auto must be true or false' }, 400)
   updates.setAuto(b.auto)
+  c.set('audit', { target: b.auto ? 'on' : 'off' })
   log.info(`[update] automatic updates turned ${b.auto ? 'on' : 'off'} by ${who(c)}`)
-  void updates.tick()
+  void updateTick()
   return c.json({ ok: true })
 })
 
@@ -89,6 +125,7 @@ const allowed = (user: string) => { const a = authConfig(); return !a.enabled ||
 export const push = createPush({ db, secrets, allowed, subject: process.env.SITEGARDEN_VAPID_SUBJECT, request: http.forPlugin({ id: 'push', permissions: { network: ['*'], secrets: [], actions: [] } }, 0) })
 const person = async (c: Context, next: Next) => !authConfig().enabled || (c.get('user') && who(c) !== 'api' && !who(c).startsWith('token:')) ? next() : c.json({ error: 'notifications belong to a signed-in user' }, 403)
 const owner = (c: Context) => authConfig().enabled ? who(c).toLowerCase() : null
+const updateTick = async () => { if (!mode.readOnly) await updates.tick() }
 app.use('/api/push*', person)
 app.get('/api/push', (c) => c.json({ key: push.key(), devices: push.devices(owner(c)).map(({ id, label, created, last_ok }) => ({ id, label, created, last_ok })) }, 200, { 'Cache-Control': 'no-store' }))
 app.post('/api/push', jsonOnly, bodyLimit({ maxSize: 8192, onError: (c) => c.json({ error: 'too big' }, 413) }), async (c) => {
@@ -144,7 +181,7 @@ app.post('/api/want', async (c) => {
   return c.json({ ok: true })
 })
 
-app.use('/api/apply', guard)
+app.use('/api/apply', guard, jsonOnly)
 app.use('/api/estates*', guard)
 
 // Config changes are validated and stored as the next revision on top of `base`; the running graph and the map follow.
@@ -197,6 +234,7 @@ app.post('/api/apply', async (c) => {
   if ('issues' in r) return c.json({ error: 'invalid config', issues: r.issues }, 422)
   // Comments are config content: only identical text is unchanged; a comment-only edit is stored as a new rev.
   if (b.yaml.trim() === latestYaml().trim()) return c.json({ unchanged: true, rev })
+  c.set('audit', { target: `on rev ${rev}` })
   return c.json({ rev: await commit(b.yaml, 'cli', base, b.render === 'client' && b.positions && typeof b.positions === 'object' ? (b.positions as Positions) : undefined) })
 })
 
@@ -204,25 +242,48 @@ app.put('/api/plugins/:id', manage, guard, jsonOnly, async (c) => {
   const b = (await c.req.json().catch(() => null)) as { on?: unknown } | null, base = db.latestRev(), o = offered().find((x) => x.id === c.req.param('id'))
   if (typeof b?.on !== 'boolean') return c.json({ error: 'on must be true or false' }, 400)
   if (!o) return c.json({ error: 'no such plugin' }, 404)
+  c.set('audit', { target: `${o.id} ${b.on ? 'on' : 'off'}` })
   if (o.on === b.on) return c.json({ rev: base })
   const rev = await commit(setPlugin(latestYaml(), o.dir, b.on), 'gui', base)
   log.info(`[plugins] ${o.id} turned ${b.on ? 'on' : 'off'} by ${who(c)}`)
   return c.json({ rev })
 })
 
+// What a plugin lets people start on a node. The browser names the node and, for a run it was shown, its id; what is started comes from the config.
+const HTTP = { busy: 409, wait: 429, refused: 422, failed: 502 } as const
+app.post('/api/actions/:id', manage, guard, jsonOnly, bodyLimit({ maxSize: 2048, onError: (c) => c.json({ error: 'too big' }, 413) }), async (c, next) => host.action(c.req.param('id') ?? '')?.person ? person(c, next) : next(), async (c) => {
+  const def = host.action(c.req.param('id')), b = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
+  if (!def) return c.json({ error: 'no such action' }, 404)
+  if (!b || typeof b !== 'object' || Object.keys(b).some((k) => !['node', 'run', 'choice'].includes(k)) || typeof b.node !== 'string' || (b.run !== undefined && !(Number.isSafeInteger(b.run) && (b.run as number) > 0)) || (b.choice !== undefined && b.choice !== null && typeof b.choice !== 'string')) return c.json({ error: 'need a node, and at most a run and a choice' }, 400)
+  const node = graph.get()?.nodes.find((n) => n.id === b.node)
+  if (!node) return c.json({ error: 'no such node' }, 404)
+  c.set('audit', { target: node.id })
+  if (demo()) return c.json({ error: 'The map is in demo mode (the mock plugin is on), so nothing is started for real.' }, 409)
+  const r: ActionResult = await def.run(node, { run: b.run as number | undefined, choice: b.choice as string | null | undefined }, who(c))
+  if (r.ok && r.set) await commit(setNode(latestYaml(), node.id, r.set), 'gui')
+  c.set('audit', { target: r.target ?? node.id, result: r.ok ? (r.lost ? 'unknown' : 'done') : r.why === 'failed' ? 'failed' : 'refused', detail: r.say })
+  log.info(`[actions] ${def.id} on ${node.id} by ${who(c)}: ${r.say}`)
+  if (def.check) scheduler.recheck(`${def.check}@${node.id}`)
+  if (r.ok && r.set) for (const k of scheduler.active()) if (k.endsWith(`@${node.id}`)) scheduler.recheck(k) // the node's other checks may depend on it
+  return c.body(secrets.redact(JSON.stringify(r.ok ? { say: r.say, lost: !!r.lost, data: r.data } : { error: r.say })), r.ok ? 200 : HTTP[r.why], { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+})
+app.get('/api/audit', manage, (c) => c.json({ readOnly: mode.readOnly, entries: audit.list() }, 200, { 'Cache-Control': 'no-store' }))
+
 app.post('/api/estates', async (c) => {
   // An explicit estate in the body is planted as given; an empty body plants a random one.
-  const body = (await c.req.json().catch(() => null)) as ConfigEstate | null
+  const body = isJson(c) ? (await c.req.json().catch(() => null)) as ConfigEstate | null : null
   const taken = (graph.get()?.groups ?? []).map((x) => x.id)
   if (body && (typeof body.id !== 'string' || !Array.isArray(body.nodes) || taken.includes(body.id))) return c.json({ error: 'need a new id and nodes' }, 400)
   const e = body ?? makeEstate(rngFor('plant', Date.now(), Math.random()), taken)
   await commit(addEstate(latestYaml(), e), 'gui')
+  c.set('audit', { target: e.id })
   return c.json({ id: e.id, nodes: e.nodes.length })
 })
 app.delete('/api/estates/last', async (c) => {
   const r = removeLastEstate(latestYaml())
   if (!r) return c.json({ error: 'only one estate left' }, 409)
   await commit(r.yaml, 'gui')
+  c.set('audit', { target: r.id })
   forgetPosition(r.id)
   return c.json({ id: r.id })
 })
@@ -232,8 +293,10 @@ const key = (r: ReturnType<typeof currentRelease>) => r && `${r.id}:${r.rev}`
 app.get('/api/events', eventsHandler(bus, () => key(currentRelease())))
 const graph = createHolder(() => loadGraph(latestYaml()), bus.emit)
 export const scheduler = createScheduler({ db, emit: bus.emit, redact: secrets.redact })
-export const alerts = createAlerts({ db, push, scheduler, redact: secrets.redact, about: (id) => { const g = graph.get(), n = g?.nodes.find((x) => x.id === id); return g?.groups.find((x) => x.id === n?.group)?.label } })
+export const alerts = createAlerts({ db, push, scheduler, held: flows.arriving, redact: secrets.redact, about: (id) => { const g = graph.get(), n = g?.nodes.find((x) => x.id === id); return g?.groups.find((x) => x.id === n?.group)?.label } })
 bus.on(alerts.on)
+paths.edges = () => graph.get()?.edges ?? []
+paths.ended = ({ to }) => { if (to) for (const k of scheduler.active()) if (k.endsWith(`@${to}`)) scheduler.recheck(k) } // did the site survive it?
 app.post('/api/refresh', async (c) => {
   const b = (await c.req.json().catch(() => null)) as { node?: unknown } | null
   if (b?.node !== undefined && typeof b.node !== 'string') return c.json({ error: 'node must be a node id' }, 400)
@@ -258,7 +321,7 @@ app.get('/api/status', (c) => {
       checks: own.map((s) => ({ id: s.check_id, status: s.status, detail: s.detail, at: s.at, ms: s.ms })),
     }
   }
-  return c.json({ lastEventId, demo: demo(), words, nodes }, 200, { 'Cache-Control': 'no-store' })
+  return c.json({ lastEventId, demo: demo(), readOnly: mode.readOnly, flows: flows.active(), words, nodes }, 200, { 'Cache-Control': 'no-store' })
 })
 // What a check knows about a node beyond its status, for the open card.
 app.get('/api/details/:check', (c) => {
@@ -292,7 +355,7 @@ async function runApply() {
   } finally { running = false }
 }
 // A good reload re-plans the checks (plugins were reloaded first) and re-renders.
-const reloaded = () => graph.reload().then((ok) => { if (ok) { secretWarnings(graph.get()!).forEach((w) => log.warn(`[secrets] ${w.message}`)); scheduler.set(graph.get()!.nodes, host.checks(), host.configured(graph.get()!.nodes)); alerts.keep(graph.get()!.nodes.map((n) => n.id)); void runApply() } })
+const reloaded = () => graph.reload().then((ok) => { if (ok) { secretWarnings(graph.get()!).forEach((w) => log.warn(`[secrets] ${w.message}`)); scheduler.set(graph.get()!.nodes, host.checks(), host.configured(graph.get()!.nodes)); flows.keep(scheduler.active()); alerts.keep(graph.get()!.nodes.map((n) => n.id)); void runApply() } })
 
 // Built web app next to the API; hashed files under /assets never change, the page itself is always revalidated. Unknown page paths get the app (client-side routes).
 const WEB = path.resolve(process.env.SITEGARDEN_WEB ?? path.join(import.meta.dirname, '../dist'))
@@ -317,7 +380,7 @@ export function start(port: number, addr = '127.0.0.1') {
     const server = serve({ fetch: app.fetch, port, hostname: addr }, (i) => {
       log.info(`[server] http://localhost:${i.port}`)
       void reloaded()
-      const updateTimer = setInterval(() => void updates.tick(), 600_000).unref()
+      const updateTimer = setInterval(() => void updateTick(), 600_000).unref()
       resolve({ port: i.port, close: () => { clearInterval(updateTimer); watcher.close(); scheduler.stop(); alerts.stop(); push.stop(); server.close() } })
     })
   })

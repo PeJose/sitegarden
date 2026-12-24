@@ -8,7 +8,7 @@ import { createHttp } from './http'
 import { log } from './log'
 import { parseEvery, type Planned } from './scheduler'
 import { createSecrets } from './secrets'
-import { SDK_VERSION, type CheckDef, type CheckNode, type CheckTypeDef, type Disposer, type Plugin, type PluginContext, type ShorthandDef } from './sdk'
+import { SDK_VERSION, type ActionDef, type CheckDef, type CheckNode, type CheckTypeDef, type Disposer, type Plugin, type PluginContext, type ShorthandDef } from './sdk'
 
 const list = z.array(z.string()).optional()
 export const Manifest = z.object({
@@ -18,7 +18,7 @@ export const Manifest = z.object({
   server: z.string().optional(),
   web: z.string().optional(), // entry compiled into the web build (vite/sitegarden-plugins.ts)
   contributes: z.looseObject({ themes: list, buildingPacks: list, edgeTypes: list, nodeTypes: z.array(z.object({ id: z.string(), extends: z.string().optional() })).optional() }).default({}),
-  permissions: z.object({ network: z.array(z.string()).default([]), secrets: z.array(z.string()).default([]), actions: z.array(z.string()).default([]) }).default({ network: [], secrets: [], actions: [] }), // network and secrets are enforced by ctx.http; actions are stored only
+  permissions: z.object({ network: z.array(z.string()).default([]), secrets: z.array(z.string()).default([]), actions: z.array(z.string()).default([]) }).default({ network: [], secrets: [], actions: [] }), // enforced by ctx.http and registerAction
   tier: z.literal('trusted').default('trusted'),
   offer: z.string().optional(), // bundled plugins only: Settings shows a switch for it with this line
 })
@@ -38,11 +38,11 @@ export function satisfies(version: string, range: string): boolean {
 export interface PluginRecord { id: string; dir: string; version: string; manifest?: Manifest; status: 'loaded' | 'failed'; error?: string }
 type Configured = Omit<Planned, 'check'> & { check: Omit<CheckDef, 'run'> & { run(node: CheckNode): ReturnType<CheckTypeDef['run']> } }
 interface Entry extends PluginRecord { manifest: Manifest }
-export interface HostOptions { baseDir: string; db?: Db; http?: ReturnType<typeof createHttp>; emit?: (type: string, data: unknown) => void; importModule?: (file: string) => Promise<{ default?: Plugin }> }
+export interface HostOptions { baseDir: string; db?: Db; http?: ReturnType<typeof createHttp>; emit?: (type: string, data: unknown) => void; flows?: PluginContext['flows']; importModule?: (file: string) => Promise<{ default?: Plugin }> }
 
-export function createHost({ baseDir, db, http = createHttp({ secrets: createSecrets() }), emit = () => {}, importModule = (f) => import(pathToFileURL(f).href) }: HostOptions) {
+export function createHost({ baseDir, db, http = createHttp({ secrets: createSecrets() }), emit = () => {}, flows = { start() {}, finish() {} }, importModule = (f) => import(pathToFileURL(f).href) }: HostOptions) {
   const records: PluginRecord[] = [], disposers = new Map<string, Disposer[]>()
-  const types = new Map<string, { plugin: string; shape: z.ZodRawShape }>(), fragments: { plugin: string; type: string; shape: z.ZodRawShape }[] = [], checks = new Map<string, { plugin: string; def: CheckDef }>(), shorthands: { plugin: string; def: ShorthandDef }[] = [], checkTypes = new Map<string, { plugin: string; def: CheckTypeDef; ctx: PluginContext }>()
+  const types = new Map<string, { plugin: string; shape: z.ZodRawShape }>(), fragments: { plugin: string; type: string; shape: z.ZodRawShape }[] = [], checks = new Map<string, { plugin: string; def: CheckDef }>(), shorthands: { plugin: string; def: ShorthandDef }[] = [], checkTypes = new Map<string, { plugin: string; def: CheckTypeDef; ctx: PluginContext }>(), actions = new Map<string, ActionDef>()
 
   function context(manifest: Manifest, own: Disposer[]): PluginContext {
     const id = manifest.id
@@ -78,6 +78,13 @@ export function createHost({ baseDir, db, http = createHttp({ secrets: createSec
         checkTypes.set(def.type, { plugin: id, def, ctx: c })
         return reg(() => void checkTypes.delete(def.type))
       },
+      registerAction(def) {
+        if (!manifest.permissions.actions.includes(def.id)) throw new Error(`plugin ${id} may not register action "${def.id}" (permissions.actions)`)
+        if (actions.has(def.id)) throw new Error(`action "${def.id}" is already registered`)
+        actions.set(def.id, def)
+        return reg(() => void actions.delete(def.id))
+      },
+      flows,
       store: {
         kv: db?.kv(id) ?? { get: () => undefined, set() {}, delete() {} },
         cache: { get: (k) => db?.cacheGet(`${id}:${k}`), set: (k, v) => db?.cacheSet(`${id}:${k}`, v) },
@@ -169,6 +176,7 @@ export function createHost({ baseDir, db, http = createHttp({ secrets: createSec
       return t ? [{ node, cfg: JSON.stringify(e), check: { id: `${e.type}#${index}`, every: e.every, run: (n: CheckNode) => t.def.run(e, n, { ...t.ctx, index }) } }] : []
     })),
     checks: () => [...checks.values()].map((c) => c.def),
+    action: (id: string) => actions.get(id),
   }
 }
 export type Host = ReturnType<typeof createHost>
