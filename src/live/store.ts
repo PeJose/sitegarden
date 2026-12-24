@@ -12,6 +12,8 @@ class Live {
   private working = new Set<string>()
   private lastId = 0
   private early: [string, Parameters<Live['apply']>[1], number][] | null = [] // events that beat the first snapshot; replayed by id
+  private loads = 0
+  private retry: ReturnType<typeof setTimeout> | undefined
   private subs = new Set<() => void>()
   say?: (m: string) => void // the toast; set by the fun view (shortcut: the plain view shows none, when it gets a toast)
 
@@ -21,6 +23,8 @@ class Live {
   // Nodes the server does not know (config changed before the reload) render as unknown.
   load(snap: Snapshot | null) {
     const now = Date.now()
+    this.loads++
+    clearTimeout(this.retry)
     this.lastId = snap?.lastEventId ?? 0
     this.server = Object.fromEntries(nodes.map((n) => {
       const s = snap?.nodes[n.id]
@@ -30,9 +34,24 @@ class Live {
     this.early = null
     this.set({ demo: snap?.demo ?? false, edges: Object.fromEntries(edges.map((e) => [e.id, this.state.edges[e.id] ?? { lastResult: 'ok' as const }])) })
     early?.forEach((x) => this.apply(...x))
+    if (!snap) this.reload(1000)
+  }
+  // No snapshot (the server is starting): the map is drawn without statuses and asks again until it gets one. Any other load takes over.
+  private reload(wait: number) {
+    this.retry = setTimeout(async () => {
+      const turn = this.loads
+      this.early = [] // events that come meanwhile are applied on top of the answer
+      const snap = await this.snapshot()
+      if (turn !== this.loads) return
+      if (snap) return this.load(snap)
+      const early = this.early
+      this.early = null
+      early.forEach((x) => this.apply(...x))
+      this.reload(Math.min(wait * 2, 15_000))
+    }, wait)
   }
   snapshot = async (): Promise<Snapshot | null> => {
-    try { const r = await fetch('/api/status'); return r.ok ? await r.json() : null } catch { return null }
+    try { const r = await fetch('/api/status', { signal: AbortSignal.timeout(10_000) }); return r.ok ? await r.json() : null } catch { return null }
   }
 
   apply(type: string, e: { node: string; status: NodeState['status']; ms?: number; check?: string; detail?: string; since?: number }, id: number) {

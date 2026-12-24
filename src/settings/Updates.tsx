@@ -16,6 +16,7 @@ const send = (method: 'POST' | 'PUT', body: unknown) => fetch('/api/update', { m
 export function Updates() {
   const { data: info, problem, load } = useLoad<UpdateInfo>('/api/update')
   const [error, setError] = useState('')
+  const [asked, setAsked] = useState(false) // "Try again" was pressed: from then on the section stays
   const started = useRef<string | null>(null)
   useEffect(() => {
     if (!info) return
@@ -31,7 +32,12 @@ export function Updates() {
     return () => { stopped = true; clearTimeout(timer) }
   }, [busy, load])
 
-  if (!info && problem) return <div className="group"><div className="mono-label">UPDATES</div><LoadFailed what="the update status" again={load} /></div>
+  if (!info && (problem || asked)) return (
+    <div className="group">
+      <div className="mono-label">UPDATES</div>
+      {problem ? <LoadFailed what="the update status" again={() => { setAsked(true); void load() }} /> : <p className="muted">Loading…</p>}
+    </div>
+  )
   if (!info?.enabled) return null
   const { current, latest, available, last, agent } = info
   const act = async (method: 'POST' | 'PUT', body: unknown) => {

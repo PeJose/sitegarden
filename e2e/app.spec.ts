@@ -248,3 +248,13 @@ test('Settings recovers from failed and hung requests, and offers to try again w
   for (let left = 3; left > 0; left--) { await again.first().click(); await expect(again).toHaveCount(left - 1) }
   await all()
 })
+
+test('a page that gets no statuses at first draws the map and fills them in without a reload', async ({ page }) => {
+  let refused = 0
+  await page.route('**/api/events', (route) => route.abort()) // only the snapshot can bring a status
+  await page.route('**/api/status', (route) => refused++ < 2 ? route.fulfill({ status: 503, json: { pending: true } }) : route.continue())
+  await page.goto('/')
+  await expect(page.getByRole('img', { name: /^fernhill\.example: unknown$/ })).toBeVisible()
+  await expect(page.getByRole('img', { name: /^fernhill\.example: (ok|degraded|down|working)$/ })).toBeVisible({ timeout: 10_000 })
+  expect(refused).toBe(3)
+})

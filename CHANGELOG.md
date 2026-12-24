@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 - "Down for" and "up for" times are right again. The server worked them out from the last 500 results, so a site checked every minute never seemed to have been down or up for more than about 8 hours. It now stores when each check changed status, and a restart no longer resets the time. The first start after the update reads the stored history once, archive included, to fill in the past.
+- A page opened while the server is starting no longer stays grey: it asks for the statuses again until it has them.
 - Settings no longer stays on "Loading…" when a request fails or hangs. It gives up on a request after 10 seconds, tries twice more, and then shows a message with a "Try again" button. The same goes for the list of tokens and the update status.
 
 ## [1.2.2] - 2026-12-24

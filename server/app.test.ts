@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -232,6 +233,12 @@ test('the server refuses a non-loopback address with auth off unless SITEGARDEN_
 
 const nap = () => new Promise((r) => setTimeout(r, 5))
 const status = async () => (await json(app.request('/api/status')))[1]
+
+test('status: 503 while the server has no config yet, so a page asks again instead of showing no nodes', async () => {
+  const script = `const { app } = await import('./server/app.ts'); (await import('./server/config.ts')).bootstrap(); const r = await app.request('/api/status'); console.log(r.status, r.headers.get('Cache-Control')); process.exit()`
+  const out = execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], { cwd: root, encoding: 'utf8', env: { ...process.env, SITEGARDEN_DATA: fs.mkdtempSync(path.join(dir, 'fresh-')) }, stdio: ['ignore', 'pipe', 'ignore'] })
+  assert.match(out, /^503 no-store$/m)
+})
 
 test('status: a node with no results is unknown with empty data; every node of the graph is there; demo is off', async () => {
   const s = await status()

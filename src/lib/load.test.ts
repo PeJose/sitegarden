@@ -31,10 +31,11 @@ test('it gives up after the last retry, and at once on 403', async () => {
 })
 
 test('aborting stops the request and the retries', async () => {
-  for (const [answer, limits] of [[hang, { timeout: 60_000, waits: [1] }], [reply(500), { timeout: 60_000, waits: [60_000] }]] as const) {
-    const f = stub(answer), c = new AbortController(), p = loadJson('/x', c.signal, limits as any)
+  for (const [answer, limits] of [[hang, { timeout: 60_000, waits: [1] }], [reply(500), { timeout: 60_000, waits: [3000] }]] as const) {
+    const f = stub(answer), c = new AbortController(), at = Date.now(), p = loadJson('/x', c.signal, limits as any)
     setTimeout(() => c.abort(), 5)
     await assert.rejects(p)
+    assert.ok(Date.now() - at < 1000, 'the wait outlived the abort')
     assert.equal(f.calls(), 1)
     f.restore()
   }

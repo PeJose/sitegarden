@@ -207,8 +207,9 @@ app.post('/api/refresh', async (c) => {
 // The map's statuses in one read; `lastEventId` comes first so an event emitted meanwhile is replayed by the client, never lost.
 const POINTS = 48
 app.get('/api/status', (c) => {
+  if (!graph.get()) return c.json({ pending: true }, 503, { 'Cache-Control': 'no-store' }) // still starting: "no nodes" would look like an answer
   const lastEventId = db.lastEventId(), live = scheduler.active(), snaps = db.snapshots().filter((s) => live.has(`${s.check_id}@${s.node}`)), nodes: Record<string, unknown> = {}
-  for (const n of graph.get()?.nodes ?? []) {
+  for (const n of graph.get()!.nodes) {
     const own = snaps.filter((s) => s.node === n.id), state = nodeStatus(db, n.id, own, scheduler.known(n.id)) // a check removed from the config no longer counts
     const points = (limit: number) => db.history(n.id, limit).filter((r) => live.has(`${r.check_id}@${n.id}`) && (r.ms !== null || r.status !== 'ok')).slice(-POINTS)
     let history = points(POINTS)

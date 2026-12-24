@@ -43,15 +43,18 @@ export function createScheduler({ db, emit, limit = 4, redact = (s) => s, random
   const insts = new Map<string, Inst>(), queue: Inst[] = [], status = new Map<string, Status>() // status: instance key -> last result
   let active = 0, stopped = false
   for (const s of db.snapshots()) status.set(`${s.check_id}@${s.node}`, s.status as Status)
-  const known = db.nodeStatuses() // stored, so a restart neither announces an unchanged status again nor moves its start
+  const known = new Map<string, NodeStatus>(), announced = db.announced() // stored, so a restart does not announce an unchanged status again
 
   // Announces a node whose status is no longer the one last announced: after a result, and after the config changed which checks count.
   function settle(node: string) {
-    const was = known.get(node), now = nodeStatus(db, node, db.nodeSnapshots(node).filter((s) => insts.has(`${s.check_id}@${node}`)), was)
-    if (now === was) return
-    if (now?.status !== was?.status) emit('node.status', { node, status: now?.status ?? 'unknown', from: was?.status, since: now?.since })
-    if (now) { known.set(node, now); db.saveNodeStatus(node, now) }
-    else { known.delete(node); db.removeNodeStatus(node) }
+    const now = nodeStatus(db, node, db.nodeSnapshots(node).filter((s) => insts.has(`${s.check_id}@${node}`)), known.get(node)), from = announced.get(node)
+    if (now) known.set(node, now)
+    else known.delete(node)
+    if (now?.status === from) return
+    emit('node.status', { node, status: now?.status ?? 'unknown', from, since: now?.since })
+    if (now) announced.set(node, now.status)
+    else announced.delete(node)
+    db.setAnnounced(node, now?.status)
   }
 
   const arm = (i: Inst, ms: number) => { i.cancel?.(); i.cancel = timers.set(() => { i.cancel = undefined; enqueue(i) }, ms) }

@@ -8,7 +8,9 @@
 ## What Changes
 
 - Every status change of a check is stored in its own small table, filled once from the existing history and archive. The start of a node's status is found by undoing changes, newest first, until the status was a different one, counting only the checks the config runs now.
-- The status last announced for each node and its start are stored too, so a restart neither announces an unchanged status again nor moves its start. `node.status` events carry `since`.
+- The status last announced for each node is stored too, so a restart neither announces an unchanged status again nor moves its start. `node.status` events carry `since`.
+- Database triggers record the changes, so they are not lost while an older version runs on the same file after a downgrade.
+- `/api/status` answers 503 until the config is loaded, and a page without statuses asks again (after 1 second, then up to every 15) until it has them.
 - When a config change alters which checks count and with them the status, `node.status` is sent at once instead of after the next result.
 - Settings, the list of tokens and the update status give up on a request after 10 seconds, try twice more (after 1 and 3 seconds), then show a message with a "Try again" button.
 

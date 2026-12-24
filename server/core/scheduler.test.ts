@@ -235,3 +235,18 @@ test('a check added or removed: the start follows the checks that count, never l
   assert.deepEqual([s.state(), events.at(-1)!.data.status], [undefined, 'unknown'])
   s.stop()
 })
+
+test('a status that changed and came back while this version was not running starts at its true time, without an event', async () => {
+  const { c, db, events, res, start } = restartable()
+  res.x = 'down'
+  start('x').stop()
+  const s = start('x')
+  await c.advance(MIN)
+  s.stop()
+  db.saveSnapshot('a', 'x', 'ok') // as an older version would
+  await c.advance(MIN)
+  db.saveSnapshot('a', 'x', 'down')
+  const again = start('x')
+  assert.deepEqual([again.state(), events.length], [['down', c.now()], 1])
+  again.stop()
+})
