@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { groups, nodes } from '../mock/data'
 import { live, useEngine } from '../live/store'
-import { reasonOf, summarize } from '../summary'
+import { reasonOf, statusTime, summarize } from '../summary'
 import { useNow } from '../lib/time'
 import { Dot } from './Dots'
+import { Stale } from './Stale'
 
 const PROBLEM = ['down', 'degraded', 'working']
 
@@ -21,8 +22,8 @@ export function StatusStrip({ onPick }: { onPick: (id: string) => void }) {
           <button className="dots" aria-expanded={open} aria-label={`${probs.length} need attention`} onClick={() => setOpen(!open)}>
             {probs.map((n) => <Dot key={n.id} status={st.nodes[n.id].status} size={10} radius={3} />)}
           </button>
-        ) : <span className="when ok">all well ·</span>}
-        <span className="when">{sum.checkedText}</span>
+        ) : st.link === 'live' && <span className="when ok">all well ·</span>}
+        {st.link === 'live' ? <span className="when">{sum.checkedText}</span> : <Stale className="when" />}
         <button className="round" aria-label="Refresh everything" onClick={() => live.checkAll()}>
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
         </button>
@@ -33,7 +34,7 @@ export function StatusStrip({ onPick }: { onPick: (id: string) => void }) {
             <button key={n.id} role="menuitem" className="prow" onClick={() => { setOpen(false); onPick(n.id) }}>
               <Dot status={st.nodes[n.id].status} size={10} radius={3} />
               <span className="pname"><b>{n.name}</b><span>{groups.find((g) => g.id === n.group)?.label}</span></span>
-              <span className="preason">{reasonOf(st.nodes[n.id], now)}</span>
+              <span className="preason">{reasonOf(st.nodes[n.id], statusTime(st, now))}</span>
             </button>
           ))}
         </div>

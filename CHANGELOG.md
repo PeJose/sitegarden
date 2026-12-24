@@ -3,6 +3,20 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.3.0] - 2026-12-24
+
+### Added
+- sitegarden can be added to the home screen of a phone and opens like an app, without browser bars. See "On your phone" in the README.
+- With no network the app opens the last map at any of its addresses, with the last known statuses dimmed and a line saying "Offline, last seen ... ago". When the connection returns the statuses are read again and stay live, without a reload.
+- An open page says when it lost the server or when you are no longer signed in, instead of showing old statuses as current. It also reconnects after the server restarts behind a proxy and after a phone kept it frozen in the background.
+
+### Changed
+- The copy saved in the browser holds one map and the app version that goes with it; older files are deleted. It used to grow forever. A new map or version replaces the saved one only when its files are saved too.
+- The web app manifest and the app icons can be read without signing in.
+
+### Fixed
+- The sign-in page is no longer saved in the browser's offline copy.
+
 ## [1.2.2] - 2026-12-24
 
 ### Fixed

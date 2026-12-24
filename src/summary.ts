@@ -1,9 +1,16 @@
 import { groups, nodes } from './mock/data'
+import { ago } from './lib/time'
 import type { EngineState, NodeState, Status } from './mock/types'
 
 // Everything the hero panel and status strip say, derived from the engine state.
 export const isBad = (s: Status) => s === 'down' || s === 'degraded'
 export const minutesSince = (ts: number, now: number) => Math.floor((now - ts) / 60_000)
+
+// Why the statuses are not current and how old they are; null while they are.
+export const staleText = ({ link, seen }: Pick<EngineState, 'link' | 'seen'>, now: number) =>
+  link === 'live' ? null : `${link === 'offline' ? 'Offline' : 'Not signed in'}${seen ? `, last seen ${ago(seen, now)}` : ''}`
+// The time to describe a status at: old statuses say what was true when they were last seen.
+export const statusTime = ({ link, seen }: Pick<EngineState, 'link' | 'seen'>, now: number) => (link === 'live' ? now : seen || now)
 
 export function summarize(st: EngineState, now: number) {
   const bad = nodes.filter((n) => isBad(st.nodes[n.id].status))
@@ -15,7 +22,7 @@ export function summarize(st: EngineState, now: number) {
   const lastChecked = Math.max(...nodes.map((n) => st.nodes[n.id].lastChecked))
   const checked = minutesSince(lastChecked, now)
   return {
-    headline: bad.length ? `${well} of ${nodes.length} growing well` : `All ${nodes.length} growing well`,
+    headline: st.link !== 'live' && !st.seen ? 'No statuses yet' : `${bad.length ? `${well} of` : 'All'} ${nodes.length}${st.link === 'live' ? '' : ' were'} growing well`,
     bad,
     first,
     subject: first ? `${first.group}’s ${typeWord[first.type]}${bad.length > 1 ? ` and ${bad.length - 1} more` : ''}` : '',

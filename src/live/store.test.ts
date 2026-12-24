@@ -4,6 +4,7 @@ import { setConfig } from '../mock/data'
 import type { Config } from '../gen/types'
 import { live, type Snapshot } from './store'
 import { deploy } from './demo'
+import { staleText, summarize } from '../summary'
 
 const node = (id: string, type: string) => ({ id, type, name: `${id} name`, checks: [] })
 setConfig({ estates: [{ id: 'fernhill', label: 'fernhill', nodes: [node('fernhill-repo', 'repo'), node('fernhill-site', 'site'), node('fernhill-cms', 'cms')], edges: [{ from: 'fernhill-repo', to: 'fernhill-site', type: 'deploy' }] }] } as unknown as Config)
@@ -93,5 +94,53 @@ test('demo deploy: both ends working during the flow, the server status after; d
   mock.timers.tick(12_000)
   assert.deepEqual(st().flows, {})
   assert.equal(st().nodes['fernhill-repo'].status, 'degraded')
+  mock.restoreAll()
+})
+
+test('saved statuses count as old: marked offline with their time, no demo flows, headline in the past', async () => {
+  const saved = Date.now() - 3 * 3_600_000
+  const f = mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify(snap({ demo: true })), { headers: { 'X-Saved-At': String(saved) } }))
+  const r = await live.snapshot()
+  assert.deepEqual([r.link, r.at, r.snap?.lastEventId], ['offline', saved, 10])
+  live.load(r.snap, r.link, r.at)
+  assert.deepEqual([st().link, st().seen, st().demo, st().nodes['fernhill-repo'].status], ['offline', saved, false, 'ok'])
+  assert.equal(staleText(st(), Date.now()), 'Offline, last seen 3h ago')
+  assert.equal(summarize(st(), Date.now()).headline, '2 of 3 were growing well')
+  f.mock.restore()
+})
+
+test('resync: a dead server keeps the old statuses, a 401 says signed out, an answer makes them current again', async () => {
+  live.load(snap({ demo: true }), 'live', 5000)
+  mock.method(globalThis, 'fetch', async () => { throw new TypeError('offline') })
+  assert.equal(await live.resync(), false)
+  assert.deepEqual([st().link, st().seen, st().demo, st().nodes['fernhill-site'].status], ['offline', 5000, false, 'down'])
+  mock.restoreAll()
+  mock.method(globalThis, 'fetch', async () => new Response('{}', { status: 401 }))
+  assert.equal(await live.resync(), false)
+  assert.match(staleText(st(), Date.now())!, /^Not signed in, last seen /)
+  mock.restoreAll()
+  const f = mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify(snap({ lastEventId: 20, nodes: { 'fernhill-site': entry('ok') } as Snapshot['nodes'] }))))
+  assert.equal(await live.resync(), true)
+  assert.equal((f.mock.calls[0].arguments as unknown as [string, RequestInit])[1].cache, 'no-store') // never the saved copy
+  assert.deepEqual([st().link, st().nodes['fernhill-site'].status, staleText(st(), Date.now())], ['live', 'ok', null])
+  mock.restoreAll()
+})
+
+test('resync: events that arrive while it asks land on top of the answer, or on the old statuses when there is none', async () => {
+  live.load(snap())
+  let answer!: (r: Response) => void
+  mock.method(globalThis, 'fetch', () => new Promise<Response>((r) => { answer = r }))
+  const a = live.resync()
+  live.apply('node.status', { node: 'fernhill-site', status: 'degraded' }, 15) // already in the answer
+  live.apply('node.status', { node: 'fernhill-repo', status: 'down' }, 21)
+  assert.equal(live.resync(), a) // one at a time
+  answer(new Response(JSON.stringify(snap({ lastEventId: 20, nodes: { 'fernhill-repo': entry('ok'), 'fernhill-site': entry('ok') } as Snapshot['nodes'] }))))
+  await a
+  assert.deepEqual([st().nodes['fernhill-site'].status, st().nodes['fernhill-repo'].status], ['ok', 'down'])
+  const b = live.resync()
+  live.apply('node.status', { node: 'fernhill-site', status: 'down' }, 22)
+  answer(new Response('', { status: 502 }))
+  await b
+  assert.deepEqual([st().link, st().nodes['fernhill-site'].status], ['offline', 'down'])
   mock.restoreAll()
 })

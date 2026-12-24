@@ -1,17 +1,20 @@
 import { useSyncExternalStore } from 'react'
 import { edges, nodeById, nodes } from '../mock/data'
-import type { EngineState, NodeState } from '../mock/types'
+import type { EngineState, Link, NodeState } from '../mock/types'
 
 export const still = typeof location !== 'undefined' && new URLSearchParams(location.search).has('still') // screenshots: snapshot only, no events
 export interface Snapshot { lastEventId: number; demo: boolean; nodes: Record<string, Omit<NodeState, 'lastChecked' | 'since'> & { lastChecked: number | null; since: number | null }> }
+interface Reading { snap: Snapshot | null; link: Link; at: number } // `at`: when the server gave this answer
 
 // Every status comes from the server: /api/status once, then the SSE events. The demo overlay (`working`) is the only thing the client adds.
 class Live {
-  private state: EngineState = { nodes: {}, edges: {}, flows: {}, demo: false, updatedAt: Date.now() }
+  private state: EngineState = { link: 'live', seen: 0, nodes: {}, edges: {}, flows: {}, demo: false, updatedAt: Date.now() }
   private server: Record<string, NodeState> = {}
   private working = new Set<string>()
   private lastId = 0
   private early: [string, Parameters<Live['apply']>[1], number][] | null = [] // events that beat the first snapshot; replayed by id
+  private loads = 0
+  private syncing: Promise<boolean> | null = null
   private subs = new Set<() => void>()
   say?: (m: string) => void // the toast; set by the fun view (shortcut: the plain view shows none, when it gets a toast)
 
@@ -19,8 +22,9 @@ class Live {
   subscribe = (fn: () => void) => (this.subs.add(fn), () => void this.subs.delete(fn))
 
   // Nodes the server does not know (config changed before the reload) render as unknown.
-  load(snap: Snapshot | null) {
+  load(snap: Snapshot | null, link: Link = 'live', at = Date.now()) {
     const now = Date.now()
+    this.loads++
     this.lastId = snap?.lastEventId ?? 0
     this.server = Object.fromEntries(nodes.map((n) => {
       const s = snap?.nodes[n.id]
@@ -28,12 +32,32 @@ class Live {
     }))
     const early = this.early
     this.early = null
-    this.set({ demo: snap?.demo ?? false, edges: Object.fromEntries(edges.map((e) => [e.id, this.state.edges[e.id] ?? { lastResult: 'ok' as const }])) })
+    this.set({ link, seen: snap ? at : this.state.seen, demo: link === 'live' && !!snap?.demo, edges: Object.fromEntries(edges.map((e) => [e.id, this.state.edges[e.id] ?? { lastResult: 'ok' as const }])) })
     early?.forEach((x) => this.apply(...x))
   }
-  snapshot = async (): Promise<Snapshot | null> => {
-    try { const r = await fetch('/api/status'); return r.ok ? await r.json() : null } catch { return null }
+  // The service worker answers with the saved statuses when the server does not, and says when they were saved; `fresh` takes only the server's word.
+  snapshot = async (fresh = false): Promise<Reading> => {
+    try {
+      const r = await fetch('/api/status', fresh ? { cache: 'no-store', signal: AbortSignal.timeout(10_000) } : undefined)
+      if (!r.ok) return { snap: null, link: r.status === 401 || r.status === 403 ? 'signedout' : 'offline', at: 0 }
+      const saved = Number(r.headers.get('X-Saved-At'))
+      return { snap: await r.json(), link: saved ? 'offline' : 'live', at: saved || Date.now() }
+    } catch { return { snap: null, link: 'offline', at: 0 } }
   }
+  // Asks the server again and settles whether the statuses are current. When it does not answer, they stay as they were, marked as old.
+  resync = (): Promise<boolean> => (this.syncing ??= (async () => {
+    const loaded = !this.early, loads = this.loads
+    if (loaded) this.early = [] // events that come meanwhile are applied on top of the new snapshot
+    const { snap, link, at } = await this.snapshot(true)
+    if (loaded && snap && loads === this.loads) this.load(snap, link, at)
+    else {
+      const early = loaded ? this.early : null
+      if (loaded) this.early = null
+      this.set(snap ? { link, seen: at } : { link, demo: false })
+      early?.forEach((x) => this.apply(...x))
+    }
+    return link === 'live'
+  })().finally(() => { this.syncing = null }))
 
   apply(type: string, e: { node: string; status: NodeState['status']; ms?: number; check?: string; detail?: string }, id: number) {
     if (this.early) return void this.early.push([type, e, id])
@@ -49,7 +73,7 @@ class Live {
       next = { ...cur, lastChecked: now, responseMs: ok ? e.ms ?? cur.responseMs : null, history: hist, checks: cur.checks.some((x) => x.id === c.id) ? cur.checks.map((x) => (x.id === c.id ? c : x)) : [...cur.checks, c] }
     } else return
     this.server = { ...this.server, [e.node]: next }
-    this.set({})
+    this.set({ seen: now })
   }
 
   // Results arrive over SSE; no optimistic change. `queued` 0 means no check matched.

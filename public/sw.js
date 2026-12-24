@@ -1,20 +1,81 @@
-// Cache-first for immutable files (rendered tiles, previews, world JSON, built assets); network-first with a short timeout for the
-// release manifest and the page itself, so a revisit with no network still shows the last map.
-const CACHE = 'sitegarden-v1'
-self.addEventListener('install', () => self.skipWaiting())
-self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()))
+// Keeps the last map and the app version that shows it, so the app opens with no network. Everything goes to the network first,
+// except files whose name changes with their content (/a/ and /assets/). A saved page or map is replaced only once the files it needs are saved too.
+// Pages, /api/events and every other request that is not listed at the bottom go straight to the network.
+const CACHE = 'sitegarden-v1' // the name and keys of the first worker: an installed copy keeps its map through an upgrade
+const PAGE = '/', RELEASE = '/api/release'
+const SAVED_AT = 'X-Saved-At' // on answers served from here: src/live/store.ts reads it to tell old statuses from current ones
+const SLOW_MS = 2000
 
-const put = async (req, res) => { if (res.ok) (await caches.open(CACHE)).put(req, res.clone()); return res }
-const cacheFirst = async (req) => (await caches.match(req)) ?? put(req, await fetch(req))
-const networkFirst = async (req) => {
-  const net = fetch(req).then((res) => put(req, res))
-  const slow = new Promise((r) => setTimeout(r, 2000)).then(() => caches.match(req).then((c) => c ?? net))
-  return Promise.race([net, slow]).catch(() => caches.match(req))
+const good = (res) => res.status === 200 && !res.redirected // a redirect ends on someone's sign-in page
+const find = async (key) => (await caches.open(CACHE)).match(key, { ignoreVary: true })
+const text = async (key) => (await find(key))?.text()
+// Saving runs one at a time, in the order the answers came: an older page or map never lands on top of a newer one.
+let job = Promise.resolve()
+const save = (f) => (job = job.then(async () => f(await caches.open(CACHE))).catch(() => {})) // cut short or storage full: what was saved stays
+async function fetchInto(c, paths) {
+  for (const p of paths) {
+    if (await c.match(p, { ignoreVary: true })) continue
+    const res = await fetch(p)
+    if (!good(res)) throw new Error(`${p}: ${res.status}`)
+    await c.put(p, res)
+  }
+}
+async function drop(c, unused) {
+  for (const req of await c.keys()) { const u = new URL(req.url); if (unused(u.pathname, u.search)) await c.delete(req) }
 }
 
+// The files a page names. None means it is not the app (a sign-in page of ours or of a proxy). shortcut: a chunk loaded by a script is not seen here; the build has none
+const assets = (html = '') => html.match(/\/assets\/[\w./-]+/g) ?? []
+const savePage = (res) => save(async (c) => {
+  const files = assets(await res.clone().text())
+  if (!files.length) return
+  await fetchInto(c, files)
+  const last = assets(await text(PAGE)) // a page opened from the saved copy a moment ago may still be loading these
+  await c.put(PAGE, res)
+  await drop(c, (p) => p.startsWith('/assets/') && !files.includes(p) && !last.includes(p))
+})
+
+const files = (r) => [r.world, r.config, ...Object.values(r.previews), ...Object.values(r.textures).flat(), ...Object.values(r.tiles.names).flat(2)].filter(Boolean).map((n) => `/a/${n}`)
+const saveRelease = (res) => save(async (c) => {
+  const next = await res.clone().json(), last = JSON.parse((await text(RELEASE)) ?? 'null')
+  await fetchInto(c, [next.world, next.config, ...Object.values(next.previews)].map((n) => `/a/${n}`))
+  const wait = last?.complete && !next.complete // half rendered: the finished map stays the saved one until this one is finished
+  if (!wait) await c.put(RELEASE, res)
+  const used = new Set([...files(next), ...(wait ? files(last) : [])])
+  await drop(c, (p) => p.startsWith('/a/') && !used.has(p))
+})
+const saveAnswer = (key) => (res) => save(async (c) => c.put(key, new Response(await res.text(), { headers: { 'Content-Type': 'application/json', [SAVED_AT]: String(Date.now()) } })))
+
+const cacheFirst = async (e, key) => {
+  const hit = await find(key)
+  if (hit) return hit
+  const res = await fetch(e.request)
+  if (good(res)) { const copy = res.clone(); e.waitUntil(save((c) => c.put(key, copy))) }
+  return res
+}
+// The saved copy answers when there is no network, when it takes too long, or when the server is down behind its proxy. `cache: 'no-store'` asks for the network only.
+const networkFirst = (e, key, keep) => {
+  const net = fetch(e.request).then((res) => { if (good(res)) e.waitUntil(keep(res.clone())); return res })
+  e.waitUntil(net.catch(() => {}))
+  if (e.request.cache === 'no-store') return net
+  const slow = new Promise((r) => setTimeout(r, SLOW_MS)).then(() => find(key)).then((hit) => hit ?? net)
+  return Promise.race([net, slow]).then(async (res) => (res.status >= 500 && (await find(key))) || res, async () => (await find(key)) ?? Response.error())
+}
+
+self.addEventListener('install', (e) => {
+  self.skipWaiting()
+  e.waitUntil(fetch(PAGE).then((res) => good(res) && savePage(res)).catch(() => {})) // the page that registers the worker was loaded without it
+})
+self.addEventListener('activate', (e) => e.waitUntil(
+  save((c) => drop(c, (p, search) => search !== '' || !(p === PAGE || /^\/(a|assets)\//.test(p) || KEEP[p]))) // the first worker saved every address it saw, sign-in page included
+    .then(() => self.clients.claim()),
+))
+
+const KEEP = { [RELEASE]: saveRelease, '/api/status': saveAnswer('/api/status'), '/api/config': saveAnswer('/api/config') }
 self.addEventListener('fetch', (e) => {
-  const u = new URL(e.request.url)
-  if (e.request.method !== 'GET' || u.origin !== location.origin) return
-  if (u.pathname.startsWith('/a/') || u.pathname.startsWith('/assets/')) e.respondWith(cacheFirst(e.request))
-  else if (u.pathname === '/api/release' || e.request.mode === 'navigate') e.respondWith(networkFirst(e.request))
+  const { origin, pathname: p } = new URL(e.request.url)
+  if (e.request.method !== 'GET' || origin !== location.origin) return
+  if (p.startsWith('/a/') || p.startsWith('/assets/')) e.respondWith(cacheFirst(e, p))
+  else if (KEEP[p]) e.respondWith(networkFirst(e, p, KEEP[p]))
+  else if (e.request.mode === 'navigate' && !/^\/(api\/|login$|logout$)|\.\w+$/.test(p)) e.respondWith(networkFirst(e, PAGE, savePage)) // any address of the app is the same page
 })

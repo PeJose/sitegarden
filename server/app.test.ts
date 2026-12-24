@@ -27,6 +27,7 @@ fs.mkdirSync(path.join(dir, 'web/assets'), { recursive: true })
 fs.writeFileSync(path.join(dir, 'web/index.html'), '<title>app</title>')
 fs.writeFileSync(path.join(dir, 'web/assets/app-1a2b.js'), 'console.log(1)')
 fs.writeFileSync(path.join(dir, 'web/favicon.svg'), '<svg/>')
+for (const f of ['manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png']) fs.copyFileSync(path.join(root, 'public', f), path.join(dir, 'web', f))
 fs.writeFileSync(process.env.SITEGARDEN_CONFIG, base)
 const { app, scheduler } = await import('./app')
 const { bootstrap, db, host } = await import('./config')
@@ -212,6 +213,18 @@ test('serves the built app: assets cached for good, the page revalidated, deep l
   assert.equal((await app.request('/favicon.svg')).headers.get('Cache-Control'), 'no-cache')
   for (const miss of ['/assets/nope.js', '/api/nope', '/a/nope.webp', '/x.js']) assert.equal((await app.request(miss)).status, 404, miss)
   assert.equal((await app.request('/', { method: 'POST' })).status, 404)
+})
+
+test('the manifest has its own type, and every icon it names is a PNG of the size it says', async () => {
+  const r = await app.request('/manifest.webmanifest'), m = await r.json() as { id: string; start_url: string; scope: string; display: string; icons: { src: string; sizes: string; purpose?: string }[] }
+  assert.deepEqual([r.status, r.headers.get('content-type'), r.headers.get('cache-control')], [200, 'application/manifest+json', 'no-cache'])
+  assert.deepEqual([m.id, m.start_url, m.scope, m.display], ['/', '/', '/', 'standalone'])
+  assert.deepEqual(m.icons.map((i) => [i.sizes, i.purpose ?? 'any']), [['192x192', 'any'], ['512x512', 'any'], ['512x512', 'maskable']])
+  for (const { src, sizes } of [...m.icons, { src: '/apple-touch-icon.png', sizes: '180x180' }]) {
+    const icon = await app.request(src), png = Buffer.from(await icon.arrayBuffer())
+    assert.deepEqual([icon.headers.get('content-type'), `${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`], ['image/png', sizes], src)
+    if (/maskable|apple/.test(src)) assert.equal(png[25], 2, `${src} has no alpha channel`)
+  }
 })
 
 test('health answers with the version and no auth', async () => {

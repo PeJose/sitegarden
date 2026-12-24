@@ -1,5 +1,5 @@
 import { useCallback, type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { live } from './live/store'
+import { live, useEngine } from './live/store'
 import { nodeById } from './mock/data'
 import { usePrefs } from './prefs'
 import { HeroSmear } from './ui/HeroSmear'
@@ -10,6 +10,7 @@ import { heroInset } from './lib/view'
 import { Hero } from './ui/Hero'
 import { StatusStrip } from './ui/StatusStrip'
 import { CommandBar } from './ui/CommandBar'
+import { Stale } from './ui/Stale'
 import { Controls } from './ui/Controls'
 import { Popover } from './ui/Popover'
 import { extConfig, registry } from './ext/registry'
@@ -21,14 +22,15 @@ const params = new URLSearchParams(location.search) // ?select=copperleaf-site&s
 export default function App() {
   const prefs = usePrefs()
   const world = useWorld()
-  if (!world) return <div className="app" />
+  const current = useEngine((s) => s.link === 'live')
+  if (!world) return <div className="app">{!current && <div className="strip-wrap"><div className="strip bare"><Stale className="when" /></div></div>}</div>
   if (prefs.style === 'boring') return <Boring setStyle={prefs.setStyle} />
   return (
-    <Fun {...prefs} world={world} />
+    <Fun {...prefs} world={world} current={current} />
   )
 }
 
-function Fun({ scheme, style, toggleScheme, setStyle, world }: ReturnType<typeof usePrefs> & { world: WorldData }) {
+function Fun({ scheme, style, toggleScheme, setStyle, world, current }: ReturnType<typeof usePrefs> & { world: WorldData; current: boolean }) {
   const [selected, setSelected] = useState<string | null>(world.estates.some((e) => params.get('select') && e.pins[params.get('select')!]) ? params.get('select') : null)
   const [panel, setPanel] = useState<string | null>(params.get('panel') && `tab:essentials:${params.get('panel')}`) // a tab id
   const [settings, setSettings] = useState(() => location.pathname === '/settings') // /settings is a page over the map, which stays mounted
@@ -89,7 +91,7 @@ function Fun({ scheme, style, toggleScheme, setStyle, world }: ReturnType<typeof
   }
 
   return (
-    <div className={`app${collapsed ? ' collapsed' : ''}`} ref={app} style={{ '--inset': `${heroInset(size?.w ?? 1440, collapsed)}px` } as CSSProperties}>
+    <div className={`app${collapsed ? ' collapsed' : ''}${current ? '' : ' stale'}`} ref={app} style={{ '--inset': `${heroInset(size?.w ?? 1440, collapsed)}px` } as CSSProperties}>
       <HeroSmear scheme={scheme} seed={world.seed} appRef={app} />
       <Hero onPanel={(id) => { setMenu(false); setPanel(id) }} onSettings={() => { setMenu(false); openSettings() }} say={say} collapsed={collapsed} onToggle={toggle} phone={phone} menu={menu} setMenu={setMenu} />
       <div className="mapbox" ref={box}>

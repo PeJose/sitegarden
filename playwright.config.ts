@@ -25,7 +25,7 @@ export default defineConfig({
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: { headless: true, serviceWorkers: 'block' },
   projects: [
-    { name: 'app', testMatch: 'app.spec.ts', use: { browserName: 'chromium', baseURL: `http://127.0.0.1:${port}` } },
+    { name: 'app', testMatch: ['app.spec.ts', 'pwa.spec.ts'], use: { browserName: 'chromium', baseURL: `http://127.0.0.1:${port}` } },
     { name: 'auth', testMatch: 'auth.spec.ts', use: { browserName: 'chromium', baseURL: `http://127.0.0.1:${authPort}` } },
   ],
   webServer: [server('server/index.ts', port, 'sitegarden.yaml'), server('e2e/auth-server.ts', authPort, 'sitegarden.auth.yaml')],

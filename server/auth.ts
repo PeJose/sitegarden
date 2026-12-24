@@ -74,7 +74,9 @@ export function createAuth({ db, secrets, cfg, now = Date.now, addr = (c) => { t
     if (a.mode === 'tailscale' && login !== undefined) return a.users.some((u) => u.toLowerCase() === login.toLowerCase()) ? login : c.json({ error: 'forbidden' }, 403)
     return session(c)
   }
-  const open = (p: string) => p === '/login' || p === '/logout' || p === '/api/health' || p === '/favicon.svg' || p.startsWith('/assets/')
+  // Browsers ask for the manifest and its icons without the cookie, and some launchers fetch the icons outside the browser.
+  const OPEN = new Set(['/login', '/logout', '/api/health', '/favicon.svg', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/icon-maskable-512.png', '/apple-touch-icon.png'])
+  const open = (p: string) => OPEN.has(p) || p.startsWith('/assets/')
   const mw = async (c: Context, next: Next) => {
     const a = cfg()
     if (!a.enabled || open(c.req.path)) return next()

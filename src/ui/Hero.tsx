@@ -20,9 +20,9 @@ import type { Status } from '../mock/types'
 function HeroTab({ onToggle }: { onToggle: () => void }) {
   const st = useEngine((s) => s)
   const probs = nodes.map((n) => st.nodes[n.id].status).filter((s) => s === 'down' || s === 'degraded')
-  const worst: Status = probs.includes('down') ? 'down' : probs.length ? 'degraded' : 'ok'
+  const live = st.link === 'live', worst: Status = !live ? 'unknown' : probs.includes('down') ? 'down' : probs.length ? 'degraded' : 'ok'
   return (
-    <button className="hero-tab" onClick={onToggle} aria-label={`Show the menu (${probs.length ? `${probs.length} need attention` : 'all well'})`} aria-expanded={false} aria-keyshortcuts="[" title="Show the menu ([)">
+    <button className="hero-tab" onClick={onToggle} aria-label={`Show the menu (${!live ? 'offline' : probs.length ? `${probs.length} need attention` : 'all well'})`} aria-expanded={false} aria-keyshortcuts="[" title="Show the menu ([)">
       {logo}
       <Dot status={worst} size={10} />
       {probs.length > 0 && <b>{probs.length}</b>}
@@ -44,7 +44,9 @@ export function Hero({ onPanel, onSettings, say, collapsed, onToggle, phone, men
       <div className="eyebrow">YOUR ATLAS · {sum.estates.length} {sum.estates.length === 1 ? 'ESTATE' : 'ESTATES'}</div>
       <h1>{sum.headline}</h1>
       <p className="lede">
-        {sum.first ? (
+        {st.link !== 'live' ? (
+          <>{st.seen ? 'These are the last known statuses. ' : ''}{st.link === 'offline' ? 'Live ones return with the connection.' : 'Sign in to see live ones.'}</>
+        ) : sum.first ? (
           <>
             <span className="hl">{sum.subject}</span> {sum.quiet}.{' '}
             {sum.redeploying ? (

@@ -2,8 +2,8 @@ import { edges, nodeById, nodes } from '../mock/data'
 import { live, useEngine } from '../live/store'
 import { NO_DEPLOY, deploy } from '../live/demo'
 import type { LinkItem, MockNode, Status } from '../mock/types'
-import { minutesSince } from '../summary'
-import { useNow } from '../lib/time'
+import { minutesSince, statusTime } from '../summary'
+import { ago, useNow } from '../lib/time'
 import { Dot, COLOR } from './Dots'
 
 const TYPE = { cms: 'STUDIO', repo: 'REPO', site: 'SITE', job: 'JOB', db: 'DATABASE' } as const
@@ -63,9 +63,10 @@ export function Popover({ nodeId, x, y, boxW }: { nodeId: string; x: number; y: 
   const n = nodeById(nodeId)!
   const st = useEngine((s) => s.nodes[nodeId])
   const demo = useEngine((s) => s.demo)
+  const link = useEngine((s) => s.link), seen = useEngine((s) => s.seen)
   const now = useNow(15000)
   const edge = edges.find((e) => e.type === 'deploy' && (e.from === nodeId || e.to === nodeId)) ?? edges.find((e) => e.type === 'deploy' && nodeById(e.from)?.group === n.group)
-  const d = describe(st.status, st.responseMs, st.since, now)
+  const d = describe(st.status, st.responseMs, st.since, statusTime({ link, seen }, now))
   const links = popLinks(n)
   const shape = st.status === 'down' ? 'diamond' : st.status === 'working' || st.status === 'degraded' ? 'square' : 'circle'
   return (
@@ -82,7 +83,7 @@ export function Popover({ nodeId, x, y, boxW }: { nodeId: string; x: number; y: 
           <div className="status-block" style={{ background: BLOCK[d.tone].bg }}>
             <Dot status={st.status} size={11} radius={shape === 'square' ? 3 : 2} />
             <span style={{ color: BLOCK[d.tone].fg, fontSize: 15, fontWeight: 600 }}>{d.title}</span>
-            <span className="side">{d.side}</span>
+            <span className="side">{link === 'live' ? d.side : seen ? `seen ${ago(seen, now)}` : ''}</span>
           </div>
           {st.history.length > 0 && ( // real nodes have no mock.checks; any node with results gets the sparkline
             <div>

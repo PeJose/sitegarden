@@ -4,6 +4,7 @@ import './index.css'
 import App from './App.tsx'
 import { loadWorld } from './world'
 import { startPerf } from './perf'
+import { registerWorker } from './pwa'
 import './ext/garden'
 
 startPerf()
@@ -13,7 +14,7 @@ document.addEventListener('visibilitychange', syncHidden)
 syncHidden()
 void loadWorld() // fetch the release, config and world JSON while React boots
 // Production only: in dev a service worker would serve stale modules and break HMR.
-if (import.meta.env.PROD && 'serviceWorker' in navigator) void navigator.serviceWorker.register('/sw.js')
+if (import.meta.env.PROD && 'serviceWorker' in navigator) registerWorker()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

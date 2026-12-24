@@ -6,7 +6,8 @@ import type { MockNode, Status } from './mock/types'
 import type { Style } from './prefs'
 import { FunSwitch } from './ui/Controls'
 import { ago, useNow } from './lib/time'
-import { minutesSince } from './summary'
+import { minutesSince, statusTime } from './summary'
+import { Stale } from './ui/Stale'
 import { plantEstate } from './world'
 
 // Boring.dc.html: same data, no ornaments. Estates are cards in a 2-column board; nodes sit in flow order inside their card.
@@ -44,7 +45,7 @@ const boringLinks = (n: MockNode) => {
 
 function Side({ n }: { n: MockNode }) {
   const st = useEngine((s) => s.nodes[n.id])
-  const demo = useEngine((s) => s.demo)
+  const demo = useEngine((s) => s.demo), link = useEngine((s) => s.link), seen = useEngine((s) => s.seen)
   const now = useNow(15000)
   const edge = edges.find((e) => e.type === 'deploy' && nodeById(e.from)?.group === n.group)
   const tint = st.status === 'down' ? ['#FEF2F2', '#FECACA'] : st.status === 'ok' ? ['#F0FDF4', '#BBF7D0'] : ['#EFF6FF', '#BFDBFE']
@@ -59,7 +60,7 @@ function Side({ n }: { n: MockNode }) {
       </div>
       <div className="b-status" style={{ background: tint[0], borderColor: tint[1] }}>
         <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 15, fontWeight: 600, color: textColor(st.status) }}><Marker status={st.status} size={10} />{LABEL[st.status]}</span>
-        <span className="b-sm" style={{ color: '#374151' }}>{st.status === 'down' ? `down ${minutesSince(st.since, now)} min` : `${st.responseMs ? `200 · ${st.responseMs} ms · ` : ''}${ago(st.lastChecked, now)}`}</span>
+        <span className="b-sm" style={{ color: '#374151' }}>{st.status === 'down' ? `down ${minutesSince(st.since, statusTime({ link, seen }, now))} min` : `${st.responseMs ? `200 · ${st.responseMs} ms · ` : ''}${ago(st.lastChecked, now)}`}</span>
       </div>
       {st.history.length > 0 && (
         <div>
@@ -91,12 +92,12 @@ export function Boring({ setStyle }: { setStyle: (s: Style) => void }) {
   const last = Math.max(...nodes.map((n) => st.nodes[n.id].lastChecked)), mins = minutesSince(last, now)
   const [tapped, setTapped] = useState(false)
   return (
-    <div className="b-app">
+    <div className={`b-app${st.link === 'live' ? '' : ' stale'}`}>
       <header>
         <b className="b-logo">sitegarden</b>
         <span className="b-sm">{groups.length} projects · {nodes.length} services</span>
         <span style={{ flex: 1 }} />
-        <span className="b-sm">{!last ? 'Not checked yet' : `Updated ${mins < 1 ? 'just now' : `${mins} min ago`}`}</span>
+        {st.link !== 'live' ? <Stale className="b-sm" /> : <span className="b-sm">{!last ? 'Not checked yet' : `Updated ${mins < 1 ? 'just now' : `${mins} min ago`}`}</span>}
         <button className="b-btn" onClick={() => live.checkAll()}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
           Refresh all
