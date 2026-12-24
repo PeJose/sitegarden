@@ -55,11 +55,8 @@ function Spark({ values, down }: { values: number[]; down: boolean }) {
   )
 }
 
-// x/y: the pin's position inside the map box. The card flips below the pin near the top and is clamped to the box.
-export function Popover({ nodeId, x, y, boxW }: { nodeId: string; x: number; y: number; boxW: number }) {
-  const below = y < 430
-  const style = { '--x': Math.min(Math.max(x, 147), Math.max(147, boxW - 147)), '--y': y } as React.CSSProperties
-  const arrow = { '--x': x, '--y': y } as React.CSSProperties
+// What the details of a node are made of, for the card beside its pin and the sheet on phones.
+export function useNodeCard(nodeId: string) {
   const n = nodeById(nodeId)!
   const st = useEngine((s) => s.nodes[nodeId])
   const demo = useEngine((s) => s.demo)
@@ -69,36 +66,53 @@ export function Popover({ nodeId, x, y, boxW }: { nodeId: string; x: number; y: 
   const d = describe(st.status, st.responseMs, st.since, statusTime({ link, seen }, now))
   const links = popLinks(n)
   const shape = st.status === 'down' ? 'diamond' : st.status === 'working' || st.status === 'degraded' ? 'square' : 'circle'
+  return {
+    name: n.name,
+    bar: <div className="bar" style={{ background: BAR[d.tone as keyof typeof BAR] }} />,
+    head: (
+      <div>
+        <div className="mono-label accent">{n.group.toUpperCase()} · {TYPE[n.type]}</div>
+        <div className="title">{TITLE[n.type]}</div>
+        <div className="sub">{n.name} · {n.host}</div>
+      </div>
+    ),
+    facts: (
+      <>
+        <div className="status-block" style={{ background: BLOCK[d.tone].bg }}>
+          <Dot status={st.status} size={11} radius={shape === 'square' ? 3 : 2} />
+          <span style={{ color: BLOCK[d.tone].fg, fontSize: 15, fontWeight: 600 }}>{d.title}</span>
+          <span className="side">{link === 'live' ? d.side : seen ? `seen ${ago(seen, now)}` : ''}</span>
+        </div>
+        {st.history.length > 0 && ( // real nodes have no mock.checks; any node with results gets the sparkline
+          <div>
+            <Spark values={st.history} down={st.status === 'down'} />
+            <div className="cap">Response time, last 24 h</div>
+          </div>
+        )}
+        <div className="links">
+          {links.map((l) => <a key={l.label} href={l.url} target="_blank" rel="noreferrer">{l.label} ↗</a>)}
+        </div>
+        <div className="row">
+          <button className="btn primary" disabled={st.status === 'working' || !edge || !demo} title={demo ? undefined : NO_DEPLOY} onClick={() => edge && deploy(edge.id)}>Redeploy</button>
+          <button className="btn ghost" onClick={() => live.check(nodeId)}>Check now</button>
+        </div>
+      </>
+    ),
+  }
+}
+
+// x/y: the pin's position inside the map box. The card flips below the pin near the top and is clamped to the box.
+export function Popover({ nodeId, x, y, boxW }: { nodeId: string; x: number; y: number; boxW: number }) {
+  const below = y < 430
+  const style = { '--x': Math.min(Math.max(x, 147), Math.max(147, boxW - 147)), '--y': y } as React.CSSProperties
+  const arrow = { '--x': x, '--y': y } as React.CSSProperties
+  const { name, bar, head, facts } = useNodeCard(nodeId)
   return (
     <>
       <div className={`pop-arrow ${below ? 'below' : ''}`} style={arrow} />
-      <aside className={`pop ${below ? 'below' : ''}`} style={style} aria-label={`${n.name} details`}>
-        <div className="bar" style={{ background: BAR[d.tone as keyof typeof BAR] }} />
-        <div className="body">
-          <div>
-            <div className="mono-label accent">{n.group.toUpperCase()} · {TYPE[n.type]}</div>
-            <div className="title">{TITLE[n.type]}</div>
-            <div className="sub">{n.name} · {n.host}</div>
-          </div>
-          <div className="status-block" style={{ background: BLOCK[d.tone].bg }}>
-            <Dot status={st.status} size={11} radius={shape === 'square' ? 3 : 2} />
-            <span style={{ color: BLOCK[d.tone].fg, fontSize: 15, fontWeight: 600 }}>{d.title}</span>
-            <span className="side">{link === 'live' ? d.side : seen ? `seen ${ago(seen, now)}` : ''}</span>
-          </div>
-          {st.history.length > 0 && ( // real nodes have no mock.checks; any node with results gets the sparkline
-            <div>
-              <Spark values={st.history} down={st.status === 'down'} />
-              <div className="cap">Response time, last 24 h</div>
-            </div>
-          )}
-          <div className="links">
-            {links.map((l) => <a key={l.label} href={l.url} target="_blank" rel="noreferrer">{l.label} ↗</a>)}
-          </div>
-          <div className="row">
-            <button className="btn primary" disabled={st.status === 'working' || !edge || !demo} title={demo ? undefined : NO_DEPLOY} onClick={() => edge && deploy(edge.id)}>Redeploy</button>
-            <button className="btn ghost" onClick={() => live.check(nodeId)}>Check now</button>
-          </div>
-        </div>
+      <aside className={`pop ${below ? 'below' : ''}`} style={style} aria-label={`${name} details`}>
+        {bar}
+        <div className="body">{head}{facts}</div>
       </aside>
     </>
   )

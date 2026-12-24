@@ -7,6 +7,7 @@ import { pinAt, useWorld, type WorldData } from './world'
 import { MapView, flyTo } from './map/MapView'
 import { viewport } from './map/viewport'
 import { heroInset } from './lib/view'
+import { onPhone, usePhone } from './lib/usePhone'
 import { onAsk } from './select'
 import { Hero } from './ui/Hero'
 import { StatusStrip } from './ui/StatusStrip'
@@ -14,6 +15,7 @@ import { CommandBar } from './ui/CommandBar'
 import { Stale, StaleAlert } from './ui/Stale'
 import { Controls } from './ui/Controls'
 import { Popover } from './ui/Popover'
+import { NodeSheet, type Picked } from './ui/NodeSheet'
 import { extConfig, registry } from './ext/registry'
 import { Settings } from './settings/Settings'
 import { Boring } from './Boring'
@@ -36,7 +38,8 @@ function View() {
 }
 
 function Fun({ scheme, style, toggleScheme, setStyle, world, current }: ReturnType<typeof usePrefs> & { world: WorldData; current: boolean }) {
-  const [selected, setSelected] = useState<string | null>(world.estates.some((e) => params.get('select') && e.pins[params.get('select')!]) ? params.get('select') : null)
+  const [picked, setPicked] = useState<Picked | null>(world.estates.some((e) => params.get('select') && e.pins[params.get('select')!]) ? { id: params.get('select')! } : null)
+  const selected = picked?.id
   const [panel, setPanel] = useState<string | null>(params.get('panel') && `tab:essentials:${params.get('panel')}`) // a tab id
   const [settings, setSettings] = useState(() => location.pathname === '/settings') // /settings is a page over the map, which stays mounted
   const [toast, setToast] = useState('')
@@ -44,8 +47,8 @@ function Fun({ scheme, style, toggleScheme, setStyle, world, current }: ReturnTy
   const box = useRef<HTMLDivElement>(null)
   const app = useRef<HTMLDivElement>(null)
   const [hidden, setHidden] = useState(() => { try { return localStorage.getItem('sitegarden-hero') === 'hidden' } catch { return false } })
-  const collapsed = hidden && (size?.w ?? 1440) >= 760 // the stacked mobile hero covers nothing
-  const phone = (size?.w ?? 1440) < 760
+  const phone = usePhone()
+  const collapsed = hidden && !phone // the menu sheet of a phone has its own state
   const [menu, setMenu] = useState(false)
   const toggle = () => setHidden((h) => { try { localStorage.setItem('sitegarden-hero', h ? 'open' : 'hidden') } catch { /* private mode */ } return !h })
   const toggleRef = useRef(toggle)
@@ -77,12 +80,12 @@ function Fun({ scheme, style, toggleScheme, setStyle, world, current }: ReturnTy
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === '[' && !e.metaKey && !e.ctrlKey && !e.altKey && !(e.target instanceof HTMLElement && e.target.closest('input,textarea,[contenteditable]'))) return innerWidth >= 760 ? toggleRef.current() : undefined
+      if (e.key === '[' && !e.metaKey && !e.ctrlKey && !e.altKey && !(e.target instanceof HTMLElement && e.target.closest('input,textarea,[contenteditable]'))) return onPhone() ? undefined : toggleRef.current()
       if (e.key !== 'Escape') return
       if (location.pathname === '/settings') return closeSettings()
       if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur()
       setMenu(false)
-      setPanel((p) => { if (!p) setSelected(null); return null })
+      setPanel((p) => { if (!p) setPicked(null); return null })
     }
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
@@ -90,7 +93,8 @@ function Fun({ scheme, style, toggleScheme, setStyle, world, current }: ReturnTy
 
   const pickFromPanel = (id: string) => {
     setPanel(null)
-    setSelected(id)
+    setPicked({ id, zoom: 1.4 })
+    if (phone) return // the sheet moves the map, once it knows its own size
     const [x, y] = pinAt(id)
     flyTo(x, y, 1.4)
   }
@@ -104,13 +108,14 @@ function Fun({ scheme, style, toggleScheme, setStyle, world, current }: ReturnTy
   useEffect(() => onAsk((id) => askedRef.current(id)), [])
 
   return (
-    <div className={`app${collapsed ? ' collapsed' : ''}${current ? '' : ' stale'}`} ref={app} style={{ '--inset': `${heroInset(size?.w ?? 1440, collapsed)}px` } as CSSProperties}>
+    <div className={`app${collapsed ? ' collapsed' : ''}${current ? '' : ' stale'}`} ref={app} style={{ '--inset': `${heroInset(size?.w ?? 1440, collapsed, phone)}px` } as CSSProperties}>
       <HeroSmear scheme={scheme} seed={world.seed} appRef={app} />
       <Hero onPanel={(id) => { setMenu(false); setPanel(id) }} onSettings={() => { setMenu(false); openSettings() }} say={say} collapsed={collapsed} onToggle={toggle} phone={phone} menu={menu} setMenu={setMenu} />
       <div className="mapbox" ref={box}>
-        {size && <MapView world={world} scheme={scheme} size={size} collapsed={collapsed} onSelect={(id) => { setSelected(id); setPanel(null) }} />}
+        {size && <MapView world={world} scheme={scheme} size={size} collapsed={collapsed} phone={phone} onSelect={(id) => { setPicked(id ? { id } : null); setPanel(null) }} />}
         <StatusStrip onPick={pickFromPanel} />
-        {selected && nodeById(selected) && <Anchored key={selected} id={selected} boxW={size?.w ?? 1440} />}
+        {phone ? size && <NodeSheet picked={picked && nodeById(picked.id) ? picked : null} size={size} onClose={() => setPicked(null)} />
+          : selected && nodeById(selected) && <Anchored key={selected} id={selected} boxW={size?.w ?? 1440} />}
         {panel && registry.resolve('sidepanel', 'tabs', extConfig.extensions).find((t) => t.id === panel)?.render({ onClose: () => setPanel(null), onPick: pickFromPanel })}
         {toast && <div className="toast" role="status">{toast}</div>}
         {!phone && <CommandBar say={say} />}
