@@ -87,6 +87,7 @@ function connect() {
   connectedAt = Date.now()
   watch()
   es.addEventListener('release', () => void loadRelease())
+  es.addEventListener('check.same', (m) => live.same(JSON.parse((m as MessageEvent).data)))
   for (const t of ['node.status', 'check.result']) es.addEventListener(t, (m) => live.apply(t, JSON.parse((m as MessageEvent).data), +(m as MessageEvent).lastEventId))
   es.onopen = () => {
     clearTimeout(blip); blip = undefined

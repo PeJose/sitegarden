@@ -32,15 +32,16 @@ export function nodeStatus(db: Db, node: string, own: Snapshot[], known?: NodeSt
 
 export interface Timers { set(f: () => void, ms: number): () => void }
 export const realTimers: Timers = { set: (f, ms) => { const t = setTimeout(f, ms); t.unref(); return () => clearTimeout(t) } }
-export interface SchedulerOptions { db: Db; emit: (type: string, data: unknown) => void; limit?: number; redact?: (s: string) => string; now?: () => number; random?: () => number; timers?: Timers }
+export interface SchedulerOptions { db: Db; emit: (type: string, data: unknown) => void; tell?: (type: string, data: unknown) => void; limit?: number; redact?: (s: string) => string; now?: () => number; random?: () => number; timers?: Timers }
 
 // A check bound to one node; `cfg` is the config entry it came from, so an unchanged entry keeps its instance.
 export interface Planned { node: CheckNode; check: CheckDef; cfg: string }
 interface Inst { key: string; check: CheckDef; node: CheckNode; cfg: string; every: number; fails: number; cancel?: () => void; queued: boolean; extra?: boolean; asked?: boolean }
 
 // One timer per (check, node). First run lands anywhere in the first interval (within 5 s for a check with no stored result), later ones every ±10 %; a `down` result backs off 2^n up to 4x.
-export function createScheduler({ db, emit, limit = 4, redact = (s) => s, random = Math.random, timers = realTimers }: SchedulerOptions) {
+export function createScheduler({ db, emit, tell = () => {}, limit = 4, redact = (s) => s, random = Math.random, timers = realTimers }: SchedulerOptions) {
   const insts = new Map<string, Inst>(), queue: Inst[] = [], status = new Map<string, Status>() // status: instance key -> last result
+  const busy = new Set<string>() // ids of the `serial` checks that are running
   let active = 0, stopped = false
   for (const s of db.snapshots()) status.set(`${s.check_id}@${s.node}`, s.status as Status)
   const known = new Map<string, NodeStatus>(), announced = db.announced() // stored, so a restart does not announce an unchanged status again
@@ -67,10 +68,13 @@ export function createScheduler({ db, emit, limit = 4, redact = (s) => s, random
     pump()
   }
   function pump() {
-    while (active < limit && queue.length) {
-      const i = queue.shift()!
+    while (active < limit) {
+      const at = queue.findIndex((i) => !busy.has(i.check.id)) // who waits for a busy serial check lets the others pass
+      if (at < 0) return
+      const [i] = queue.splice(at, 1), { id, serial } = i.check
       active++
-      void run(i).finally(() => { active--; pump() })
+      if (serial) busy.add(id)
+      void run(i).finally(() => { active--; if (serial) busy.delete(id); pump() })
     }
   }
   async function run(i: Inst) {
@@ -82,6 +86,7 @@ export function createScheduler({ db, emit, limit = 4, redact = (s) => s, random
     res.detail = res.detail && redact(res.detail)
     if (res.same && db.nodeSnapshots(i.node.id).some((s) => s.check_id === i.check.id && s.status === res.status && s.detail === (res.detail ?? null))) {
       db.touchSnapshot(i.node.id, i.check.id)
+      tell('check.same', { node: i.node.id, check: i.check.id })
       return arm(i, next(i))
     }
     i.fails = res.status !== 'down' ? 0 : i.extra ? i.fails : i.fails + 1
@@ -108,6 +113,7 @@ export function createScheduler({ db, emit, limit = 4, redact = (s) => s, random
       for (const [k, i] of insts) if (keep.get(k) !== i) { i.cancel?.(); status.delete(k) }
       insts.clear()
       keep.forEach((v, k) => insts.set(k, v))
+      queue.splice(0, queue.length, ...queue.filter((i) => insts.get(i.key) === i)) // what no longer runs does not run once more
       nodes.forEach((n) => settle(n.id))
     },
     // Runs the matching checks now, backoff or not, still through the concurrency limit. Returns how many were queued.

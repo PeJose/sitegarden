@@ -221,3 +221,12 @@ test('a check with words of its own: they name the problem everywhere, and its r
   live.apply('check.result', { node: 'fernhill-site', check: 'http', status: 'degraded', ms: 4000 }, 13)
   assert.equal(wordOf(st().words, { status: 'down', checks: [bad as never] }), undefined) // the word of another status
 })
+
+test('the same result again moves only the time of the check', () => {
+  load(snap())
+  const before = st().nodes['fernhill-repo'], t = Date.now()
+  live.same({ node: 'fernhill-repo', check: 'http' }); live.same({ node: 'nope', check: 'http' })
+  const { lastChecked, checks: [c], ...rest } = st().nodes['fernhill-repo'], { lastChecked: _l, checks: [old], ...was } = before
+  assert.ok(lastChecked >= t && c.at >= t)
+  assert.deepEqual([rest, { ...c, at: 0 }], [was, { ...old, at: 0 }])
+})

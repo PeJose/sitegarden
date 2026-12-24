@@ -16,6 +16,8 @@ export interface CheckDef {
   every: string
   nodeTypes?: string[]
   when?(node: CheckNode): boolean
+  // One node at a time: for a check whose runs all wait for the same service, so that they never take more than one place among the running checks.
+  serial?: boolean
   // Short words for a status this check causes ("CI failing"), in place of "Slow". A check with words measures no time, so its failures are no points in the graph.
   words?: Partial<Record<Status, string>>
   // `asked`: somebody pressed "Check now". Returning nothing means there was no reason to look yet: nothing is stored.
