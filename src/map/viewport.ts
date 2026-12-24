@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { clampViewport, type Viewport } from '../lib/view'
 import { createFrames } from '../engine/frame'
+import { dragZoom, Taps } from './taps'
 import { REST_MS } from './track'
 
 // The map's own pan and zoom. Same feel as the d3-zoom React Flow used: wheel step, pinch, drag anchors, the van Wijk flight and cubic ease of setViewport.
@@ -21,29 +22,32 @@ export const wheelStep = (e: { deltaY: number; deltaMode: number; ctrlKey: boole
   -e.deltaY * (e.deltaMode === 1 ? 0.05 : e.deltaMode ? 1 : 0.002) * (e.ctrlKey && mac ? 10 : 1)
 export const wheelZoom = (zoom: number, e: Parameters<typeof wheelStep>[0], mac: boolean) => zoom * 2 ** wheelStep(e, mac)
 
-export const CLICK_PX = 4 // a press that never strays further than this is a click
+export const CLICK_PX = 4, TAP_PX = 10 // a press that never strays further than this is a click, or a tap: fingers roll
 // One finger or the mouse drags (the world point grabbed stays under it); two pinch (zoom from their distance, the midpoint stays put). Anchors are kept
 // as grabbed, so after the extent stopped the map the pointer has to come back before it moves again, as in d3-zoom.
 export class Pointers {
   private a = new Map<number, { p: Pt; w: Pt }>()
   private start = new Map<number, Pt>()
-  private far = false // some pointer strayed past CLICK_PX, or a second one joined
+  private far = false // some pointer strayed too far for a click
+  private most = 0 // pointers down at once during this press
+  tapped = 0 // how many pointers the last press tapped with, 0 when it was a drag or a pinch
   private cur: () => Viewport
   private lim: () => Limits
   constructor(cur: () => Viewport, lim: () => Limits) { this.cur = cur; this.lim = lim }
   get size() { return this.a.size }
   has(id: number) { return this.a.has(id) }
   down(id: number, p: Pt) {
-    if (this.a.size) this.far = true
+    for (const a of this.a.values()) a.w = toWorld(this.cur(), a.p) // a drag stopped by the edge, or a zoom after a double tap, left it behind
     this.a.set(id, { p, w: toWorld(this.cur(), p) }); this.start.set(id, p)
+    this.most = Math.max(this.most, this.a.size)
   }
   // The viewport the pointers now ask for, or null for a pointer that is not down.
-  move(id: number, p: Pt): Viewport | null {
+  move(id: number, p: Pt, slop = CLICK_PX): Viewport | null {
     const a = this.a.get(id)
     if (!a) return null
     a.p = p
     const s = this.start.get(id)!
-    if (Math.hypot(p[0] - s[0], p[1] - s[1]) > CLICK_PX) this.far = true
+    if (Math.hypot(p[0] - s[0], p[1] - s[1]) > slop) this.far = true
     const l = this.lim(), [q, r] = [...this.a.values()]
     if (!r) return place(this.cur().zoom, q.p, q.w, l)
     const k = Math.hypot(r.p[0] - q.p[0], r.p[1] - q.p[1]) / Math.hypot(r.w[0] - q.w[0], r.w[1] - q.w[1]) || this.cur().zoom
@@ -53,9 +57,9 @@ export class Pointers {
   up(id: number): boolean {
     this.a.delete(id); this.start.delete(id)
     if (this.a.size) { for (const a of this.a.values()) a.w = toWorld(this.cur(), a.p); return false } // the one left keeps dragging from where it is
-    const click = !this.far
-    this.far = false
-    return click
+    this.tapped = this.far ? 0 : this.most
+    this.far = false; this.most = 0
+    return this.tapped === 1
   }
 }
 
@@ -121,13 +125,17 @@ export const viewport = createViewport({ x: 0, y: 0, zoom: 1 })
 viewport.subscribe(frames.request)
 export const useViewport = <T,>(pick: (v: Viewport) => T): T => useSyncExternalStore(viewport.subscribe, () => pick(viewport.get()))
 
-// Mouse, touch and pen on the pane: drag, pinch, wheel. `pin` is the data-pin id under the first press (pins are DOM children of the pane).
-export function bindPane(el: HTMLElement, store: ReturnType<typeof createViewport>, limits: () => Limits, on: { start: () => void; end: () => void; click: (pin: string | null) => void }) {
+// Mouse, touch and pen on the pane: drag, pinch, wheel, taps. `pin` is the data-pin id under the first press (pins are DOM children of the pane); a finger gets the one `hit` finds.
+export function bindPane(el: HTMLElement, store: ReturnType<typeof createViewport>, limits: () => Limits, on: { start: () => void; end: () => void; click: (pin: string | null) => void; hit: (p: Pt) => string | null; zoom: (factor: number, p: Pt) => void }) {
   const mac = navigator.userAgent.includes('Mac')
-  const ptr = new Pointers(store.current, limits)
+  const ptr = new Pointers(store.current, limits), taps = new Taps()
   const at = (e: { clientX: number; clientY: number }): Pt => { const r = el.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top] }
   let pin: string | null = null, wheel = 0, wheelPoint: Pt = [0, 0], wheelWorld: Pt = [0, 0]
-  const move = (e: PointerEvent) => { const v = ptr.move(e.pointerId, at(e)); if (v) store.request(v) }
+  let from: Pt = [0, 0], second: Pt = from, held: { zoom: number; w: Pt } | null = null // where the press began and the second finger joined, and what a drag after a double tap zooms from
+  const move = (e: PointerEvent) => {
+    const p = at(e), v = ptr.move(e.pointerId, p, e.pointerType === 'touch' ? TAP_PX : CLICK_PX)
+    if (v) store.request(held ? place(dragZoom(held.zoom, p[1] - from[1]), from, held.w, limits()) : v)
+  }
   const up = (e: PointerEvent) => {
     if (!ptr.has(e.pointerId)) return
     const click = ptr.up(e.pointerId) && e.type === 'pointerup'
@@ -135,17 +143,26 @@ export function bindPane(el: HTMLElement, store: ReturnType<typeof createViewpor
     removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up)
     el.classList.remove('dragging')
     on.end()
-    if (click) on.click(pin)
+    if (e.pointerType !== 'touch') return click ? on.click(pin) : undefined
+    const did = e.type === 'pointerup' ? taps.up(e.timeStamp, ptr.tapped) : null
+    if (did) (document.activeElement as HTMLElement | null)?.blur() // noClick keeps the browser from doing it: closes the keyboard and the list of problems
+    if (did && typeof did === 'object') on.click(did.pin)
+    else if (did) on.zoom(did === 'in' ? 2 : 0.5, did === 'in' ? from : [(from[0] + second[0]) / 2, (from[1] + second[1]) / 2])
   }
   const down = (e: PointerEvent) => {
     if (e.pointerType === 'mouse' && (e.button > 1 || e.ctrlKey)) return
     store.stop()
+    held = null
     if (!ptr.size) {
-      pin = (e.target as Element).closest('[data-pin]')?.getAttribute('data-pin') ?? null
+      const touch = e.pointerType === 'touch'
+      from = at(e)
+      if (touch) taps.down(e.timeStamp, from, on.hit(from))
+      else pin = (e.target as Element).closest('[data-pin]')?.getAttribute('data-pin') ?? null
+      if (touch && taps.again) { const v = store.current(); held = { zoom: v.zoom, w: toWorld(v, from) } }
       addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up)
       el.classList.add('dragging')
       on.start()
-    }
+    } else second = at(e)
     ptr.down(e.pointerId, at(e))
   }
   const onWheel = (e: WheelEvent) => {
@@ -158,9 +175,12 @@ export function bindPane(el: HTMLElement, store: ReturnType<typeof createViewpor
     wheel = window.setTimeout(() => { wheel = 0; on.end() }, 150)
     store.request(place(wheelZoom(v.zoom, e, mac), p, wheelWorld, limits()))
   }
+  // A tap has acted on pointerup. The click a browser makes of it afterwards would land on what that brought under the finger, such as a link in the details.
+  const noClick = (e: TouchEvent) => { if (e.cancelable) e.preventDefault() }
+  el.addEventListener('touchend', noClick, { passive: false })
   el.addEventListener('pointerdown', down)
   el.addEventListener('wheel', onWheel, { passive: false })
-  return () => { el.removeEventListener('pointerdown', down); el.removeEventListener('wheel', onWheel); clearTimeout(wheel); removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up) }
+  return () => { el.removeEventListener('touchend', noClick); el.removeEventListener('pointerdown', down); el.removeEventListener('wheel', onWheel); clearTimeout(wheel); removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up) }
 }
 
 // Labels, pins and chips scale with the map while the zoom moves and are laid out once, for the exact zoom, after it has rested.

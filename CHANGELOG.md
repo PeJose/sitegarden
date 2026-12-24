@@ -3,6 +3,24 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.5.0] - 2026-12-24
+
+### Added
+- A phone held sideways gets the phone layout too: the menu, the node details and the lists stand at the left and the map stays free beside them, clear of the notch. Turning the phone keeps the place on the map, the open node and the menu.
+- On touch screens a double tap zooms in around the finger, a double tap held and dragged up or down zooms smoothly, and a tap with two fingers zooms out.
+
+### Changed
+- On phones node details are a sheet with a handle and a close button. Swipe it down or tap the map to close it; tall details scroll inside it. The map moves when the sheet would cover the pin you picked.
+- A tap picks the nearest pin within a finger's width, so pins no longer have to be hit exactly. Everything else you can tap on a phone is at least 44 pixels in size.
+- Lists and Settings fit narrow phones without cut text, and typing a token name no longer zooms the page on an iPhone.
+- With "reduce motion" turned on in the system, zoom steps and flights over the map happen at once.
+- What lies behind Settings, or behind the open menu on a phone, can no longer be reached with the Tab key. Closing Settings, or the node details with Esc, puts the keyboard focus back where it was.
+
+### Fixed
+- Putting a second finger on the map after dragging it against its edge no longer makes the zoom jump.
+- The on-screen keyboard of a tablet or a wide phone no longer switches the layout while you type, which would lose the text.
+- The close button of Settings no longer covers text on phones.
+
 ## [1.4.0] - 2026-12-24
 
 ### Added

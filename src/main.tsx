@@ -3,11 +3,13 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
 import { loadWorld } from './world'
+import { watchLayout } from './lib/usePhone'
 import { startPerf } from './perf'
 import { registerWorker } from './pwa'
 import './ext/garden'
 
 startPerf()
+watchLayout()
 // A stylesheet added by a script does not hold back the first paint: a font host that hangs only costs the fonts.
 document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: document.querySelector<HTMLLinkElement>('#fonts')!.href }))
 // Chrome throttles hidden tabs but not reliably for every animation: pause the CSS ones outright (the Lantern pauses its own).

@@ -1,40 +1,54 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { Scheme } from '../prefs'
-import { clampViewport, heroInset, initialViewport, PULL, minZoom, panExtent } from '../lib/view'
+import { clampViewport, heroInset, initialViewport, PULL, minZoom, panExtent, recentre, reveal, type Viewport } from '../lib/view'
 import type { WorldData } from '../world'
+import type { Box } from '../gen/types'
 import { WorldLayer } from './WorldLayer'
 import { endFlight, preloadTiles, startFlight } from './tiles'
 import { PinNode } from './PinNode'
 import { countRender } from './renders'
+import { nearestPin } from './taps'
 import { bindPane, frames, place, toWorld, useSettledZoom, viewport, type Limits } from './viewport'
 
 // Centre a world point in the part of the map the hero does not cover.
-const mapSize = { w: 1440, h: 900, collapsed: false } // kept current by MapView
+const mapSize = { w: 1440, h: 900, collapsed: false, phone: false } // kept current by MapView
 const bounds = { current: { x: 0, y: 0, w: 1, h: 1 } as WorldData['bounds'] }
-const scene = { world: null as WorldData | null, scheme: 'light' as Scheme }
-const FLY_MS = 700
-const limits = (): Limits => ({ w: mapSize.w, h: mapSize.h, min: minZoom(mapSize.w, mapSize.h, bounds.current), max: 2.5, extent: (z) => panExtent(bounds.current, mapSize.w, z, mapSize.collapsed) })
+const scene = { world: null as WorldData | null, scheme: 'light' as Scheme, moved: false /* by hand, or on a phone by a flight: from then on it is not framed again */ }
+const FLY_MS = 700, MAX_ZOOM = 2.5
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
+const extent = (zoom: number) => panExtent(bounds.current, mapSize.w, zoom, mapSize.collapsed, mapSize.phone)
+const limits = (): Limits => ({ w: mapSize.w, h: mapSize.h, min: minZoom(mapSize.w, mapSize.h, bounds.current), max: MAX_ZOOM, extent })
 const targetOf = (x: number, y: number, zoom: number) => {
-  const { w, h } = mapSize, left = heroInset(w, mapSize.collapsed)
-  return clampViewport({ zoom, x: left + (w - left) / 2 - x * zoom, y: h / 2 - y * zoom }, panExtent(bounds.current, w, zoom, mapSize.collapsed), w, h)
+  const { w, h } = mapSize, left = heroInset(w, mapSize.collapsed, mapSize.phone)
+  return clampViewport({ zoom, x: left + (w - left) / 2 - x * zoom, y: h / 2 - y * zoom }, extent(zoom), w, h)
 }
 // Fetch and decode the destination's tiles ahead of a fly-to (the sidebar rows call this on hover and focus).
 export function preloadFly(x: number, y: number, zoom: number) {
   if (scene.world) preloadTiles(scene.world, scene.scheme, targetOf(x, y, zoom), mapSize)
 }
-export function flyTo(x: number, y: number, zoom: number) {
-  preloadFly(x, y, zoom)
-  startFlight(FLY_MS)
-  viewport.animateTo(targetOf(x, y, zoom), FLY_MS).then((arrived) => arrived && endFlight())
+export const flyTo = (x: number, y: number, zoom: number) => fly(targetOf(x, y, zoom))
+function fly(to: Viewport, time = FLY_MS) {
+  const ms = calm() ? 0 : time
+  scene.moved ||= mapSize.phone
+  if (scene.world) preloadTiles(scene.world, scene.scheme, to, mapSize)
+  startFlight(ms)
+  viewport.animateTo(to, ms).then((arrived) => arrived && endFlight())
 }
-// The zoom buttons: one step around the middle of the map (what d3-zoom's scaleBy did).
-export function zoomBy(factor: number) {
-  const v = viewport.current(), c: [number, number] = [mapSize.w / 2, mapSize.h / 2]
+// Phones: bring a pin into the part of the screen the open sheet leaves free. Without `zoom` the map moves only when it has to.
+export function showPin(pin: [number, number], free: Box, zoom?: number) {
+  const { x, y, w, h } = bounds.current, now = viewport.current()
+  const v = reveal(now, pin, free, mapSize, [[x, y], [x + w, y + h]], MAX_ZOOM, zoom)
+  const to = clampViewport(v, extent(v.zoom), mapSize.w, mapSize.h)
+  if (Math.hypot(to.x - now.x, to.y - now.y) > 1 || to.zoom !== now.zoom) fly(to, zoom ? FLY_MS : 320)
+}
+// The zoom buttons and taps: one step around a point, the middle of the map for the buttons (what d3-zoom's scaleBy did).
+export function zoomBy(factor: number, at: [number, number] = [mapSize.w / 2, mapSize.h / 2]) {
+  const v = viewport.current()
   endFlight()
-  viewport.animateTo(place(v.zoom * factor, c, toWorld(v, c), limits()), 200)
+  viewport.animateTo(place(v.zoom * factor, at, toWorld(v, at), limits()), calm() ? 0 : 200)
 }
 
-export function MapView({ world, scheme, size, collapsed, onSelect }: { world: WorldData; scheme: Scheme; size: { w: number; h: number }; collapsed: boolean; onSelect: (id: string | null) => void }) {
+export function MapView({ world, scheme, size, collapsed, phone, onSelect }: { world: WorldData; scheme: Scheme; size: { w: number; h: number }; collapsed: boolean; phone: boolean; onSelect: (id: string | null) => void }) {
   countRender()
   const pins = useMemo(() => world.estates.flatMap((e) => Object.entries(e.pins).map(([id, p]) => (
     <div key={id} className="pinbox" data-pin={id} tabIndex={0} style={{ transform: `translate(${p[0] - 17}px, ${p[1] - 17}px)` }}>
@@ -42,14 +56,14 @@ export function MapView({ world, scheme, size, collapsed, onSelect }: { world: W
     </div>
   ))), [world])
   // Until the user moves the map, keep it framed when the window resizes or estates are planted.
-  mapSize.w = size.w; mapSize.h = size.h
+  mapSize.w = size.w; mapSize.h = size.h; mapSize.phone = phone
   const was = useRef(collapsed)
   mapSize.collapsed = collapsed
   bounds.current = world.bounds
   scene.world = world; scene.scheme = scheme
-  const moved = useRef(false)
+  const framed = useRef(size)
   const glide = useRef({ to: { x: 0, y: 0, zoom: 1 }, until: 0 })
-  useState(() => viewport.set(initialViewport(size.w, size.h, world, collapsed))) // framed before the first render, so no tile is mounted for another view
+  useState(() => { scene.moved = false; viewport.set(initialViewport(size.w, size.h, world, collapsed, phone)) }) // framed before the first render, so no tile is mounted for another view
   const zoom = useSettledZoom()
   const pane = useRef<HTMLDivElement>(null), vp = useRef<HTMLDivElement>(null)
   const select = useRef(onSelect)
@@ -59,17 +73,28 @@ export function MapView({ world, scheme, size, collapsed, onSelect }: { world: W
     const apply = (v: { x: number; y: number; zoom: number }) => { vp.current!.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.zoom})` }
     apply(viewport.get())
     const off = frames.onFrame(apply) // the canvas draws in the same frame
-    const unbind = bindPane(pane.current!, viewport, limits, { start: () => { moved.current = true; endFlight() }, end: endFlight, click: (pin) => select.current(pin) }) // the user took over mid-flight: show tiles for where it is now
+    const unbind = bindPane(pane.current!, viewport, limits, {
+      start: () => { scene.moved = true; endFlight() }, end: endFlight, click: (pin) => select.current(pin), zoom: zoomBy,
+      hit: (p) => nearestPin(scene.world!.estates.flatMap((e) => Object.entries(e.pins)), viewport.current(), p),
+    }) // the user took over mid-flight: show tiles for where it is now
     return () => { off(); unbind() }
   }, [])
   useEffect(() => {
-    if (!moved.current) viewport.set(initialViewport(size.w, size.h, world, mapSize.collapsed))
-  }, [size.w, size.h, world])
+    const old = framed.current
+    framed.current = size
+    if (!scene.moved) return viewport.set(initialViewport(size.w, size.h, world, mapSize.collapsed, phone))
+    if (!phone || (old.w === size.w && old.h === size.h)) return
+    viewport.stop() // turned: the same place stays in the middle
+    endFlight()
+    const v = recentre(viewport.current(), old, size), zoom = Math.max(v.zoom, limits().min), c: [number, number] = [size.w / 2, size.h / 2]
+    viewport.set(place(zoom, c, toWorld(v, c), limits()))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [size.w, size.h, world, phone])
   // Pull the map along with the sliding panel: same curve as the CSS slide, no refit, no zoom change.
   useEffect(() => {
     if (was.current === collapsed) return
     was.current = collapsed
-    const ms = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 320
+    const ms = calm() ? 0 : 320
     const base = performance.now() < glide.current.until ? glide.current.to : viewport.current() // mid-glide: start from where it was heading, so a double toggle cannot drift
     const to = clampViewport({ ...base, x: base.x + PULL * heroInset(size.w) * (collapsed ? -1 : 1) }, panExtent(world.bounds, size.w, base.zoom, collapsed), size.w, size.h) // the new state's extent: one movement, no snap
     if (Math.abs(to.x - base.x) < 8) return

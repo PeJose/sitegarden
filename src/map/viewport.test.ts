@@ -58,6 +58,20 @@ test('click vs drag', () => {
   p = mk(); p.down(1, [10, 10]); p.move(1, [30, 10]); p.up(1); p.down(1, [10, 10]); assert.equal(p.up(1), true) // the next press starts clean
 })
 
+test('taps: fingers may roll 10 px, and the last press says how many tapped', () => {
+  const v = { x: -500, y: -400, zoom: 1 }, p = new Pointers(() => v, () => lim)
+  p.down(1, [10, 10]); p.move(1, [18, 10], 10); assert.equal(p.up(1), true); assert.equal(p.tapped, 1)
+  p.down(1, [10, 10]); p.down(2, [90, 10]); p.move(2, [95, 10], 10); p.up(1); assert.equal(p.up(2), false); assert.equal(p.tapped, 2)
+  p.down(1, [10, 10]); p.down(2, [90, 10]); p.move(2, [130, 10], 10); p.up(1); p.up(2); assert.equal(p.tapped, 0)
+})
+
+test('a second finger after a drag that the edge stopped does not make the zoom jump', () => {
+  const cur = { v: { x: -500, y: -400, zoom: 1 } as Viewport }, p = new Pointers(() => cur.v, () => lim)
+  p.down(1, [100, 100]); cur.v = p.move(1, [900, 500])!
+  p.down(2, [700, 500])
+  near(p.move(2, [700, 500])!.zoom, 1)
+})
+
 test('flight: ends are exact, a pure zoom is geometric, a long hop zooms out on the way', () => {
   const a: Viewport = { x: 0, y: 0, zoom: 1 }
   const f = flight(a, { x: -1500, y: -900, zoom: 4 }, W, H) // same centre
