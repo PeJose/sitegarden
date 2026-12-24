@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createECDH } from 'node:crypto'
+import { createDecipheriv, createECDH, hkdfSync, type ECDH } from 'node:crypto'
 import dns from 'node:dns'
 import fs from 'node:fs'
 import http from 'node:http'
@@ -7,9 +7,11 @@ import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { after, test } from 'node:test'
+import { createAlerts } from './alerts'
 import { openDb } from './core/db'
 import { createHttp } from './core/http'
 import { sink } from './core/log'
+import { createScheduler } from './core/scheduler'
 import { createSecrets } from './core/secrets'
 import { generateVapid } from './core/webpush'
 import { createPush, deviceLabel, endpointIssue, MAX_DEVICES, PROJECT, WAITS, type Message } from './push'
@@ -38,7 +40,14 @@ after(() => { service.closeAllConnections(); service.close() })
 const deviceKeys = () => { const e = createECDH('prime256v1'); e.generateKeys(); return { p256dh: e.getPublicKey('base64url'), auth: Buffer.alloc(16, 1).toString('base64url') } }
 const perms = { id: 'push', permissions: { network: ['*'], secrets: [], actions: [] } }
 const to = (addr: string) => ((_h: string, _o: unknown, cb: (...a: unknown[]) => void) => cb(null, [{ address: addr, family: 4 }])) as unknown as typeof dns.lookup
-const START = 1_800_000_000_000
+const START = 1_800_000_000_000, MIN = 60_000
+function decrypt(m: Buffer, device: ECDH, auth: Buffer) {
+  const salt = m.subarray(0, 16), from = m.subarray(21, 86), data = m.subarray(86), derive = (ikm: Uint8Array, salt: Uint8Array, info: string | Buffer, n: number) => Buffer.from(hkdfSync('sha256', ikm, salt, info, n))
+  const ikm = derive(device.computeSecret(from), auth, Buffer.concat([Buffer.from('WebPush: info\0'), device.getPublicKey(), from]), 32)
+  const d = createDecipheriv('aes-128-gcm', derive(ikm, salt, 'Content-Encoding: aes128gcm\0', 16), derive(ikm, salt, 'Content-Encoding: nonce\0', 12))
+  d.setAuthTag(data.subarray(-16))
+  return Buffer.concat([d.update(data.subarray(0, -16)), d.final()]).subarray(0, -1).toString()
+}
 // The real guarded client; https://push.example is sent to the service above, which speaks plain HTTP.
 function setup(env: Record<string, string> = {}, o: { file?: string; allowed?: (u: string) => boolean; subject?: string } = {}) {
   hits.length = answers.length = 0; peak = 0
@@ -152,13 +161,114 @@ test('a newer message about the same node replaces one that is waiting, and foll
   assert.equal(new Set(hits.map((h) => h.headers.topic)).size, 1)
 })
 
-test('at most three requests at once', async () => {
+test('three requests run at once, no more and no less', async () => {
   const t = setup()
   for (let i = 0; i < 9; i++) t.add(`d${i}`)
+  let answer!: () => void
+  const held = new Promise<void>((r) => { answer = r })
+  answers.push(...Array.from({ length: 9 }, () => ({ status: 201, after: held })))
+  t.push.send(msg('1'))
+  await t.c.advance(0)
+  for (let i = 0; i < 200 && hits.length < 3; i++) await new Promise((r) => setTimeout(r, 5))
+  await new Promise((r) => setTimeout(r, 50))
+  assert.equal(hits.length, 3)
+  answer()
+  await t.settle()
+  assert.deepEqual([hits.length, peak], [9, 3])
+})
+
+test('stop() ends the waiting, the running and the queued', async () => {
+  const t = setup()
+  for (let i = 0; i < 5; i++) t.add(`d${i}`)
+  let answer!: () => void
+  const held = new Promise<void>((r) => { answer = r })
+  answers.push(...Array.from({ length: 3 }, () => ({ status: 503, after: held })))
+  t.push.send(msg('1'))
+  await t.c.advance(0)
+  for (let i = 0; i < 200 && hits.length < 3; i++) await new Promise((r) => setTimeout(r, 5))
+  t.push.stop()
+  answer()
+  await t.settle(); await t.settle(60 * 60_000)
+  assert.equal(hits.length, 3)
+})
+
+test('a message that takes the place of others drops them, waiting, queued or being sent', async () => {
+  const t = setup()
+  for (const id of ['a', 'b', 'c', 'd']) t.add(id)
+  answers.push({ status: 503 }, { status: 503 }, { status: 503 }, { status: 503 })
+  t.push.send(msg('a is down'))
+  await t.settle()
+  t.push.send(msg('4 nodes are down', { tag: 'group:1', close: ['node:a'] }))
+  await t.settle(); await t.settle(60 * 60_000)
+  assert.equal(hits.length, 8)
+  let answer!: () => void
+  const held = new Promise<void>((r) => { answer = r })
+  answers.push(...Array.from({ length: 3 }, () => ({ status: 503, after: held }))) // three are being sent, the fourth is queued
+  t.push.send(msg('a is down'))
+  await t.c.advance(0)
+  for (let i = 0; i < 200 && hits.length < 11; i++) await new Promise((r) => setTimeout(r, 5))
+  t.push.send(msg('5 nodes are down', { tag: 'group:2', close: ['node:a'] }))
+  answer()
+  await t.settle(); await t.settle(60 * 60_000)
+  assert.equal(hits.length, 15)
+})
+
+test('a user who loses access while a message waits does not get it', async () => {
+  const may = new Set(['owner']), t = setup({}, { allowed: (u) => may.has(u) })
+  t.add('one')
+  answers.push({ status: 503 })
   t.push.send(msg('1'))
   await t.settle()
-  assert.equal(hits.length, 9)
-  assert.ok(peak <= 3, String(peak))
+  may.clear()
+  await t.settle(60 * 60_000)
+  assert.equal(hits.length, 1)
+})
+
+// Eight sites checked every five minutes, one phone. `phone` holds what is on its screen, by tag.
+function outage(seed: number) {
+  const t = setup(), device = createECDH('prime256v1'), auth = Buffer.alloc(16, 3)
+  device.generateKeys()
+  const net = { online: true, sites: true }, held = new Map<string, Message>(), phone = new Map<string, Message>()
+  const show = (m: Message) => { phone.set(m.tag, m); m.close?.forEach((x) => phone.delete(x)) }
+  const push = createPush({
+    db: t.db, secrets: t.secrets, now: t.c.now, timers: t.c.timers,
+    request: async (_, init) => {
+      if (!net.online) throw new Error('fetch failed')
+      const m = JSON.parse(decrypt(init.body as Buffer, device, auth)) as Message, topic = init.headers!.Topic
+      held.delete(topic); held.set(topic, m)
+      return { status: 201, headers: new Headers() }
+    },
+  })
+  push.subscribe(null, 'phone', { endpoint: 'https://push.example/x', keys: { p256dh: device.getPublicKey('base64url'), auth: auth.toString('base64url') } })
+  let x = seed * 7919, emit: ReturnType<typeof createAlerts>['on'] = () => {}
+  const random = () => (x = (x * 48271) % 2147483647) / 2147483647
+  const s = createScheduler({ db: t.db, emit: (type, data) => emit({ type, data }), random, timers: t.c.timers }), alerts = createAlerts({ db: t.db, push, scheduler: s, now: t.c.now, timers: t.c.timers }), nodes = Array.from({ length: 8 }, (_, i) => ({ id: `n${i}`, type: 'site' }))
+  emit = alerts.on
+  s.set(nodes, [{ id: 'c', every: '5m', run: () => ({ status: net.online && net.sites ? 'ok' : 'down' }) }])
+  alerts.keep(nodes.map((n) => n.id))
+  const receive = () => { held.forEach(show); held.clear() }
+  return { t, net, phone, receive, left: () => [...phone.values()].map((m) => m.title).filter((title) => title.endsWith('down')) }
+}
+
+test('no "is down" stays on the phone after an outage of the server\'s connection, or one that ended while the phone was off', async () => {
+  for (let seed = 1; seed <= 15; seed++) {
+    const server = outage(seed)
+    await server.t.c.advance(20 * MIN)
+    server.net.online = false
+    for (let i = 0; i < 3 + seed % 10; i++) { await server.t.c.advance(MIN); server.receive() }
+    server.net.online = true
+    for (let i = 0; i < 90; i++) { await server.t.c.advance(MIN); server.receive() }
+    assert.deepEqual([seed, server.left()], [seed, []])
+    const off = outage(seed)
+    await off.t.c.advance(20 * MIN)
+    off.net.sites = false
+    await off.t.c.advance((10 + seed % 10) * MIN)
+    off.net.sites = true
+    await off.t.c.advance(90 * MIN)
+    off.receive()
+    assert.deepEqual([seed, off.left()], [seed, []])
+    assert.ok(off.phone.size)
+  }
 })
 
 test('a redirect, a private address and a name that resolves to one are refused, and not tried again', async () => {

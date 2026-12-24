@@ -2,9 +2,9 @@
 export interface PushInfo { key: string | null; devices: { id: number; label: string; created: number; last_ok: number | null }[] }
 export type Obstacle = 'insecure' | 'install' | 'old' | 'unsupported' | 'blocked'
 
-const ON = 'sitegarden-push' // set while notifications are wanted here: a subscription the browser dropped is then made again
-const wanted = () => { try { return localStorage.getItem(ON) === 'on' } catch { return false } }
-const want = (on: boolean) => { try { if (on) localStorage.setItem(ON, 'on'); else localStorage.removeItem(ON) } catch { /* private mode */ } }
+const ON = 'sitegarden-push' // this device's id, while notifications are wanted here: a subscription the browser dropped is then made again
+export const lastId = () => { try { return Number(localStorage.getItem(ON)) || null } catch { return null } }
+const want = (id: number | null) => { try { if (id) localStorage.setItem(ON, String(id)); else localStorage.removeItem(ON) } catch { /* private mode */ } }
 
 // Why notifications cannot be turned on here, if so. iOS has them only in an app on the home screen, and says "unsupported" in the browser.
 export function obstacle(): Obstacle | null {
@@ -29,21 +29,25 @@ async function subscription(key: string) {
   return { sub: await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }), replaces: old?.endpoint }
 }
 
-// Tells the server about the subscription this browser has, in case the server lost it or the browser changed it. Gives the device's id, null when notifications are off.
-async function report(info?: PushInfo): Promise<number | null> {
+// Tells the server about the subscription this browser has, in case the server lost it or the browser changed it. Gives the device's id, null when notifications are off, 'unsure' when they were on and the server did not answer.
+async function report(info?: PushInfo): Promise<number | null | 'unsure'> {
   if (obstacle() || Notification.permission !== 'granted') return null
-  if (!wanted() && !await (await worker()).pushManager.getSubscription()) return null
-  const { key } = info ?? await loadInfo()
-  if (!key) return null
-  const { sub, replaces } = await subscription(key), res = await post('/api/push', { ...sub.toJSON(), replaces, sync: true })
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  const r = await res.json() as { id: number } | { removed: true }
-  if ('id' in r) { want(true); return r.id }
-  want(false) // removed from another device
-  await sub.unsubscribe()
-  return null
+  let on = lastId() !== null
+  try {
+    on ||= !!await (await worker()).pushManager.getSubscription()
+    if (!on) return null
+    const { key } = info ?? await loadInfo()
+    if (!key) return null
+    const { sub, replaces } = await subscription(key), res = await post('/api/push', { ...sub.toJSON(), replaces, sync: true })
+    if (!res.ok) return 'unsure'
+    const r = await res.json() as { id: number } | { removed: true }
+    if ('id' in r) { want(r.id); return r.id }
+    want(null) // removed from another device
+    await sub.unsubscribe()
+    return null
+  } catch { return on ? 'unsure' : null }
 }
-let running: Promise<number | null> | undefined // the app's start and Settings may ask at the same time
+let running: ReturnType<typeof report> | undefined // the app's start and Settings may ask at the same time
 export const syncPush = (info?: PushInfo) => running ??= report(info).finally(() => { running = undefined })
 
 // From a tap only: browsers ignore, or punish, a question nobody asked for. `key` is known by then, as iOS forgets the tap while something loads.
@@ -52,14 +56,14 @@ export async function turnOn(key: string): Promise<{ id: number } | { error: 'di
   if (permission !== 'granted') return { error: permission === 'denied' ? 'blocked' : 'dismissed' }
   try {
     const { sub, replaces } = await subscription(key), res = await post('/api/push', { ...sub.toJSON(), replaces })
-    if (res.ok) { want(true); return res.json() }
+    if (res.ok) { const r = await res.json() as { id: number }; want(r.id); return r }
     await sub.unsubscribe()
     return { error: res.status === 409 ? 'full' : 'failed' }
   } catch { return { error: 'failed' } }
 }
 export const removeDevice = async (id: number) => { const r = await fetch(`/api/push/${id}`, { method: 'DELETE' }); return r.ok || r.status === 404 }
 export async function turnOff(id: number) {
-  want(false)
+  want(null)
   const told = await removeDevice(id).catch(() => false)
   const gone = await (await (await worker()).pushManager.getSubscription())?.unsubscribe() // even when the server did not hear of it: the push service will tell it
   return told || !!gone

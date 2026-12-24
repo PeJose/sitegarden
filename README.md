@@ -155,7 +155,7 @@ Add the map to the home screen: in Android Chrome, menu, "Add to Home screen", "
 Settings has a NOTIFICATIONS section that tells this device when something goes down and when it is back up. Turn it on once per device and press "Send a test". It needs HTTPS and a signed-in user; an iPhone needs iOS 16.4 and the app on the home screen first. The server needs outgoing HTTPS to the push service of the browser (Google, Apple, Mozilla or Microsoft).
 
 - "Down" is sent when a check fails twice in a row; the second run comes 30 seconds after the first. `alert_after` counts before that. "Back up" is sent when no check of the node fails any more. Slow, paused and unknown are never sent, nor is a new node that never worked.
-- Five or more outages within five minutes are one notification. When the server itself is offline, messages are tried again for about 13 minutes.
+- Five or more outages within five minutes are one notification. When the server itself is offline, messages are tried again for about 13 minutes; a restart in that time drops the ones still waiting, but not the "back up" of an outage that goes on.
 - The server makes its own keys and keeps them in its database. To bring your own, set the secrets `SITEGARDEN_VAPID_PUBLIC_KEY` and `SITEGARDEN_VAPID_PRIVATE_KEY` (or their `_FILE` forms; `npx web-push generate-vapid-keys` prints a pair). With new keys, each device subscribes again the next time the app is opened on it.
 - Signing out does not turn notifications off; use the switch, or remove the device from another one. A login taken out of `auth.users` gets nothing more.
 

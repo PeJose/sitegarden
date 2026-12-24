@@ -83,12 +83,17 @@ self.addEventListener('fetch', (e) => {
 
 // Notifications, sent by server/push.ts. Every push shows one, whatever is in it: browsers take the permission away from a worker that stays silent.
 const read = (e) => { try { return e.data.json() ?? {} } catch { return {} } }
-self.addEventListener('push', (e) => {
-  const { title = 'sitegarden', body = 'Something changed. Open the map to see it.', tag, node, close = [], quiet } = read(e)
-  const show = (more) => self.registration.showNotification(title, { body, icon: '/icon-192.png', badge: '/badge-96.png', data: { node }, ...more })
-  e.waitUntil(show(tag ? { tag, renotify: !quiet } : {}).catch(() => show()) // a newer status of a node replaces the older one, with a sound
-    .then(() => self.registration.getNotifications()).then((all) => all.forEach((n) => { if (close.includes(n.tag)) n.close() })).catch(() => {}))
-})
+const shown = () => self.registration.getNotifications().catch(() => [])
+self.addEventListener('push', (e) => e.waitUntil((async () => {
+  let m = read(e)
+  // Push services keep no order. A message older than one on the screen that took its place shows that one again, in silence.
+  const newer = m.tag && (await shown()).find((n) => n.data?.at > m.at && (n.tag === m.tag || n.data.close?.includes(m.tag)))
+  if (newer) m = { ...newer.data, title: newer.title, body: newer.body, tag: newer.tag, quiet: true }
+  const { title = 'sitegarden', body = 'Something changed. Open the map to see it.', tag, node, close = [], quiet, at } = m
+  const show = (more) => self.registration.showNotification(title, { body, icon: '/icon-192.png', badge: '/badge-96.png', data: { node, close, at }, ...more })
+  await show(tag ? { tag, renotify: !quiet } : {}).catch(() => show()) // a newer status of a node replaces the older one, with a sound
+  for (const n of await shown()) if (close.includes(n.tag) && !(n.data?.at > at)) n.close()
+})()))
 self.addEventListener('notificationclick', (e) => {
   e.notification.close()
   const node = e.notification.data?.node
