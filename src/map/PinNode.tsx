@@ -26,7 +26,7 @@ function chipText(status: Status, host: string): { text: string; color: string }
 
 function PinNodeInner({ id, data: slot }: { id: string; data: { chip: Estate['chips'][string]; pin: [number, number] } }) { // slot: the chip box reserved by the generator, world coords
   const def = nodeById(id)
-  const status = useEngine((s) => s.nodes[id]?.status)
+  const status = useEngine((s) => s.nodes[id]?.status), live = useEngine((s) => s.link === 'live')
   if (!def || !status) return null
   const c = colorOf(status)
   const shape = shapeOf(status)
@@ -35,7 +35,7 @@ function PinNodeInner({ id, data: slot }: { id: string; data: { chip: Estate['ch
   const stroke = shape === 'diamond' ? '#fff' : c
   const iconD = shape === 'diamond' && def.type === 'site' ? 'M-7 1l7-6 7 6v6h-14z' : icon.d
   return (
-    <div className="pin" role="img" aria-label={`${def.name}: ${status}`}>
+    <div className="pin" role="img" aria-label={`${def.name}: ${live || status === 'unknown' ? '' : 'last seen '}${status}`}>
       {/* ring drawn once at its final size; only the wrapper's transform and opacity animate (compositor-only). The outer div carries the pin scale so the animation keyframes stay static */}
       {shape === 'diamond' && <div className="pulse-wrap" aria-hidden="true"><div className="pulse"><svg width="78" height="78" viewBox="-39 -39 78 78"><circle r="38" fill="none" stroke={COLOR.down} strokeWidth="2" /></svg></div></div>}
       <svg width="34" height="34" viewBox="-17 -17 34 34" overflow="visible" aria-hidden="true">

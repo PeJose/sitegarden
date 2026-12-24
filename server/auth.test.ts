@@ -21,6 +21,8 @@ const app = new Hono<{ Variables: { user?: string } }>()
 app.use(a.mw)
 app.route('/', a.routes)
 for (const p of ['/api/x', '/a/x', '/page', '/api/health', '/assets/x.js', '/favicon.svg']) app.get(p, (c) => c.json({ user: c.get('user') ?? null }))
+const PWA = ['/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/icon-maskable-512.png', '/apple-touch-icon.png']
+for (const p of [...PWA, '/sw.js', '/icon-1.png', '/manifest.webmanifest/x']) app.get(p, (c) => c.json({ user: c.get('user') ?? null }))
 const get = (p: string, headers: Record<string, string> = {}) => app.request(`http://sg.example${p}`, { headers })
 const user = async (r: Response) => (await r.json() as { user: string | null }).user
 const login = (password: string, headers: Record<string, string> = {}, url = 'https://sg.example/login') => app.request(url, { method: 'POST', body: new URLSearchParams({ password }), headers })
@@ -80,6 +82,14 @@ test('open routes need no user; everything else does', async () => {
   reset({ enabled: true, mode: 'tailscale', users: ['owner@example.com'] })
   for (const p of ['/api/health', '/assets/x.js', '/favicon.svg']) assert.equal((await get(p)).status, 200, p)
   for (const p of ['/api/x', '/a/x', '/page']) assert.equal((await get(p)).status, 401, p)
+})
+
+test('the manifest and its icons are open in both modes, by their exact paths', async () => {
+  for (const [mode, closed] of [['tailscale', 401], ['password', 302]] as const) {
+    reset({ enabled: true, mode, users: ['owner@example.com'] })
+    for (const p of PWA) assert.equal((await get(p)).status, 200, p)
+    for (const p of ['/sw.js', '/icon-1.png', '/manifest.webmanifest/x', '/']) assert.equal((await get(p)).status, closed, p)
+  }
 })
 
 test('password login: wrong password is 401 on the form, the right one starts a cookie session of which only a hash is stored', async () => {

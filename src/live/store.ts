@@ -1,19 +1,22 @@
 import { useSyncExternalStore } from 'react'
 import { edges, nodeById, nodes } from '../mock/data'
-import type { EngineState, NodeState } from '../mock/types'
+import type { EngineState, Link, NodeState } from '../mock/types'
 
 export const still = typeof location !== 'undefined' && new URLSearchParams(location.search).has('still') // screenshots: snapshot only, no events
 export interface Snapshot { lastEventId: number; demo: boolean; nodes: Record<string, Omit<NodeState, 'lastChecked' | 'since'> & { lastChecked: number | null; since: number | null }> }
+export interface Reading { snap: Snapshot | null; link: Link; at: number; from: number } // `at`: when the server gave this answer; `from`: how many events had arrived when it was asked
 
 // Every status comes from the server: /api/status once, then the SSE events. The demo overlay (`working`) is the only thing the client adds.
 class Live {
-  private state: EngineState = { nodes: {}, edges: {}, flows: {}, demo: false, updatedAt: Date.now() }
+  private state: EngineState = { link: 'live', seen: 0, nodes: {}, edges: {}, flows: {}, demo: false, updatedAt: Date.now() }
   private server: Record<string, NodeState> = {}
   private working = new Set<string>()
   private lastId = 0
-  private early: [string, Parameters<Live['apply']>[1], number][] | null = [] // events that beat the first snapshot; replayed by id
+  private recent: Parameters<Live['apply']>[] = [] // the newest events, for a snapshot that was on its way when they came
+  private count = 0 // events so far, the last of them in `recent`
+  private base = 0 // the event id of the loaded snapshot
   private loads = 0
-  private retry: ReturnType<typeof setTimeout> | undefined
+  private syncing: Promise<boolean> | null = null
   private subs = new Set<() => void>()
   say?: (m: string) => void // the toast; set by the fun view (shortcut: the plain view shows none, when it gets a toast)
 
@@ -21,41 +24,45 @@ class Live {
   subscribe = (fn: () => void) => (this.subs.add(fn), () => void this.subs.delete(fn))
 
   // Nodes the server does not know (config changed before the reload) render as unknown.
-  load(snap: Snapshot | null) {
+  // With no snapshot the statuses stay as they were. Events that came while the snapshot was asked for are applied on top; it skips those it already has.
+  load({ snap, link, at, from }: Reading) {
     const now = Date.now()
     this.loads++
-    clearTimeout(this.retry)
-    this.lastId = snap?.lastEventId ?? 0
+    if (snap) this.lastId = this.base = snap.lastEventId
     this.server = Object.fromEntries(nodes.map((n) => {
       const s = snap?.nodes[n.id]
+      if (!snap && this.server[n.id]) return [n.id, this.server[n.id]]
       return [n.id, s ? { ...s, lastChecked: s.lastChecked ?? 0, since: s.since ?? now } : { status: 'unknown', lastChecked: 0, since: now, responseMs: null, history: [], checks: [] }]
     }))
-    const early = this.early
-    this.early = null
-    this.set({ demo: snap?.demo ?? false, edges: Object.fromEntries(edges.map((e) => [e.id, this.state.edges[e.id] ?? { lastResult: 'ok' as const }])) })
-    early?.forEach((x) => this.apply(...x))
-    if (!snap) this.reload(1000)
+    this.set({ link, seen: snap ? at : this.state.seen, demo: link === 'live' && !!snap?.demo, edges: Object.fromEntries(edges.map((e) => [e.id, this.state.edges[e.id] ?? { lastResult: 'ok' as const }])) })
+    if (snap && from < this.count) this.recent.slice(from - this.count).forEach((x) => this.update(...x))
   }
-  // No snapshot (the server is starting): the map is drawn without statuses and asks again until it gets one. Any other load takes over.
-  private reload(wait: number) {
-    this.retry = setTimeout(async () => {
-      const turn = this.loads
-      this.early = [] // events that come meanwhile are applied on top of the answer
-      const snap = await this.snapshot()
-      if (turn !== this.loads) return
-      if (snap) return this.load(snap)
-      const early = this.early
-      this.early = null
-      early.forEach((x) => this.apply(...x))
-      this.reload(Math.min(wait * 2, 15_000))
-    }, wait)
+  // The service worker answers with the saved statuses when the server does not, and says when they were saved; `fresh` takes only the server's word.
+  snapshot = async (fresh = false): Promise<Reading> => {
+    const from = this.count
+    try {
+      const r = await fetch('/api/status', { cache: fresh ? 'no-store' : 'default', signal: AbortSignal.timeout(fresh ? 10_000 : 30_000) })
+      if (!r.ok) return { snap: null, link: r.status === 401 || r.status === 403 ? 'signedout' : 'offline', at: 0, from }
+      const saved = Number(r.headers.get('X-Saved-At'))
+      return { snap: await r.json(), link: saved ? 'offline' : 'live', at: saved || Date.now(), from }
+    } catch { return { snap: null, link: 'offline', at: 0, from } }
   }
-  snapshot = async (): Promise<Snapshot | null> => {
-    try { const r = await fetch('/api/status', { signal: AbortSignal.timeout(10_000) }); return r.ok ? await r.json() : null } catch { return null }
-  }
+  // Asks the server again and settles whether the statuses are current: 'live' only ever comes with the nodes of the same answer. Without an answer they stay as they were, marked as old.
+  resync = (): Promise<boolean> => (this.syncing ??= (async () => {
+    const loads = this.loads, r = await this.snapshot(true)
+    if (!this.loads) this.set({ link: r.link }) // no map yet, so no statuses either
+    else if (!r.snap) this.set({ link: r.link, demo: false })
+    else if (loads === this.loads || this.state.link !== 'live' || this.base < r.snap.lastEventId) this.load(r) // else a new map brought a newer answer meanwhile
+    return r.link === 'live'
+  })().finally(() => { this.syncing = null }))
 
   apply(type: string, e: { node: string; status: NodeState['status']; ms?: number; check?: string; detail?: string; since?: number }, id: number) {
-    if (this.early) return void this.early.push([type, e, id])
+    this.count++
+    this.recent.push([type, e, id])
+    if (this.recent.length > 1000) this.recent.splice(0, 500)
+    this.update(type, e, id)
+  }
+  private update(...[type, e, id]: Parameters<Live['apply']>) {
     const cur = this.server[e.node]
     if (still || !cur || id <= this.lastId) return
     if (id > this.lastId) this.lastId = id
@@ -68,7 +75,7 @@ class Live {
       next = { ...cur, lastChecked: now, responseMs: ok ? e.ms ?? cur.responseMs : null, history: hist, checks: cur.checks.some((x) => x.id === c.id) ? cur.checks.map((x) => (x.id === c.id ? c : x)) : [...cur.checks, c] }
     } else return
     this.server = { ...this.server, [e.node]: next }
-    this.set({})
+    this.set(this.state.link === 'live' ? { seen: now } : {}) // one event does not make the rest current
   }
 
   // Results arrive over SSE; no optimistic change. `queued` 0 means no check matched.

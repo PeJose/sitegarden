@@ -145,6 +145,10 @@ export TS_AUTHKEY=tskey-auth-...   # a Tailscale auth key
 docker compose up -d               # pulls the published image; --build builds it here instead
 ```
 
+### On your phone
+
+Add the map to the home screen: in Android Chrome, menu, "Add to Home screen", "Install"; in iOS Safari, Share, "Add to Home Screen". It needs HTTPS, which `tailscale serve` provides. With no network it opens the last map, marked as offline. That copy stays in the browser until you clear the site's data, also after the session ends.
+
 ### Updating
 
 **From Settings.** Install the updater once, in the sitegarden folder on the server (needs systemd):
@@ -192,6 +196,7 @@ pnpm lint       # oxlint
 pnpm build      # type-check and production build
 pnpm sg schema  # regenerate schema.json after adding a plugin
 pnpm perf       # performance measurements, see perf/README.md
+pnpm icons      # app icons in public/ from favicon.svg
 pnpm phone      # map gestures on a real Android phone over adb, see perf/README.md
 ```
 

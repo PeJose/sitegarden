@@ -207,7 +207,7 @@ Why: the first real-phone test (Android Chrome over Tailscale, 2026-11-25) showe
 
 1. Phone designs in the design artifact: map, node details as a bottom sheet, lists, settings, status strip (2 d)
 2. Mobile layout and touch pass: hero vs map stacking, bottom sheet, 44 px touch targets, double-tap and two-finger gestures, safe areas, landscape (2 d)
-3. PWA: web manifest, PNG and maskable icons (192/512, apple-touch-icon), install to home screen, offline last map through the existing service worker (1 d)
+3. PWA: web manifest, PNG and maskable icons (192/512, apple-touch-icon), install to home screen, offline last map through the existing service worker (1 d). Done in 1.3.0, still to be checked on real phones
 4. Web Push: VAPID keys as secrets, push subscriptions per device in SQLite, a `push` notifier for down and recovered from the check results, per-device toggle in settings (M5 adds expiry reminders and rules on top); iOS needs the installed PWA (16.4+) (2.5 d). Cheap on the server: one small outbound HTTPS request per notification to the browser's push service, no open connections, so a 1 GB / 1 CPU box is plenty
 5. Real-device test lane: an `adb` + Chrome DevTools Protocol script for an Android phone (pan, pinch, zoom-out; frame p95, frames with blank tiles, renders per gesture) with budgets, run before every map change is called done (1.5 d)
 6. Zoom stutter: pinch and button zoom still drop frames on the phone (0.11.3, OnePlus 10T); pan is fine. First candidate is the `gesture-zero-work` OpenSpec change (labels baked into the tiles, no Preact render during a gesture), measured with the item 5 lane (1.5 d)

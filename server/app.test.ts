@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { test } from 'node:test'
+import { mock, test } from 'node:test'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-app-'))
 process.env.SITEGARDEN_DATA = dir // before store.ts and config.ts load
@@ -28,6 +28,7 @@ fs.mkdirSync(path.join(dir, 'web/assets'), { recursive: true })
 fs.writeFileSync(path.join(dir, 'web/index.html'), '<title>app</title>')
 fs.writeFileSync(path.join(dir, 'web/assets/app-1a2b.js'), 'console.log(1)')
 fs.writeFileSync(path.join(dir, 'web/favicon.svg'), '<svg/>')
+for (const f of ['manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png']) fs.copyFileSync(path.join(root, 'public', f), path.join(dir, 'web', f))
 fs.writeFileSync(process.env.SITEGARDEN_CONFIG, base)
 const { app, scheduler } = await import('./app')
 const { bootstrap, db, host } = await import('./config')
@@ -215,6 +216,18 @@ test('serves the built app: assets cached for good, the page revalidated, deep l
   assert.equal((await app.request('/', { method: 'POST' })).status, 404)
 })
 
+test('the manifest has its own type, and every icon it names is a PNG of the size it says', async () => {
+  const r = await app.request('/manifest.webmanifest'), m = await r.json() as { id: string; start_url: string; scope: string; display: string; icons: { src: string; sizes: string; purpose?: string }[] }
+  assert.deepEqual([r.status, r.headers.get('content-type'), r.headers.get('cache-control')], [200, 'application/manifest+json', 'no-cache'])
+  assert.deepEqual([m.id, m.start_url, m.scope, m.display], ['/', '/', '/', 'standalone'])
+  assert.deepEqual(m.icons.map((i) => [i.sizes, i.purpose ?? 'any']), [['192x192', 'any'], ['512x512', 'any'], ['512x512', 'maskable']])
+  for (const { src, sizes } of [...m.icons, { src: '/apple-touch-icon.png', sizes: '180x180' }]) {
+    const icon = await app.request(src), png = Buffer.from(await icon.arrayBuffer())
+    assert.deepEqual([icon.headers.get('content-type'), `${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`], ['image/png', sizes], src)
+    if (/maskable|apple/.test(src)) assert.equal(png[25], 2, `${src} has no alpha channel`)
+  }
+})
+
 test('health answers with the version and no auth', async () => {
   const [s, h] = await json(app.request('/api/health'))
   assert.deepEqual([s, h.ok, h.version], [200, true, JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version])
@@ -253,8 +266,12 @@ test('/api/config lists the loaded plugins next to the extensions', async () => 
   assert.deepEqual(await json(app.request('/api/config')), [200, { extensions: {}, plugins: ['essentials'] }])
 })
 
-// The status only counts checks the config runs; these two never fire during the test.
-const runs = () => scheduler.set([{ id: 'a', type: 'repo' }, { id: 'b', type: 'site' }], ['http', 'other'].map((id) => ({ id, every: '1d', run: () => ({ status: 'ok' as const }) })))
+// The status only counts checks the config runs; these two never fire during the test: the timers are not armed (a first check would come within 5 s).
+const runs = () => {
+  const timers = mock.method(globalThis, 'setTimeout', () => ({ unref() {} }))
+  scheduler.set([{ id: 'a', type: 'repo' }, { id: 'b', type: 'site' }], ['http', 'other'].map((id) => ({ id, every: '1d', run: () => ({ status: 'ok' as const }) })))
+  timers.mock.restore()
+}
 
 test('status: worst of the checks, history oldest first with 0 for failures, since from the trailing run, responseMs from the newest timed result', async () => {
   runs()

@@ -1,9 +1,10 @@
 import { useSyncExternalStore } from 'react'
 import type { Estate, Pt, World } from './gen/types'
 import { setConfig } from './mock/data'
-import { live } from './live/store'
+import { live, still } from './live/store'
 import { start } from './live/demo'
 import { configReady } from './ext/registry'
+import { backoff } from './lib/backoff'
 
 export interface TileIndex { size: number; x0: number; y0: number; cols: number; rows: number; names: Record<'light' | 'night', (string | null)[][]> } // names[theme][zoom level][row * cols + col]
 export type WorldData = World & { id: string; tiles: TileIndex; previews: Partial<Record<'light' | 'night', string>>; textures: Record<'light' | 'night', string[]> }
@@ -18,14 +19,18 @@ export const useWorld = () => useSyncExternalStore((f) => (subs.add(f), () => vo
 
 // The server renders everything: a release is a tiny manifest naming immutable files (world JSON, config, tiles, previews).
 // One load at a time: releases announced meanwhile are covered by a single further load.
-let loading: Promise<void> | null = null, again = false
+let loading: Promise<void> | null = null, more = false, missed = false // missed: the last load failed, so the map may be older than the server's
 function loadRelease(): Promise<void> {
-  if (loading) { again = true; return loading }
-  return (loading = (async () => { do { again = false; await fetchRelease() } while (again) })().finally(() => { loading = null }))
+  if (loading) { more = true; return loading }
+  return (loading = (async () => { do { more = false; await fetchRelease() } while (more); missed = false })().catch(() => { missed = true; again.later() }).finally(() => { loading = null }))
 }
+// Every request ends: one that hangs would hold back all later loads.
+const file = (name: string) => fetch(`/a/${name}`, { signal: AbortSignal.timeout(60_000) }).then((x) => x.json())
 async function fetchRelease() {
-  const res = await fetch('/api/release')
-  if (!res.ok) return // nothing rendered yet; the event stream announces the first release
+  const fresh = !!world // a page that opens may show the saved map and statuses; an open one takes only the server's
+  const res = await fetch('/api/release', { signal: AbortSignal.timeout(fresh ? 10_000 : 30_000), cache: fresh ? 'no-store' : 'default' })
+  if (res.status === 503) return // nothing rendered yet; the event stream announces the first release
+  if (!res.ok) throw new Error(`release: ${res.status}`)
   const r: Release = await res.json()
   if (r.id === world?.id) { // same map, more tiles rendered since
     if (r.rev === rev) return
@@ -34,22 +39,77 @@ async function fetchRelease() {
     subs.forEach((f) => f())
     return
   }
-  rev = r.rev
-  const [cfg, w, snap] = await Promise.all([fetch(`/a/${r.config}`).then((x) => x.json()), fetch(`/a/${r.world}`).then((x) => x.json()), live.snapshot(), configReady])
+  const [cfg, w, now] = await Promise.all([file(r.config), file(r.world), live.snapshot(fresh), configReady()])
   performance.mark('world-json')
   // one synchronous burst, so React renders config, statuses and world together
   setConfig(cfg)
-  live.load(snap)
+  rev = r.rev
+  live.load(now)
   start()
   world = { ...w, id: r.id, tiles: r.tiles, previews: r.previews, textures: r.textures }
   subs.forEach((f) => f())
   waiting.forEach((x) => { if (x.ok(r)) { waiting.delete(x); x.done() } })
+  if (now.link !== 'live') { if (now.snap) void sync(); else again.later() } // the saved statuses, or none: the server is starting or away
 }
 
-let events: EventSource | undefined
+// The connection. EventSource reconnects by itself after a network error, but gives up on an HTTP error (a proxy whose server restarts, an ended session),
+// waits forever when nothing answers (a phone that wakes with the VPN off), and a phone may freeze it for hours. So when a stream is not open after BLIP_MS the
+// statuses have to prove themselves, and until they are current and the stream is open, `again` asks for them and replaces a stream that is closed or older than STUCK_MS.
+const BLIP_MS = 5000, STUCK_MS = 15_000, AWAY_MS = 60_000
+let events: EventSource | undefined, opened = false, connectedAt = 0, hiddenAt = 0
+let blip: ReturnType<typeof setTimeout> | undefined
+const isOpen = () => events?.readyState === EventSource.OPEN
+const again = backoff(() => {
+  if (document.hidden) return // becoming visible makes up for it
+  if (events?.readyState === EventSource.CLOSED || (!isOpen() && Date.now() - connectedAt > STUCK_MS)) connect()
+  void sync()
+})
+async function sync() {
+  const was = live.getState().link
+  if (still && was === 'live') return
+  const ok = await live.resync()
+  if (ok && isOpen() && !missed) again.reset()
+  else again.later()
+  if (!ok) return
+  if (!world || missed) void loadRelease()
+  if (!world) return
+  if (was === 'live') return
+  start()
+  world = { ...world } // tiles that could not be loaded meanwhile are asked for again
+  subs.forEach((f) => f())
+}
+// After a break in the connection the statuses are read again, even when the browser repaired it by itself.
+const watch = () => { blip ??= setTimeout(() => { blip = undefined; if (live.getState().link === 'live') void sync() }, BLIP_MS) }
+function connect() {
+  clearTimeout(blip); blip = undefined
+  events?.close()
+  const es = (events = new EventSource('/api/events'))
+  connectedAt = Date.now()
+  watch()
+  es.addEventListener('release', () => void loadRelease())
+  for (const t of ['node.status', 'check.result']) es.addEventListener(t, (m) => live.apply(t, JSON.parse((m as MessageEvent).data), +(m as MessageEvent).lastEventId))
+  es.onopen = () => {
+    clearTimeout(blip); blip = undefined
+    if (opened || live.getState().link !== 'live') void sync()
+    opened = true
+  }
+  es.onerror = () => {
+    if (live.getState().link !== 'live') again.later()
+    else if (es.readyState === EventSource.CLOSED) void sync() // an answer, so what is wrong can be known at once
+    else watch()
+  }
+}
+const startOver = () => { again.reset(); connect(); void sync() }
 export async function loadWorld() {
-  if (!events) { events = new EventSource('/api/events'); events.addEventListener('release', () => void loadRelease())
-    for (const t of ['node.status', 'check.result']) events.addEventListener(t, (m) => live.apply(t, JSON.parse((m as MessageEvent).data), +(m as MessageEvent).lastEventId)) }
+  if (!events) {
+    connect()
+    addEventListener('online', startOver)
+    addEventListener('offline', startOver) // the old stream can look open for long, and a last answer may still get through: a new one has to open
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) hiddenAt = Date.now()
+      else if (Date.now() - hiddenAt > AWAY_MS || !isOpen() || missed || live.getState().link !== 'live') startOver()
+    })
+  }
   await loadRelease()
 }
 

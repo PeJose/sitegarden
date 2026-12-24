@@ -43,7 +43,11 @@ export interface NodeState {
   checks: CheckState[]
 }
 
+export type Link = 'live' | 'offline' | 'signedout' // whether the statuses are current, and if not, why
+
 export interface EngineState {
+  link: Link
+  seen: number // when the server was last heard, 0 = never
   nodes: Record<string, NodeState>
   edges: Record<string, { lastResult: 'ok' | 'failed' | null }>
   flows: Record<string, 'deploy' | 'webhook'> // edge id -> flow in flight
