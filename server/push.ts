@@ -36,7 +36,8 @@ export function endpointIssue(v: unknown): string | null {
 }
 
 // What the device gets. Too long, it loses tags to close (the last ones matter least), then text, but it is never dropped.
-export function payload({ urgent: _, ttl: __, ...m }: Message & { at?: number }): string {
+export function payload(msg: Message & { at?: number }): string {
+  const m = { ...msg, urgent: undefined, ttl: undefined } // these are headers
   for (;;) {
     const s = JSON.stringify(m)
     if (Buffer.byteLength(s) <= MAX_TEXT) return s
