@@ -136,6 +136,16 @@ Checks hit URLs from your own config, but a guard still matters: plugins and imp
 - Opt-in per check: `allow_private: true` for internal services or tailnet nodes.
 - The same guard wraps SSL-expiry checks, RDAP lookups and every plugin's `ctx.http`.
 
+### Phone notifications
+
+What leaves the server: for each notification, one HTTPS request to the push service of the browser (Google, Apple, Mozilla or Microsoft). The text is encrypted for the device (RFC 8291), so the service cannot read it. It does see the server's IP address, the device's subscription, the time, the size, the urgency, a hash that is the same for all messages about one node, and the VAPID subject, which is the project's URL unless `SITEGARDEN_VAPID_SUBJECT` is set.
+
+- **The text is made for a lock screen:** node id, project and the reason, after secret redaction, with addresses cut down to the host name and anything that looks like a token removed.
+- **Endpoints come from clients, and the server sends to them.** They must be `https://` on the default port of a host name, not an IP address, at most 2048 characters. Requests go through the guarded client above, so a name that resolves to an internal address is refused on every send, and redirects are not followed at all. At most 20 devices per user and 100 in total.
+- **An endpoint is a capability.** It is never logged or returned by the API; the log names the device by number, browser and push host. A removed device leaves only a SHA-256 of its endpoint.
+- **Devices belong to people.** Bearer tokens, `SITEGARDEN_API_TOKEN` included, get 403 on `/api/push`. A user sees and removes only their own devices, and a login that is no longer allowed is no longer told anything.
+- **The VAPID private key** is generated into `sitegarden.db`, or comes from a secret. It is redacted like other secrets. Whoever has a copy of the database can send notifications to its devices: treat backups accordingly.
+
 ### Actions
 
 Confirm dialog, CSRF token, rate limit, audit log (who, when, what, result). `SITEGARDEN_READ_ONLY=1` disables every action.

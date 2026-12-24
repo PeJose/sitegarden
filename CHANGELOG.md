@@ -3,6 +3,17 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.4.0] - 2026-12-24
+
+### Added
+- Notifications on your phone: Settings has a switch per device that tells it when something goes down and when it is back up. "Down" is sent after a second failure in a row, and five or more outages within five minutes are one notification. A tap opens the map at that node. See "Notifications" in the README; an iPhone needs the app on the home screen first.
+- Settings lists the devices that get notifications, can remove one, and sends a test.
+- The server makes the keys it needs by itself. The secrets `SITEGARDEN_VAPID_PUBLIC_KEY` and `SITEGARDEN_VAPID_PRIVATE_KEY` override them.
+
+### Changed
+- While a device gets notifications, a check that fails runs once more after 30 seconds.
+- Settings says at once that you need to sign in when the session has ended, instead of trying again first.
+
 ## [1.3.0] - 2026-12-24
 
 ### Added

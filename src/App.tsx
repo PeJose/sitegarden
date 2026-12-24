@@ -7,6 +7,7 @@ import { pinAt, useWorld, type WorldData } from './world'
 import { MapView, flyTo } from './map/MapView'
 import { viewport } from './map/viewport'
 import { heroInset } from './lib/view'
+import { onAsk } from './select'
 import { Hero } from './ui/Hero'
 import { StatusStrip } from './ui/StatusStrip'
 import { CommandBar } from './ui/CommandBar'
@@ -93,6 +94,14 @@ function Fun({ scheme, style, toggleScheme, setStyle, world, current }: ReturnTy
     const [x, y] = pinAt(id)
     flyTo(x, y, 1.4)
   }
+  const askedRef = useRef(pickFromPanel)
+  askedRef.current = (id) => {
+    if (!nodeById(id)) return
+    setMenu(false)
+    if (location.pathname === '/settings') closeSettings()
+    pickFromPanel(id)
+  }
+  useEffect(() => onAsk((id) => askedRef.current(id)), [])
 
   return (
     <div className={`app${collapsed ? ' collapsed' : ''}${current ? '' : ' stale'}`} ref={app} style={{ '--inset': `${heroInset(size?.w ?? 1440, collapsed)}px` } as CSSProperties}>

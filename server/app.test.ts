@@ -31,7 +31,7 @@ fs.writeFileSync(path.join(dir, 'web/favicon.svg'), '<svg/>')
 for (const f of ['manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'badge-96.png', 'apple-touch-icon.png']) fs.copyFileSync(path.join(root, 'public', f), path.join(dir, 'web', f))
 fs.writeFileSync(process.env.SITEGARDEN_CONFIG, base)
 const { app, scheduler } = await import('./app')
-const { bootstrap, db, host } = await import('./config')
+const { bootstrap, bus, db, host } = await import('./config')
 const { SDK_VERSION } = await import('./core/sdk')
 const { listenIssue, start } = await import('./app')
 bootstrap()
@@ -422,6 +422,16 @@ test('/api/push with auth on: a signed-in user sees and removes only their own d
     assert.equal(push.any(), false) // no longer allowed in: no longer told
   } finally { db.storeRev(db.latestRev(), base, 'test') }
   for (const d of push.devices(null)) push.remove(null, d.id)
+})
+
+test('results on the event bus reach the alerts, and what was sent is stored', async () => {
+  const [, { id }] = await json(post('/api/push', subscription('https://push.invalid/x'))), down = () => bus.emit('check.result', { node: 'b', check: 'http', status: 'down' })
+  down()
+  bus.emit('node.status', { node: 'b', status: 'down', from: 'ok', since: Date.now() })
+  assert.equal(db.alert('b')?.state, 'pending')
+  down()
+  assert.equal(db.alert('b')?.state, 'sent')
+  push.remove(null, id); db.removeAlert('b')
 })
 
 test('a test that cannot be delivered says so, and the log does not name the endpoint', async () => {
