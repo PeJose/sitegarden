@@ -28,15 +28,15 @@ export default definePlugin({
       every: '2m', // more often while one runs
       nodeTypes: ['repo'],
       serial: 'github',
-      when: (n) => !!pinOf(n),
+      when: (n) => deploys.follow(n),
       words: { degraded: 'Deploy failed', unknown: NO_NEWS },
       run: (n, { asked }) => deploys.check(n, asked),
-      details: deploys.details,
+      details: (n, { token }) => deploys.details(n, token),
     })
-    ctx.registerAction({ id: 'deploy', check: 'deploy', run: (n, _input, by) => deploys.start(n, by) })
-    ctx.registerAction({ id: 'rerun', check: 'deploy', run: (n, { run }, by) => deploys.rerun(n, run, by) })
-    ctx.registerAction({ id: 'cancel', check: 'deploy', run: (n, { run }) => deploys.cancel(n, run) })
-    ctx.registerAction({ id: 'deploy-options', person: true, run: (n) => deploys.options(n) })
+    ctx.registerAction({ id: 'deploy', check: 'deploy', run: (n, { expect }, by) => deploys.start(n, by, expect) })
+    ctx.registerAction({ id: 'rerun', check: 'deploy', run: (n, { run, expect }, by) => deploys.rerun(n, run, by, expect) })
+    ctx.registerAction({ id: 'cancel', check: 'deploy', run: (n, { run, expect }) => deploys.cancel(n, run, expect) })
+    ctx.registerAction({ id: 'deploy-options', person: true, looks: true, run: (n) => deploys.options(n) })
     ctx.registerAction({ id: 'deploy-setup', person: true, check: 'deploy', run: (n, { choice }) => deploys.setUp(n, choice) })
   },
 })

@@ -414,3 +414,26 @@ test('a node that fails while a deploy to it runs is not told about, unless it s
   await t.c.advance(2 * MIN)
   assert.deepEqual(t.titles(), ['b is down', 'a is down'])
 })
+
+test('deploys that follow each other hide an outage for a quarter of an hour, no longer; neither does a clock that was set back', async () => {
+  const t = setup()
+  t.start(['a'])
+  await t.c.advance(10 * MIN)
+  t.env.held.add('a') // one deploy after the other, without a gap
+  t.res.a = 'down'
+  await t.c.advance(14 * MIN)
+  assert.deepEqual(t.titles(), [])
+  await t.c.advance(8 * MIN)
+  assert.deepEqual(t.titles(), ['a is down'])
+
+  const back = setup()
+  back.start(['a'])
+  await back.c.advance(10 * MIN)
+  back.env.held.add('a')
+  back.res.a = 'down'
+  await back.c.advance(6 * MIN)
+  assert.equal(back.db.alert('a')?.state, 'pending')
+  back.db.setAlert({ ...back.db.alert('a')!, at: back.c.now() + 24 * 60 * MIN }) // as if the clock had been a day ahead
+  await back.c.advance(3 * MIN)
+  assert.deepEqual(back.titles(), ['a is down'])
+})

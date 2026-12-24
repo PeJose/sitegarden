@@ -395,6 +395,19 @@ test('slow or hung GitHub never holds up the other checks, also while deploys ru
   }
 })
 
+test('both checks share one line, and a failed deploy is left to the deploy check only on the branch it watches', async () => {
+  for (const [ref, status] of [['main', 'ok'], ['dev', 'degraded']]) {
+    const text = `world: { seed: s }\ngroups: [{ id: g, label: G }]\nnodes:\n  - { id: r, type: repo, group: g, repo: acme/r, deploy: { kind: workflow_dispatch, workflow: deploy.yml, ref: ${ref} } }\n`
+    const w = await world(['./plugins/essentials', './plugins/github'], `line-${ref}.db`, text), of = { workflow_id: 2, name: 'Deploy', path: DEPLOY.path }
+    w.gh.repos['acme/r'] = repo({ workflows: [DEPLOY], runs: [run(11, { ...of, ...FAIL }), run(10, { ...of, head_branch: 'dev' })] })
+    w.gh.limit = w.gh.left = 5000
+    assert.deepEqual(w.host.checks().map((c) => c.serial), ['github', 'github'])
+    await w.c.advance(10 * MIN)
+    assert.equal(w.db.snapshots().find((x) => x.check_id === 'github')?.status, status, ref)
+    w.s.stop()
+  }
+})
+
 test('a restarted server knows how many repos it has before it asks about the first one', async () => {
   const text = `world: { seed: s }\ngroups: [{ id: g, label: G }]\nnodes:\n${Array.from({ length: 20 }, (_, i) => `  - { id: r${i}, type: repo, group: g, repo: acme/r${i} }\n`).join('')}`
   const start = async (file: string, at: number) => { const w = await world(['./plugins/essentials', './plugins/github'], file, text, 0, false, at); for (let i = 0; i < 20; i++) w.gh.repos[`acme/r${i}`] = repo(); return w }

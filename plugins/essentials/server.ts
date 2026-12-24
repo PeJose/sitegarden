@@ -17,7 +17,7 @@ export default definePlugin({
       deploy: z.strictObject({
         kind: z.literal('workflow_dispatch').default('workflow_dispatch'),
         workflow: z.string().regex(/^[\w.-]{1,100}\.ya?ml$/, 'must be the file name of a workflow, like deploy.yml'),
-        ref: z.string().max(200).regex(/^(?![-/.])(?!.*(?:\.\.|\/\/|@\{))[^\s~^:?*[\\\p{Cc}\p{Cf}]+$/u, 'must be the name of a branch'),
+        ref: z.string().max(200).regex(/^(?!refs\/)/, 'must be the short name of the branch: main, not refs/heads/main').regex(/^(?![-/.])(?!.*(?:\.\.|\/\/|@\{))[^\s~^:?*[\\\p{Cc}\p{Cf}]+$/u, 'must be the name of a branch'),
       }).optional().describe('The GitHub workflow that deploys this repo, started from the map'),
     })
     ctx.registerShorthand({

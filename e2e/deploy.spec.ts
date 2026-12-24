@@ -91,6 +91,28 @@ test.describe('on a desktop, by keyboard', () => {
   })
 })
 
+test('the workflow is changed while the question is open: it keeps its words, nothing is started, and the new target is shown', async ({ page }) => {
+  const apply = async (change: (yaml: string) => string) => {
+    const { rev, yaml } = await (await page.request.get('/api/state')).json(), next = change(yaml), { planId } = await (await page.request.post('/api/plan', { data: { yaml: next, baseRev: rev } })).json()
+    expect((await page.request.post('/api/apply', { data: { yaml: next, baseRev: rev, planId, render: 'server' } })).status()).toBe(200)
+  }
+  const { deploy } = await show(page, REPO), ask = deploy.getByRole('alertdialog'), before = (await writes()).length
+  await deploy.getByRole('button', { name: 'Deploy…' }).tap()
+  await expect(ask).toContainText('on branch main of acme/fernhill?')
+  await apply((y) => y.replace('ref: main', 'ref: experimental'))
+  await page.waitForTimeout(5000)
+  await expect(ask).toContainText('on branch main of acme/fernhill?')
+  await ask.getByRole('button', { name: 'Start the deploy' }).tap()
+  await expect(deploy.getByRole('alert')).toContainText('The workflow was changed, look again: it is now deploy.yml on experimental of acme/fernhill.')
+  await shot(page, 'changed-390')
+  await expect(ask).toHaveCount(0)
+  await expect(deploy).toContainText('deploy.yml on experimental')
+  await deploy.getByRole('button', { name: 'Deploy…' }).tap()
+  await expect(ask).toContainText('on branch experimental of acme/fernhill?')
+  expect((await writes()).length).toBe(before)
+  await apply((y) => y.replace('ref: experimental', 'ref: main'))
+})
+
 test('a failed deploy is shown plainly and its failed jobs run again; an answer that got lost is said so and not sent again', async ({ page }) => {
   test.setTimeout(180_000)
   await github({ run: { id: 1001, status: 'completed', conclusion: 'failure', updated_at: new Date().toISOString() }, write: 'lost' })

@@ -134,7 +134,7 @@ test('ctx.secret says whether a listed secret has a value, never the value, and 
 
 test('an action needs its name in permissions.actions, is found by it, and goes with its plugin', async () => {
   const run = async () => ({ ok: true as const, say: 'x' }), started: unknown[] = []
-  const h = createHost({ baseDir, flows: { start: (f) => void started.push(f.id), finish() {} }, importModule: async () => ({ default: { id: 'base', register: (ctx) => { ctx.registerAction({ id: 'deploy', run }) } } }) })
+  const h = createHost({ baseDir, flows: { start: (f) => void started.push(f.id), finish() {}, open: () => [] }, importModule: async () => ({ default: { id: 'base', register: (ctx) => { ctx.registerAction({ id: 'deploy', run }) } } }) })
   await h.load(['./base'])
   assert.match(status(h).base!, /may not register action "deploy"/)
   assert.equal(h.action('deploy'), undefined)

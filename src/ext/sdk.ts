@@ -31,7 +31,7 @@ export const useEdges = (): { from: string; to: string; type: string }[] => edge
 export const useMode = (): { demo: boolean; readOnly: boolean } => { const demo = useEngine((s) => s.demo), readOnly = useEngine((s) => s.readOnly); return { demo, readOnly } }
 
 // Asks the server for one of a plugin's actions, once: it is never sent again by itself. `say` is a sentence to show; `lost`: whether it worked is not known.
-export async function act<T = unknown>(action: string, body: { node: string; run?: number; choice?: string | null }): Promise<{ ok: boolean; lost: boolean; say: string; data?: T }> {
+export async function act<T = unknown>(action: string, body: { node: string; run?: number; choice?: string | null; expect?: Record<string, string> }): Promise<{ ok: boolean; lost: boolean; say: string; data?: T }> {
   try {
     const r = await fetch(`/api/actions/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(90_000) })
     const j = await r.json().catch(() => null) as { say?: string; error?: string; lost?: boolean; data?: T } | null

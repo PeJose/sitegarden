@@ -3,7 +3,7 @@ import { useLoad } from '../lib/load'
 import { LoadFailed } from './LoadFailed'
 
 type State = 'requested' | 'updating' | 'done' | 'rolledback' | 'nopull' | 'failed'
-interface UpdateInfo { enabled: boolean; current: string; latest: string | null; checkedAt: number | null; failed: boolean; available: boolean; auto: boolean; agent: boolean; last: { state: State; version: string } | null }
+interface UpdateInfo { enabled: boolean; current: string; latest: string | null; checkedAt: number | null; failed: boolean; available: boolean; auto: boolean; agent: boolean; readOnly?: boolean; last: { state: State; version: string } | null }
 
 const POLL_MS = 3000, PAUSE_MS = 30_000 // the server asks no sooner either
 const PAST: Partial<Record<State, (version: string) => string>> = {
@@ -78,6 +78,7 @@ export function Updates() {
       {agent || busy
         ? <label className="switch"><input type="checkbox" checked={info.auto} onChange={(e) => act('PUT', { auto: e.currentTarget.checked })} />Update automatically, except to a new major version</label>
         : <p className="muted note">To update from here, install the updater once on the server, in the sitegarden folder: <code>sudo ./deploy/update.sh install</code></p>}
+      {info.readOnly && <p className="muted note">Read-only mode is on, so {info.auto && agent ? 'automatic updates are paused and ' : ''}nothing can be updated from here.</p>}
     </div>
   )
 }

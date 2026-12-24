@@ -22,7 +22,7 @@ test('started and finished are told once, along every deploy edge', () => {
   flows.start({ ...F, id: 'run:2', t0: 0 })
   assert.equal(flows.active()[0].t0, 1000)
   c.t += 16 * 60_000
-  assert.equal(flows.arriving('s'), false) // an outage is not kept quiet for longer
+  assert.deepEqual([flows.arriving('s'), flows.open('r')], [true, ['run:2']]) // how long an outage is kept quiet is up to alerts.ts
 })
 
 test('without an edge it is only at its node; a restart goes on with it; it ends when nobody follows it any more', () => {
@@ -33,8 +33,14 @@ test('without an edge it is only at its node; a restart goes on with it; it ends
   assert.deepEqual(b.flows.active().map((f) => f.id), ['run:1'])
   b.flows.start(F)
   assert.deepEqual(b.events, [])
-  b.flows.keep(new Set(['deploy@r']))
+  assert.deepEqual([...b.flows.keep(new Set(['deploy@r']))], ['deploy@r'])
   assert.deepEqual(b.events, [])
   b.flows.keep(new Set(['github@r']))
   assert.deepEqual((b.events as [string, any][]).map(([t, d]) => [t, d.result]), [['flow.finished', 'unknown']])
+})
+
+test('a check that has just left the config starts nothing', () => {
+  const db = openDb(':memory:'), flows = createFlows({ db, emit: () => assert.fail(), edges: () => EDGES, followed: (k) => k !== 'deploy@r' })
+  flows.start(F)
+  assert.deepEqual(flows.active(), [])
 })

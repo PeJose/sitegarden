@@ -6,7 +6,7 @@ import { LoadFailed } from './LoadFailed'
 interface Entry { id: number; at: number; who: string; action: string; target: string; result: 'asked' | 'done' | 'refused' | 'failed' | 'unknown'; detail: string | null; times: number }
 const FEW = 8
 const WHAT: Record<string, string> = {
-  deploy: 'Deploy', rerun: 'Run failed jobs again', cancel: 'Cancel a deploy', 'deploy-options': 'Look up workflows', 'deploy-setup': 'Choose the deploy workflow', 'token.create': 'Create an API token', 'token.revoke': 'Revoke an API token',
+  deploy: 'Deploy', rerun: 'Run failed jobs again', cancel: 'Cancel a deploy', 'deploy-setup': 'Choose the deploy workflow', 'token.create': 'Create an API token', 'token.revoke': 'Revoke an API token',
   update: 'Update', 'update.auto': 'Automatic updates', 'config.apply': 'Change the config', plugin: 'Plugin', 'estate.plant': 'Plant an estate', 'estate.remove': 'Remove an estate',
 }
 const RESULT = { asked: 'no result noted', done: 'done', refused: 'refused', failed: 'failed', unknown: 'result not known' }

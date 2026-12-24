@@ -6,17 +6,18 @@ import { createGithub } from './client'
 import { createDeploys, pinOf, readDeploys, startable } from './deploy'
 import { fakeGithub, repo, run, type FakeRepo } from './fake'
 
-const SEC = 1000, MIN = 60 * SEC, HOUR = 60 * MIN, T0 = Date.parse('2027-01-10T12:00:00Z')
+const SEC = 1000, MIN = 60 * SEC, HOUR = 60 * MIN, DAY = 24 * HOUR, T0 = Date.parse('2027-01-10T12:00:00Z')
 const DEPLOY = { workflow_id: 2, name: 'Deploy', path: '.github/workflows/deploy.yml' }, FLOWS = [{ id: 1, name: 'Tests', path: '.github/workflows/tests.yml', state: 'active' }, { id: 2, name: 'Deploy', path: '.github/workflows/deploy.yml', state: 'active' }]
 const old = (o = {}) => run(20, { ...DEPLOY, ...o }), NODE = { id: 'n', type: 'repo', repo: 'acme/fernhill', deploy: { kind: 'workflow_dispatch', workflow: 'deploy.yml', ref: 'main' } }
+const SHOWN = { repo: 'acme/fernhill', workflow: 'deploy.yml', ref: 'main' }, DEV = { ...NODE, deploy: { ...NODE.deploy, ref: 'dev' } }
 function setup(o: Partial<FakeRepo> = {}, tokens: Partial<Record<string, SecretState>> = {}) {
   let t = T0
   const now = () => t, gh = fakeGithub({ 'acme/fernhill': repo({ workflows: FLOWS, runs: [old()], ...o }), 'acme/other': repo({ workflows: FLOWS, runs: [run(77, { ...DEPLOY, status: 'in_progress', conclusion: null })] }) }, now)
   gh.limit = gh.left = 5000
-  const kv = new Map<string, string>(), flows: unknown[][] = [], secret = (n: string) => tokens[n] ?? 'set' as SecretState, disk = { full: false }
+  const kv = new Map<string, string>(), flows: unknown[][] = [], open = new Set<string>(), secret = (n: string) => tokens[n] ?? 'set' as SecretState, disk = { full: false }
   const make = () => {
     const ctx = {
-      http: gh.http, secret, flows: { start: (f: FlowStart) => void flows.push(['start', f.id, f.t0]), finish: (id: string, _n: string, r: FlowResult) => void flows.push(['finish', id, r]) },
+      http: gh.http, secret, flows: { start: (f: FlowStart) => { if (!open.has(f.id)) { open.add(f.id); flows.push(['start', f.id, f.t0]) } }, finish: (id: string, _n: string, r: FlowResult) => { if (open.delete(id)) flows.push(['finish', id, r]) }, open: () => [...open] },
       store: { cache: { get: () => undefined, set() {} }, kv: { get: (k: string) => (kv.has(k) ? JSON.parse(kv.get(k)!) : undefined), set: (k: string, v: unknown) => { if (disk.full) throw new Error('disk full'); kv.set(k, JSON.stringify(v)) }, delete: (k: string) => void kv.delete(k) } },
     }
     return createDeploys(ctx, createGithub(ctx, now).shared, now)
@@ -24,9 +25,9 @@ function setup(o: Partial<FakeRepo> = {}, tokens: Partial<Record<string, SecretS
   let d = make()
   const writes = () => gh.log.filter((l) => l.method)
   return {
-    gh, kv, flows, disk, writes, r: gh.repos['acme/fernhill'], restart: () => { d = make() }, get d() { return d },
-    pass: async (ms: number, step = 15 * SEC) => { for (let left = ms; left > 0; left -= step) { t += Math.min(step, left); await d.check(NODE, false) } },
-    look: () => d.check(NODE, true), start: (by = 'wren') => d.start(NODE, by), details: () => d.details(NODE),
+    gh, kv, flows, open, disk, writes, clock: (ms: number) => { t += ms }, r: gh.repos['acme/fernhill'], restart: () => { d = make() }, get d() { return d },
+    pass: async (ms: number, step = 15 * SEC, n: typeof NODE = NODE) => { for (let left = ms; left > 0; left -= step) { t += Math.min(step, left); await d.check(n, false) } },
+    look: () => d.check(NODE, true), start: (by = 'wren') => d.start(NODE, by, SHOWN), details: () => d.details(NODE),
     end: (id: number, conclusion = 'success') => Object.assign(gh.repos['acme/fernhill'].runs.find((x) => x.id === id), { status: 'completed', conclusion, updated_at: new Date(t).toISOString() }),
   }
 }
@@ -177,21 +178,21 @@ test('when the runs cannot be read first, nothing is sent', async () => {
 test('without a write token, or a pin, nothing is asked at all', async () => {
   for (const state of ['missing', 'unreadable'] as const) {
     const s = setup({}, { GITHUB_DEPLOY: state })
-    for (const r of [await s.start(), await s.d.rerun(NODE, 20, 'w'), await s.d.cancel(NODE, 20)]) assert.ok(!r.ok && r.why === 'refused' && /GITHUB_DEPLOY/.test(r.say))
+    for (const r of [await s.start(), await s.d.rerun(NODE, 20, 'w', SHOWN), await s.d.cancel(NODE, 20, SHOWN)]) assert.ok(!r.ok && r.why === 'refused' && /GITHUB_DEPLOY/.test(r.say))
     assert.match(s.details().why!, /GITHUB_DEPLOY/)
     assert.deepEqual(s.gh.log, [])
   }
   const s = setup()
-  for (const n of [{ ...NODE, deploy: undefined }, { ...NODE, mock: {} }, { ...NODE, repo: 'a/..' }]) for (const r of [await s.d.start(n, 'w'), await s.d.rerun(n, 20, 'w'), await s.d.cancel(n, 20)]) assert.ok(!r.ok && r.why === 'refused')
+  for (const n of [{ ...NODE, deploy: undefined }, { ...NODE, mock: {} }, { ...NODE, repo: 'a/..' }]) for (const r of [await s.d.start(n, 'w', SHOWN), await s.d.rerun(n, 20, 'w', SHOWN), await s.d.cancel(n, 20, SHOWN)]) assert.ok(!r.ok && r.why === 'refused')
   assert.deepEqual(s.gh.log, [])
 })
 
 test('forged run ids: another repo, another workflow, another branch, a fork, an old or a finished run', async () => {
   const s = setup({ runs: [run(60, { ...DEPLOY, conclusion: 'failure' }), run(59, { status: 'in_progress', conclusion: null }), run(58, { ...DEPLOY, head_branch: 'dev', status: 'in_progress', conclusion: null }), run(57, { ...DEPLOY, head_repository: { id: 9 }, status: 'in_progress', conclusion: null }), run(56, { ...DEPLOY, event: 'pull_request', status: 'in_progress', conclusion: null }), old({ conclusion: 'failure' })] })
   await s.look()
-  for (const id of [77, 59, 58, 57, 56, 999, undefined]) for (const r of [await s.d.cancel(NODE, id), await s.d.rerun(NODE, id, 'w')]) assert.ok(!r.ok && r.why === 'refused', String(id))
-  assert.ok(!(await s.d.cancel(NODE, 60)).ok) // over
-  const r = await s.d.rerun(NODE, 20, 'w')
+  for (const id of [77, 59, 58, 57, 56, 999, undefined]) for (const r of [await s.d.cancel(NODE, id, SHOWN), await s.d.rerun(NODE, id, 'w', SHOWN)]) assert.ok(!r.ok && r.why === 'refused', String(id))
+  assert.ok(!(await s.d.cancel(NODE, 60, SHOWN)).ok) // over
+  const r = await s.d.rerun(NODE, 20, 'w', SHOWN)
   assert.ok(!r.ok && /newer deploy/.test(r.say))
   assert.equal(s.writes().length, 0)
 })
@@ -199,7 +200,7 @@ test('forged run ids: another repo, another workflow, another branch, a fork, an
 test('re-run: only the newest failed deploy, once, followed as a new attempt; lost and undone ones too', async () => {
   const s = setup({ runs: [old({ conclusion: 'failure' })] })
   assert.deepEqual(await s.look(), { status: 'degraded', detail: 'the last deploy failed on main', soon: undefined, same: false })
-  const [a, b] = await Promise.all([s.d.rerun(NODE, 20, 'wren'), s.d.rerun(NODE, 20, 'mossy')])
+  const [a, b] = await Promise.all([s.d.rerun(NODE, 20, 'wren', SHOWN), s.d.rerun(NODE, 20, 'mossy', SHOWN)])
   assert.deepEqual([a.ok, b.ok], [true, false])
   assert.deepEqual(s.writes().map((w) => w.path), ['/repos/acme/fernhill/actions/runs/20/rerun-failed-jobs'])
   await s.pass(15 * SEC)
@@ -209,22 +210,22 @@ test('re-run: only the newest failed deploy, once, followed as a new attempt; lo
   assert.equal(s.flows[1][2], 'failed')
   await s.pass(MIN)
   s.gh.write = 'dead'
-  const lost = await s.d.rerun(NODE, 20, 'wren')
+  const lost = await s.d.rerun(NODE, 20, 'wren', SHOWN)
   assert.ok(lost.ok && lost.lost)
   await s.pass(4 * MIN)
   assert.match(s.details().note!.text, /not run again/)
   const passed = setup()
   await passed.look()
-  assert.ok(!(await passed.d.rerun(NODE, 20, 'w')).ok)
+  assert.ok(!(await passed.d.rerun(NODE, 20, 'w', SHOWN)).ok)
   assert.equal(passed.writes().length, 0)
 })
 
 test('cancel: the running deploy, not twice at once; one that just ended is explained', async () => {
   const s = setup()
   await s.start(); await s.pass(15 * SEC)
-  assert.equal((await s.d.cancel(NODE, 1000)).ok, true)
+  assert.equal((await s.d.cancel(NODE, 1000, SHOWN)).ok, true)
   assert.equal(s.details().cancelling, 1000)
-  const twice = await s.d.cancel(NODE, 1000)
+  const twice = await s.d.cancel(NODE, 1000, SHOWN)
   assert.ok(!twice.ok && twice.why === 'wait')
   await s.pass(15 * SEC)
   assert.deepEqual([s.details().runs[0].state, s.details().cancelling, s.flows.at(-1)?.[2]], ['cancelled', null, 'cancelled'])
@@ -232,7 +233,7 @@ test('cancel: the running deploy, not twice at once; one that just ended is expl
   await s.pass(MIN)
   await s.start(); await s.pass(15 * SEC)
   s.end(1001)
-  const late = await s.d.cancel(NODE, 1001)
+  const late = await s.d.cancel(NODE, 1001, SHOWN)
   assert.ok(!late.ok && /just have finished/.test(late.say))
 })
 
@@ -251,7 +252,7 @@ test('a restart keeps the running deploy, and a start whose answer never came', 
 
   const dead = setup() // the server was stopped while it waited for GitHub's answer
   const kv = new Map(s.kv), k = [...kv.keys()].find((x) => x.startsWith('deploy:'))!, d = JSON.parse(kv.get(k)!)
-  dead.kv.set(k, JSON.stringify({ ...d, runs: [], ask: { act: 'deploy', by: 'wren', at: T0, state: 'sending', after: 20, run: null, attempt: 0 }, starts: [], until: 0, open: [] }))
+  dead.kv.set(k, JSON.stringify({ ...d, runs: [], ask: { act: 'deploy', by: 'wren', at: T0, state: 'sending', after: 20, run: null, attempt: 0 }, starts: [], until: 0 }))
   dead.restart()
   assert.equal(dead.details().ask?.state, 'lost')
   const r = await dead.start()
@@ -323,4 +324,90 @@ test('reading the runs: only the pinned workflow and branch, and no hostile text
   const p = pinOf(NODE)!, evil = '\u202e<img src=x>\nmore'
   const [r, ...more] = readDeploys([old({ name: evil, head_commit: { message: evil }, actor: { login: evil } }), old({ path: '.github/workflows/deploy.yml@refs/heads/main', id: 19 }), old({ path: '.github/workflows/deploy.yml.yml' }), old({ path: undefined }), old({ head_branch: 'x' }), { id: 'x' }], p)
   assert.deepEqual([r.name, r.title, r.who, more.map((x) => x.id)], ['<img src=x>', '<img src=x>', '<img src=x>', [19]])
+})
+
+test('what the person was shown must still be what the config says: else nothing is sent, not even a question', async () => {
+  const s = setup({ runs: [old({ conclusion: 'failure' })] })
+  await s.look(); s.gh.log.length = 0
+  for (const was of [undefined, {}, { ...SHOWN, ref: 'dev' }, { ...SHOWN, workflow: 'tests.yml' }, { ...SHOWN, repo: 'acme/other' }]) for (const r of [await s.d.start(NODE, 'w', was), await s.d.rerun(NODE, 20, 'w', was), await s.d.cancel(NODE, 20, was)]) assert.ok(!r.ok && r.why === 'changed', JSON.stringify(was))
+  const r = await s.d.start(DEV, 'w', SHOWN)
+  assert.ok(!r.ok && /look again: it is now deploy\.yml on dev of acme\/fernhill/.test(r.say))
+  assert.deepEqual(s.gh.log, [])
+  s.d.follow(NODE)
+  const waits = s.start(); s.d.follow(DEV) // changed while it waited for its turn
+  const late = await waits
+  assert.ok(!late.ok && late.why === 'changed')
+  assert.equal(s.writes().length, 0)
+})
+
+test('the workflow or branch is changed while a deploy runs: what is shown of it ends; put back, it is shown again', async () => {
+  const s = setup()
+  await s.start(); await s.pass(15 * SEC)
+  await s.pass(MIN, 15 * SEC, DEV)
+  assert.deepEqual([s.flows.at(-1), s.open.size], [['finish', 'github:acme/fernhill:1000.1', 'unknown'], 0])
+  await s.pass(MIN)
+  assert.deepEqual([s.flows.at(-1)?.slice(0, 2), s.open.size], [['start', 'github:acme/fernhill:1000.1'], 1])
+  s.restart(); s.open.clear() // the plugin was off for a while: the core ended it
+  await s.pass(15 * SEC)
+  assert.equal(s.open.size, 1)
+  s.restart()
+  await s.pass(15 * SEC, 15 * SEC, DEV) // changed while the server was down
+  assert.equal(s.open.size, 0)
+  s.end(1000)
+  await s.pass(MIN)
+  assert.equal(s.open.size, 0)
+})
+
+test('the start is stored before it leaves, and the one place that writes follows no redirect', async () => {
+  const s = setup(), http = s.gh.http, seen: unknown[] = []
+  s.gh.http = async (url, init) => { if (init?.method) seen.push(init.redirect, JSON.parse(s.kv.get('deploy:acme/fernhill|deploy.yml|main')!).ask?.state); return http(url, init) }
+  s.restart()
+  await s.start()
+  assert.deepEqual(seen, ['manual', 'sending'])
+})
+
+test('only the three writing addresses are ever used', async () => {
+  const s = setup(), odd = { ...NODE, deploy: { ...NODE.deploy, workflow: 'x/../../../dispatches?.yml' } }
+  await assert.rejects(async () => { s.gh.answer = () => ({ status: 200, body: '{"workflow_runs":[]}' }); return s.d.start(odd, 'w', { ...SHOWN, workflow: odd.deploy.workflow }) }, /not a request this plugin makes/)
+  assert.equal(s.writes().length, 0)
+})
+
+test('the clock is set back: no lock lasts until the old time comes again, and nothing is forgotten', async () => {
+  const s = setup()
+  await s.start(); await s.pass(15 * SEC); s.end(1000); await s.pass(15 * SEC)
+  s.clock(-DAY)
+  const r = await s.start()
+  assert.ok(!r.ok && r.why === 'wait' && /in 60 s/.test(r.say))
+  await s.pass(61 * SEC)
+  assert.equal((await s.start()).ok, true)
+  s.clock(-DAY)
+  assert.ok(!(await s.start()).ok) // still under way
+  await s.pass(30 * SEC); s.end(1001); await s.pass(MIN)
+  assert.equal(s.details().runs[0].state, 'passed')
+  s.gh.write = 'dead'
+  assert.equal((await s.start()).ok, true)
+  s.clock(-DAY)
+  await s.pass(5 * MIN)
+  assert.match(s.details().note!.text, /did not start/)
+})
+
+test('a start that waited more than a minute for its turn, or for GitHub, is not sent', async () => {
+  const s = setup(), waits = s.start()
+  s.clock(61 * SEC)
+  const r = await waits
+  assert.ok(!r.ok && r.why === 'wait' && /took too long, nothing was started/.test(r.say))
+  const slow = setup()
+  slow.gh.answer = (p) => { if (p.includes('/runs?')) slow.clock(61 * SEC); return undefined }
+  assert.ok(!(await slow.start()).ok)
+  assert.deepEqual([s.writes(), slow.writes()], [[], []])
+})
+
+test('a generated API token does not learn who started a deploy', async () => {
+  const s = setup()
+  await s.start('wren@example.com')
+  assert.match(JSON.stringify(s.details()), /wren@/)
+  assert.ok(!JSON.stringify(s.d.details(NODE, true)).includes('wren@'))
+  await s.pass(30 * SEC)
+  assert.equal(s.details().mine?.by, 'wren@example.com')
+  assert.ok(!JSON.stringify(s.d.details(NODE, true)).includes('wren@'))
 })

@@ -3,11 +3,19 @@
 ## ADDED Requirements
 
 ### Requirement: Pinned deploys
-A deploy SHALL be a `workflow_dispatch` of the workflow and branch in the node's `deploy:`, in the node's repo, without inputs. A request SHALL carry only a node id and, to run again or cancel, a run id.
+A deploy SHALL be a `workflow_dispatch` of the workflow and branch in the node's `deploy:`, in the node's repo, without inputs. A request SHALL carry only a node id, to run again or cancel a run id, and the repo, workflow and branch that the person was shown, which the server SHALL only compare with the config.
 
 #### Scenario: A request that names more
-- **WHEN** a request has a field for a repo, workflow, branch or input
+- **WHEN** a request has a field that chooses a repo, workflow, branch or input
 - **THEN** the server answers 400 and nothing is sent to GitHub
+
+#### Scenario: Changed while the question was open
+- **WHEN** what the person was shown is not what the config says now
+- **THEN** the server answers 409 with the new target, and nothing is sent to GitHub
+
+#### Scenario: A generated API token applies a config
+- **WHEN** it changes `auth:`, `plugins:`, or the deploy workflow or repo of a node
+- **THEN** it is refused with the section or node and what to do instead, and `sg plan` warned of it
 
 #### Scenario: Not set up
 - **WHEN** `GITHUB_DEPLOY` or `deploy:` is missing
@@ -26,6 +34,10 @@ There SHALL be at most one start at a time per repo, workflow and branch. A writ
 #### Scenario: Double tap or two browsers
 - **WHEN** a second start arrives while one is on its way, a run is in progress or a minute has not passed
 - **THEN** it is refused and GitHub gets one request
+
+#### Scenario: A long queue
+- **WHEN** a start has waited more than a minute for its turn
+- **THEN** nothing is started and the answer says so
 
 #### Scenario: Lost answer
 - **WHEN** GitHub's answer to a start never comes, or the server stops before it does
@@ -54,11 +66,15 @@ While a deploy runs the repo SHALL be `working`, after a failed one `degraded` w
 
 #### Scenario: The site fails during its deploy
 - **WHEN** a check of the site fails while the deploy runs
-- **THEN** "down" is sent only when it still fails after the deploy, or after 15 minutes
+- **THEN** "down" is sent only when it still fails after the deploy, or 15 minutes after the outage began, also when deploys follow each other
 
 #### Scenario: Restart in the middle
 - **WHEN** the server restarts while a deploy runs
 - **THEN** it follows the same run to its end
+
+#### Scenario: Another workflow or branch in the middle
+- **WHEN** the node's workflow, branch or repo changes while a deploy runs
+- **THEN** that deploy is no longer shown and the site is checked; when it is changed back, it is shown again
 
 ### Requirement: Following at a fair pace
 A running deploy SHALL be read more often than the rest, within the shared request limit, and the pace SHALL return to normal when it ends.

@@ -12,7 +12,7 @@ import { createAlerts } from './alerts'
 import { apply, want } from './apply'
 import { computePlan, estimateMs, missing } from './plan'
 import { createAuth } from './auth'
-import { addEstate, authConfig, bootstrap, canEditConfig, bus, db, flows, forgetPosition, host, http, latestYaml, loadGraph, loadPositions, offered, paths, removeLastEstate, savePositions, schemaJson, secretWarnings, secrets, setNode, setPlugin, toRenderConfig, validate } from './config'
+import { addEstate, authConfig, bootstrap, canEditConfig, bus, db, flows, forgetPosition, host, http, latestYaml, loadGraph, loadPositions, offered, paths, removeLastEstate, savePositions, schemaJson, secretWarnings, secrets, setNode, setPlugin, TokenError, tokenPins, tokenSections, toRenderConfig, validate } from './config'
 import { createAudit, type Outcome } from './core/audit'
 import { eventsHandler } from './core/events'
 import { log } from './core/log'
@@ -50,7 +50,7 @@ const act = async (c: Context, next: Next) => {
   const p = c.req.path, upload = c.req.method === 'PUT' && p.startsWith('/a/') // the tiles of an apply: too many to record
   if (reads(c) || HARMLESS.test(p)) return next()
   const id = /^\/api\/actions\/([\w-]+)$/.exec(p)?.[1], name = id ? (host.action(id) ? id : 'action') : ACTIONS.find(([m, re]) => m === c.req.method && re.test(p))?.[2] ?? 'other'
-  const row = upload ? null : audit.begin(who(c), name)
+  const row = upload || (id && host.action(id)?.looks) ? null : audit.begin(who(c), name)
   if (mode.readOnly) {
     if (row) audit.end(row, 'refused', undefined, 'read-only mode')
     return c.json({ error: 'The server is in read-only mode (SITEGARDEN_READ_ONLY), so nothing can be started or changed.' }, 403)
@@ -98,7 +98,7 @@ app.delete('/api/tokens/:id', (c) => {
 export const updates = createUpdates({ db, dir: DATA, current: VERSION, enabled: process.env.SITEGARDEN_UPDATES !== 'off' })
 const isJson = (c: Context) => !!c.req.header('content-type')?.startsWith('application/json')
 const jsonOnly = async (c: Context, next: Next) => isJson(c) ? next() : c.json({ error: 'send JSON' }, 415)
-app.get('/api/update', async (c) => c.json(await updates.info(), 200, { 'Cache-Control': 'no-store' }))
+app.get('/api/update', async (c) => c.json({ ...await updates.info(), readOnly: mode.readOnly }, 200, { 'Cache-Control': 'no-store' }))
 app.on(['POST', 'PUT'], '/api/update', manage, guard, jsonOnly)
 app.on('POST', '/api/update/check', manage, guard, jsonOnly)
 app.post('/api/update', async (c) => {
@@ -125,7 +125,7 @@ const allowed = (user: string) => { const a = authConfig(); return !a.enabled ||
 export const push = createPush({ db, secrets, allowed, subject: process.env.SITEGARDEN_VAPID_SUBJECT, request: http.forPlugin({ id: 'push', permissions: { network: ['*'], secrets: [], actions: [] } }, 0) })
 const person = async (c: Context, next: Next) => !authConfig().enabled || (c.get('user') && who(c) !== 'api' && !who(c).startsWith('token:')) ? next() : c.json({ error: 'notifications belong to a signed-in user' }, 403)
 const owner = (c: Context) => authConfig().enabled ? who(c).toLowerCase() : null
-const updateTick = async () => { if (!mode.readOnly) await updates.tick() }
+export const updateTick = async () => { if (!mode.readOnly) await updates.tick() }
 app.use('/api/push*', person)
 app.get('/api/push', (c) => c.json({ key: push.key(), devices: push.devices(owner(c)).map(({ id, label, created, last_ok }) => ({ id, label, created, last_ok })) }, 200, { 'Cache-Control': 'no-store' }))
 app.post('/api/push', jsonOnly, bodyLimit({ maxSize: 8192, onError: (c) => c.json({ error: 'too big' }, 413) }), async (c) => {
@@ -183,9 +183,14 @@ app.post('/api/want', async (c) => {
 
 app.use('/api/apply', guard, jsonOnly)
 app.use('/api/estates*', guard)
+app.on('POST', '/api/estates', jsonOnly)
 
+// The sections come first: only then is it safe to load the plugins of a token's config, even to look at it.
+const isToken = (c: Context) => who(c).startsWith('token:')
+const sectionsRefused = (yaml: string) => { const { auth, plugins } = tokenSections(yaml); return plugins ?? auth }
 // Config changes are validated and stored as the next revision on top of `base`; the running graph and the map follow.
-async function commit(yaml: string, source: string, base = db.latestRev(), positions?: Positions) {
+async function commit(c: Context, yaml: string, source: string, base = db.latestRev(), positions?: Positions) {
+  if (isToken(c)) { const no = sectionsRefused(yaml) ?? await tokenPins(await validate(yaml)); if (no) throw new TokenError(no) }
   await validate(yaml)
   const rev = db.storeRev(base, yaml, source)
   if (positions) savePositions(positions) // before the render starts: it must see the positions the client rendered with
@@ -193,7 +198,7 @@ async function commit(yaml: string, source: string, base = db.latestRev(), posit
   await reloaded()
   return rev
 }
-app.onError((e, c) => e instanceof DriftError ? c.json({ error: 'drift', rev: e.latest }, 409) : e instanceof ConfigError ? c.json({ error: 'invalid config', issues: rejected(e.message, e.issues) }, 422) : (log.error(e), c.text('internal error', 500)))
+app.onError((e, c) => e instanceof TokenError ? (c.set('audit', { ...c.get('audit'), detail: e.message }), c.json({ error: e.message }, 403)) : e instanceof DriftError ? c.json({ error: 'drift', rev: e.latest }, 409) : e instanceof ConfigError ? c.json({ error: 'invalid config', issues: rejected(e.message, e.issues) }, 422) : (log.error(e), c.text('internal error', 500)))
 
 const clean = (issues: Issue[]) => issues.map((i) => ({ ...i, message: secrets.redact(i.message) }))
 // A rejected plan, apply or GUI edit is reported like a failed reload: the log and a config.invalid event.
@@ -215,10 +220,13 @@ app.post('/api/plan', async (c) => {
   const b = await planBody(c), rev = db.latestRev()
   if (!b) return c.json({ error: 'need yaml and baseRev' }, 400)
   if (b.baseRev !== rev) return c.json({ error: 'drift', rev }, 409)
+  const no = isToken(c) ? tokenSections(b.yaml) : null
+  if (no?.plugins) return c.json({ error: no.plugins }, 403)
   const r = await check(b.yaml)
   if ('issues' in r) return c.json({ rev, ok: false, issues: r.issues })
   const plan = computePlan(toRenderConfig(r.graph), loadPositions()), todo = missing(plan)
-  return c.json({ rev, ok: true, warnings: secretWarnings(r.graph), diff: diffGraphs(await validate(latestYaml()), r.graph), render: todo.tiles.length ? { jobs: todo.jobs.length, tiles: todo.tiles.length, ms: estimateMs(todo.jobs, todo.tiles.length) } : { jobs: 0, tiles: 0, ms: 0 }, planId: planId(rev, b.yaml), release: plan.id })
+  const refused = no ? [no.auth, await tokenPins(r.graph)].flatMap((m) => m ? [{ message: `applying this will be refused. ${m}` }] : []) : []
+  return c.json({ rev, ok: true, warnings: [...refused, ...secretWarnings(r.graph)], diff: diffGraphs(await validate(latestYaml()), r.graph), render: todo.tiles.length ? { jobs: todo.jobs.length, tiles: todo.tiles.length, ms: estimateMs(todo.jobs, todo.tiles.length) } : { jobs: 0, tiles: 0, ms: 0 }, planId: planId(rev, b.yaml), release: plan.id })
 })
 
 app.get('/api/state', (c) => c.json({ rev: db.latestRev(), yaml: latestYaml(), renderer: RENDERER, positions: loadPositions() }, 200, { 'Cache-Control': 'no-store' }))
@@ -230,12 +238,14 @@ app.post('/api/apply', async (c) => {
   const base = b.baseRev as number, rev = db.latestRev()
   if (base !== rev) return c.json({ error: 'drift', rev }, 409)
   if (b.planId !== planId(base, b.yaml)) return c.json({ error: 'plan id does not match the yaml and base rev' }, 400)
+  c.set('audit', { target: `on rev ${rev}` })
+  const no = isToken(c) ? sectionsRefused(b.yaml) : null
+  if (no) throw new TokenError(no)
   const r = await check(b.yaml)
   if ('issues' in r) return c.json({ error: 'invalid config', issues: r.issues }, 422)
   // Comments are config content: only identical text is unchanged; a comment-only edit is stored as a new rev.
   if (b.yaml.trim() === latestYaml().trim()) return c.json({ unchanged: true, rev })
-  c.set('audit', { target: `on rev ${rev}` })
-  return c.json({ rev: await commit(b.yaml, 'cli', base, b.render === 'client' && b.positions && typeof b.positions === 'object' ? (b.positions as Positions) : undefined) })
+  return c.json({ rev: await commit(c, b.yaml, 'cli', base, b.render === 'client' && b.positions && typeof b.positions === 'object' ? (b.positions as Positions) : undefined) })
 })
 
 app.put('/api/plugins/:id', manage, guard, jsonOnly, async (c) => {
@@ -245,7 +255,7 @@ app.put('/api/plugins/:id', manage, guard, jsonOnly, async (c) => {
   c.set('audit', { target: `${o.id} ${b.on ? 'on' : 'off'}` })
   if (o.on === b.on) return c.json({ rev: base })
   let rev: number
-  try { rev = await commit(setPlugin(latestYaml(), o.dir, b.on), 'gui', base) } catch (e) {
+  try { rev = await commit(c, setPlugin(latestYaml(), o.dir, b.on), 'gui', base) } catch (e) {
     const before = await validate(latestYaml()).then(() => null, (x: unknown) => x) // was it wrong already?
     if (e instanceof DriftError || !(before instanceof ConfigError)) throw e
     return c.json({ error: 'stored config is invalid', issues: rejected(before.message, before.issues) }, 422)
@@ -254,18 +264,18 @@ app.put('/api/plugins/:id', manage, guard, jsonOnly, async (c) => {
   return c.json({ rev })
 })
 
-// What a plugin lets people start on a node. The browser names the node and, for a run it was shown, its id; what is started comes from the config.
-const HTTP = { busy: 409, wait: 429, refused: 422, failed: 502 } as const
+// What a plugin lets people start on a node. The browser names the node and, for a run it was shown, its id; what is started comes from the config. `expect` says what the person was shown, so that nothing else is started.
+const HTTP = { busy: 409, changed: 409, wait: 429, refused: 422, failed: 502 } as const
 app.post('/api/actions/:id', manage, guard, jsonOnly, bodyLimit({ maxSize: 2048, onError: (c) => c.json({ error: 'too big' }, 413) }), async (c, next) => host.action(c.req.param('id') ?? '')?.person ? person(c, next) : next(), async (c) => {
   const def = host.action(c.req.param('id')), b = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
   if (!def) return c.json({ error: 'no such action' }, 404)
-  if (!b || typeof b !== 'object' || Object.keys(b).some((k) => !['node', 'run', 'choice'].includes(k)) || typeof b.node !== 'string' || (b.run !== undefined && !(Number.isSafeInteger(b.run) && (b.run as number) > 0)) || (b.choice !== undefined && b.choice !== null && typeof b.choice !== 'string')) return c.json({ error: 'need a node, and at most a run and a choice' }, 400)
+  if (!b || typeof b !== 'object' || Object.keys(b).some((k) => !['node', 'run', 'choice', 'expect'].includes(k)) || typeof b.node !== 'string' || (b.run !== undefined && !(Number.isSafeInteger(b.run) && (b.run as number) > 0)) || (b.choice !== undefined && b.choice !== null && typeof b.choice !== 'string') || (b.expect !== undefined && !(b.expect && typeof b.expect === 'object' && Object.values(b.expect).every((v) => typeof v === 'string')))) return c.json({ error: 'need a node, and at most a run, a choice and what was expected' }, 400)
   const node = graph.get()?.nodes.find((n) => n.id === b.node)
   if (!node) return c.json({ error: 'no such node' }, 404)
   c.set('audit', { target: node.id })
   if (demo()) return c.json({ error: 'The map is in demo mode (the mock plugin is on), so nothing is started for real.' }, 409)
-  const r: ActionResult = await def.run(node, { run: b.run as number | undefined, choice: b.choice as string | null | undefined }, who(c))
-  if (r.ok && r.set) await commit(setNode(latestYaml(), node.id, r.set), 'gui')
+  const r: ActionResult = await def.run(node, { run: b.run as number | undefined, choice: b.choice as string | null | undefined, expect: b.expect as Record<string, string> | undefined }, who(c))
+  if (r.ok && r.set) await commit(c, setNode(latestYaml(), node.id, r.set), 'gui')
   c.set('audit', { target: r.target ?? node.id, result: r.ok ? (r.lost ? 'unknown' : 'done') : r.why === 'failed' ? 'failed' : 'refused', detail: r.say })
   log.info(`[actions] ${def.id} on ${node.id} by ${who(c)}: ${r.say}`)
   if (def.check) scheduler.recheck(`${def.check}@${node.id}`)
@@ -280,14 +290,14 @@ app.post('/api/estates', async (c) => {
   const taken = (graph.get()?.groups ?? []).map((x) => x.id)
   if (body && (typeof body.id !== 'string' || !Array.isArray(body.nodes) || taken.includes(body.id))) return c.json({ error: 'need a new id and nodes' }, 400)
   const e = body ?? makeEstate(rngFor('plant', Date.now(), Math.random()), taken)
-  await commit(addEstate(latestYaml(), e), 'gui')
+  await commit(c, addEstate(latestYaml(), e), 'gui')
   c.set('audit', { target: e.id })
   return c.json({ id: e.id, nodes: e.nodes.length })
 })
 app.delete('/api/estates/last', async (c) => {
   const r = removeLastEstate(latestYaml())
   if (!r) return c.json({ error: 'only one estate left' }, 409)
-  await commit(r.yaml, 'gui')
+  await commit(c, r.yaml, 'gui')
   c.set('audit', { target: r.id })
   forgetPosition(r.id)
   return c.json({ id: r.id })
@@ -301,6 +311,7 @@ export const scheduler = createScheduler({ db, emit: bus.emit, tell: bus.tell, r
 export const alerts = createAlerts({ db, push, scheduler, held: flows.arriving, redact: secrets.redact, about: (id) => { const g = graph.get(), n = g?.nodes.find((x) => x.id === id); return g?.groups.find((x) => x.id === n?.group)?.label } })
 bus.on(alerts.on)
 paths.edges = () => graph.get()?.edges ?? []
+paths.followed = (k) => scheduler.active().has(k)
 paths.ended = ({ to }) => { if (to) for (const k of scheduler.active()) if (k.endsWith(`@${to}`)) scheduler.recheck(k) } // did the site survive it?
 app.post('/api/refresh', async (c) => {
   const b = (await c.req.json().catch(() => null)) as { node?: unknown } | null
@@ -332,7 +343,7 @@ app.get('/api/status', (c) => {
 app.get('/api/details/:check', (c) => {
   const id = c.req.param('check'), n = graph.get()?.nodes.find((x) => x.id === c.req.query('node')), check = host.checks().find((x) => x.id === id)
   if (!n || !check?.details || !scheduler.active().has(`${id}@${n.id}`)) return c.json({ error: 'no such details' }, 404)
-  return c.body(secrets.redact(JSON.stringify(check.details(n) ?? null)), 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+  return c.body(secrets.redact(JSON.stringify(check.details(n, { token: isToken(c) }) ?? null)), 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
 })
 let last = key(currentRelease())
 const debounce = (ms: number, f: () => void) => { let t: ReturnType<typeof setTimeout>; return () => { clearTimeout(t); t = setTimeout(f, ms) } }
@@ -359,8 +370,9 @@ async function runApply() {
     bus.emit('apply.failed', { rev: db.latestRev(), message: (e as Error).message }) // the CLI is waiting for this rev
   } finally { running = false }
 }
-// A good reload re-plans the checks (plugins were reloaded first) and re-renders.
-const reloaded = () => graph.reload().then((ok) => { if (ok) { secretWarnings(graph.get()!).forEach((w) => log.warn(`[secrets] ${w.message}`)); scheduler.set(graph.get()!.nodes, host.checks(), host.configured(graph.get()!.nodes)); flows.keep(scheduler.active()); alerts.keep(graph.get()!.nodes.map((n) => n.id)); void runApply() } })
+// A good reload re-plans the checks (plugins were reloaded first) and re-renders. A deploy under way, or a changed workflow, is looked at right away.
+const deployOf = () => new Map(graph.get()?.nodes.map((n) => [`deploy@${n.id}`, JSON.stringify((n as { deploy?: unknown }).deploy)]))
+const reloaded = () => { const was = deployOf(); return graph.reload().then((ok) => { if (ok) { secretWarnings(graph.get()!).forEach((w) => log.warn(`[secrets] ${w.message}`)); scheduler.set(graph.get()!.nodes, host.checks(), host.configured(graph.get()!.nodes)); new Set([...flows.keep(scheduler.active()), ...[...deployOf()].flatMap(([k, d]) => was.size && was.get(k) !== d ? [k] : [])]).forEach(scheduler.recheck); alerts.keep(graph.get()!.nodes.map((n) => n.id)); void runApply() } }) }
 
 // Built web app next to the API; hashed files under /assets never change, the page itself is always revalidated. Unknown page paths get the app (client-side routes).
 const WEB = path.resolve(process.env.SITEGARDEN_WEB ?? path.join(import.meta.dirname, '../dist'))

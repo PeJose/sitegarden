@@ -10,9 +10,9 @@ const REST = MIN, REFUSED = 15 * SECOND, MANY = 10 // between two starts; after 
 const LOOK_FOR = { taken: 45 * SECOND, lost: 60 * SECOND } // how old the list must be before the only new run in it is taken for the one started here
 const NOT_STARTED = 3 * MIN, NEVER_SHOWN = 10 * MIN
 const AGAIN = 15 * SECOND
+const LATE = MIN // a start that waited longer for its turn is not sent: whoever asked has given up on it
 
 interface Pin { repo: string; workflow: string; ref: string }
-interface Open { flow: string; node: string; run: number; attempt: number }
 // What is known about the deploys of one repo, workflow and branch. Stored, so a restart loses neither a running deploy nor a start whose answer is missing.
 interface Deploys {
   runs: DeployRun[] // newest first
@@ -24,11 +24,10 @@ interface Deploys {
   mine: DeployDetails['mine']
   note: DeployDetails['note']
   starts: number[]; until: number // starts of the last hour; when the next one may be
-  open: Open[]
 }
-const blank = (): Deploys => ({ runs: [], listed: [], at: 0, tags: {}, problem: null, ask: null, mine: null, note: null, starts: [], until: 0, open: [] })
+const blank = (): Deploys => ({ runs: [], listed: [], at: 0, tags: {}, problem: null, ask: null, mine: null, note: null, starts: [], until: 0 })
 const WRITES = /^\/repos\/[\w.-]+\/[\w.-]+\/actions\/(workflows\/[\w.-]+\.ya?ml\/dispatches|runs\/\d+\/(rerun-failed-jobs|cancel))$/
-const no = (why: 'busy' | 'wait' | 'refused' | 'failed', say: string, target?: string): ActionResult => ({ ok: false, why, say, target })
+const no = (why: 'busy' | 'wait' | 'changed' | 'refused' | 'failed', say: string, target?: string): ActionResult => ({ ok: false, why, say, target })
 const secs = (ms: number) => ms < 90 * SECOND ? `${Math.max(1, Math.ceil(ms / SECOND))} s` : `${Math.ceil(ms / MIN)} min`
 
 // What `deploy:` on the node says; the schema in plugins/essentials checked its form.
@@ -60,8 +59,24 @@ type Github = ReturnType<typeof createGithub>['shared']
 export function createDeploys(ctx: Pick<PluginContext, 'http' | 'secret' | 'store' | 'flows'>, github: Github, now: () => number = Date.now) {
   const known = new Map<string, Deploys>(), tried = new Map<string, number>(), told = new Map<string, string>(), cancelled = new Map<string, { run: number; at: number }>()
   const offers = new Map<string, { at: number; branch: string; list: Choice[] }>()
+  const pins = new Map<string, string>() // node -> what the config says now; a start may wait in the queue while it changes
   const keyOf = (p: Pin) => `deploy:${p.repo.toLowerCase()}|${p.workflow}|${p.ref}`
   const label = (p: Pin, run?: number) => `${p.repo} ${p.workflow} on ${p.ref}${run ? `, run ${run}` : ''}`
+  // After the clock was set back, what lies ahead counts as now: nothing is locked, or waited for, until the old time comes again.
+  function sane(d: Deploys, k: string) {
+    const t = now()
+    d.at = Math.min(d.at, t)
+    d.until = Math.min(d.until, t + REST)
+    d.starts = d.starts.map((x) => Math.min(x, t))
+    if (d.ask) d.ask.at = Math.min(d.ask.at, t)
+    if ((tried.get(k) ?? 0) > t) tried.set(k, t)
+    if (d.note) d.note.at = Math.min(d.note.at, t)
+    return d
+  }
+  const recent = (at: number, ms: number) => Math.abs(now() - at) < ms
+  // What the person was shown is only compared with the config, it never chooses anything.
+  const changed = (p: Pin, was: Partial<Record<string, string>> | undefined) => was?.repo === p.repo && was.workflow === p.workflow && was.ref === p.ref ? null
+    : no('changed', was ? `The workflow was changed, look again: it is now ${p.workflow} on ${p.ref} of ${p.repo}. Nothing was sent.` : 'Say in `expect` which repo, workflow and ref you mean.', label(p))
   const save = (p: Pin, d: Deploys) => ctx.store.kv.set(keyOf(p), d)
   function get(p: Pin): Deploys {
     const k = keyOf(p)
@@ -71,7 +86,7 @@ export function createDeploys(ctx: Pick<PluginContext, 'http' | 'secret' | 'stor
       if (d.ask?.state === 'sending') d.ask = { ...d.ask, state: 'lost' } // the server stopped before the answer came
       known.set(k, d)
     }
-    return d
+    return sane(d, k)
   }
   const active = (d: Deploys) => !!d.ask || d.runs.some((r) => r.live)
   // Nothing is known about it any more: refused, or no answer for a day.
@@ -128,23 +143,19 @@ export function createDeploys(ctx: Pick<PluginContext, 'http' | 'secret' | 'stor
     if (a.state === 'lost' && seen >= NOT_STARTED) drop('The deploy did not start: GitHub did not answer, and no new run has shown up since.')
     if (a.state === 'taken' && seen >= NEVER_SHOWN) drop('GitHub accepted the deploy, but no run of it has shown up. Look at the runs on GitHub before you deploy again.')
   }
-  // Tells the map what began and what ended.
+  // Tells the map what began and what ended. What is on its way from this node but does not belong to its workflow and branch, because they were changed meanwhile, is over too.
   function flow(n: CheckNode, p: Pin, d: Deploys) {
     const begin = (run: number, attempt: number, t0: number) => {
-      const f = `github:${p.repo.toLowerCase()}:${run}.${attempt}`
-      if (d.open.some((o) => o.flow === f && o.node === n.id)) return
-      d.open.push({ flow: f, node: n.id, run, attempt })
+      const f = `${ours}${run}.${attempt}`
+      going.add(f)
       ctx.flows.start({ id: f, kind: 'deploy', node: n.id, check: 'deploy', t0 })
-    }
+    }, ours = `github:${p.repo.toLowerCase()}:`, going = new Set<string>()
     if (!blind(d)) for (const r of d.runs) if (r.live) begin(r.id, r.attempt, r.at)
     if (d.ask?.state === 'taken' && d.ask.act === 'deploy' && d.ask.run) begin(d.ask.run, 1, d.ask.at)
-    d.open = d.open.filter((o) => {
-      if (o.node !== n.id || (d.ask?.act === 'deploy' && d.ask.run === o.run)) return true
-      const r = d.runs.find((x) => x.id === o.run)
-      if (r?.live && r.attempt === o.attempt && !blind(d)) return true
-      ctx.flows.finish(o.flow, n.id, r?.attempt !== o.attempt || r.live ? 'unknown' : r.state === 'passed' ? 'ok' : r.state === 'failed' ? 'failed' : 'cancelled', r?.attempt === o.attempt && r.ms !== null ? r.at + r.ms : undefined)
-      return false
-    })
+    for (const f of ctx.flows.open(n.id)) if (f.startsWith('github:') && !going.has(f)) {
+      const r = d.runs.find((x) => f === `${ours}${x.id}.${x.attempt}`)
+      ctx.flows.finish(f, n.id, !r || r.live ? 'unknown' : r.state === 'passed' ? 'ok' : r.state === 'failed' ? 'failed' : 'cancelled', r && r.ms !== null ? r.at + r.ms : undefined)
+    }
   }
 
   // The only place that uses GITHUB_DEPLOY. Never sends anything twice; `lost`: whether it worked is not known.
@@ -174,16 +185,19 @@ export function createDeploys(ctx: Pick<PluginContext, 'http' | 'secret' | 'stor
   }
 
   // The shared part of starting and running again: `make` looks at fresh runs and says what to send, `null` for a start.
-  async function begin(n: CheckNode, by: string, act: Ask['act'], run?: number): Promise<ActionResult> {
+  async function begin(n: CheckNode, by: string, act: Ask['act'], was: Partial<Record<string, string>> | undefined, run?: number): Promise<ActionResult> {
     const p = pinOf(n)
     if (!p) return no('refused', 'This node has no deploy workflow.')
-    const target = label(p, run), missing = why(), d = get(p)
+    const target = label(p, run), missing = why(), d = get(p), other = changed(p, was), asked = now()
     if (missing) return no('refused', missing, target)
+    if (other) return other
     if (run && !d.runs.some((r) => r.id === run)) return no('refused', 'The server knows no such deploy of this repo.', target)
     return github.queued(async () => {
       const wait = (): ActionResult | null => {
-        const live = d.runs.find((r) => r.live)
+        const live = sane(d, keyOf(p)).runs.find((r) => r.live)
         d.starts = d.starts.filter((t) => now() - t < HOUR)
+        if (!recent(asked, LATE)) return no('wait', 'Asking GitHub took too long, nothing was started. Try again.', target)
+        if ((pins.get(n.id) ?? keyOf(p)) !== keyOf(p)) return no('changed', 'The workflow was changed at the same moment, look again. Nothing was started.', target)
         if (d.ask) return no('busy', `${d.ask.act === 'deploy' ? 'A deploy' : 'Running the failed jobs again'} was already asked for ${secs(now() - d.ask.at)} ago by ${d.ask.by}. Nothing was started now.`, target)
         if (live) return no('busy', `A deploy is already ${live.state === 'running' ? 'running' : 'waiting'} (run ${live.id}). Nothing was started now.`, target)
         if (now() < d.until) return no('wait', `One was started a moment ago. Try again in ${secs(d.until - now())}.`, target)
@@ -214,7 +228,7 @@ export function createDeploys(ctx: Pick<PluginContext, 'http' | 'secret' | 'stor
   // The repo's workflows and which of them can be chosen.
   async function choices(repo: string) {
     const last = offers.get(repo)
-    if (last && now() - last.at < MIN) return last
+    if (last && recent(last.at, MIN)) return last
     const held = github.held(true)
     if (held) throw new Trouble('limit', held.text)
     const ask = (part: string, path: string, read: (json: any) => void) => github.queued(() => github.read({ tags: {} }, part, path, read)) // one by one: the others get their turn in between
@@ -240,6 +254,8 @@ export function createDeploys(ctx: Pick<PluginContext, 'http' | 'secret' | 'stor
   }
 
   return {
+    // For every node, whenever the config was read: whether it has a workflow.
+    follow(n: CheckNode) { const p = pinOf(n); pins.set(n.id, p ? keyOf(p) : ''); return !!p },
     pinned: (n: CheckNode) => { const p = pinOf(n); return p ? { workflow: get(p).runs[0]?.workflow ?? null, ref: p.ref } : undefined },
     async check(n: CheckNode, asked: boolean): Promise<CheckResult | undefined> {
       const p = pinOf(n)!, d = get(p), k = keyOf(p)
@@ -255,23 +271,28 @@ export function createDeploys(ctx: Pick<PluginContext, 'http' | 'secret' | 'stor
         if (JSON.stringify(d) !== before) save(p, d)
         return true
       })
+      if (!looked) flow(n, p, d) // the config may have changed
       const res = { ...status(p, d), soon: active(d) ? pace(d) : undefined }, now_ = JSON.stringify([res.status, res.detail, facts(p, d)]), same = told.get(n.id) === now_, first = !told.has(n.id)
       told.set(n.id, now_)
       if (asked || !same) return { ...res, same: first && !asked }
       return looked || active(d) ? { ...res, same: true } : undefined
     },
-    details: (n: CheckNode): DeployDetails => { const p = pinOf(n)!, d = get(p); return { ...facts(p, d), at: d.at || null } },
-    start: (n: CheckNode, by: string) => begin(n, by, 'deploy'),
-    rerun: async (n: CheckNode, run: number | undefined, by: string) => run ? begin(n, by, 'rerun', run) : no('refused', 'Say which run.'),
-    async cancel(n: CheckNode, run: number | undefined): Promise<ActionResult> {
+    details: (n: CheckNode, token = false): DeployDetails => {
+      const p = pinOf(n)!, d = get(p), f = { ...facts(p, d), at: d.at || null }
+      return token ? { ...f, ask: f.ask && { ...f.ask, by: 'someone' }, mine: f.mine && { ...f.mine, by: 'someone' } } : f
+    },
+    start: (n: CheckNode, by: string, was?: Partial<Record<string, string>>) => begin(n, by, 'deploy', was),
+    rerun: async (n: CheckNode, run: number | undefined, by: string, was?: Partial<Record<string, string>>) => run ? begin(n, by, 'rerun', was, run) : no('refused', 'Say which run.'),
+    async cancel(n: CheckNode, run: number | undefined, was?: Partial<Record<string, string>>): Promise<ActionResult> {
       const p = pinOf(n)
       if (!p) return no('refused', 'This node has no deploy workflow.')
-      const target = label(p, run), missing = why(), d = get(p), k = keyOf(p)
+      const target = label(p, run), missing = why(), d = get(p), k = keyOf(p), other = changed(p, was)
       if (missing) return no('refused', missing, target)
+      if (other) return other
       return github.queued(async () => {
         if (!run || !d.runs.some((r) => r.id === run && r.live)) return no('refused', 'The server knows no such running deploy of this repo.', target)
         const last = cancelled.get(k), held = github.held(true)
-        if (last?.run === run && now() - last.at < AGAIN) return no('wait', 'Cancelling was just asked for. Give it a moment.', target)
+        if (last?.run === run && recent(last.at, AGAIN)) return no('wait', 'Cancelling was just asked for. Give it a moment.', target)
         if (held) return no('failed', held.text, target)
         cancelled.set(k, { run, at: now() })
         const r = await write(`/repos/${p.repo}/actions/runs/${run}/cancel`)
@@ -291,7 +312,7 @@ export function createDeploys(ctx: Pick<PluginContext, 'http' | 'secret' | 'stor
       const repo = repoOf(n)
       if (!repo || n.mock) return no('refused', 'This node has no repo on GitHub.')
       if (choice === null) return { ok: true, say: 'Deploys from the map are off for this repo.', target: `${repo}: none`, set: { deploy: null } }
-      const o = offers.get(repo), found = o && now() - o.at < 10 * MIN ? o.list.find((x) => x.file === choice && !x.why) : undefined
+      const o = offers.get(repo), found = o && recent(o.at, 10 * MIN) ? o.list.find((x) => x.file === choice && !x.why) : undefined
       if (!found) return no('refused', 'Choose one of the workflows from the list. It may be out of date: open it again.', repo)
       return { ok: true, say: `${found.name} on ${o!.branch} is now what Deploy starts.`, target: `${repo} ${found.file} on ${o!.branch}`, set: { deploy: { kind: 'workflow_dispatch', workflow: found.file, ref: o!.branch } } }
     },
@@ -301,7 +322,7 @@ export function createDeploys(ctx: Pick<PluginContext, 'http' | 'secret' | 'stor
     const c = cancelled.get(keyOf(p))
     return {
       ...p, why: why(), problem: d.problem?.text ?? null, runs: d.runs, ask: d.ask && { act: d.ask.act, by: d.ask.by, at: d.ask.at, state: d.ask.state }, mine: d.mine, note: d.note,
-      cancelling: c && now() - c.at < 2 * MIN && d.runs.some((r) => r.id === c.run && r.live) ? c.run : null,
+      cancelling: c && recent(c.at, 2 * MIN) && d.runs.some((r) => r.id === c.run && r.live) ? c.run : null,
     }
   }
   function status(p: Pin, d: Deploys): CheckResult {

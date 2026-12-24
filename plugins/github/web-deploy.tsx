@@ -34,25 +34,28 @@ function DeployRow({ d, r, now }: { d: DeployDetails; r: DeployRun; now: number 
   )
 }
 
+// What is asked, as it was when the question opened: neither its words nor what is sent follow a config that changes meanwhile. The server refuses when they differ.
+interface Question { what: 'deploy' | 'rerun' | 'cancel'; run?: DeployRun; repo: string; workflow: string; ref: string }
 export function DeployPanel({ d, now, nodeId, off, reload, changed }: { d: DeployDetails; now: number; nodeId: string; off?: string | null; reload: () => Promise<void>; changed?: () => void }) {
-  const [question, setAsking] = useState<{ what: 'deploy' | 'rerun' | 'cancel'; run?: number } | null>(null), [busy, setBusy] = useState(false), [said, setSaid] = useState<Said>(null)
+  const [question, setAsking] = useState<Question | null>(null), [busy, setBusy] = useState(false), [said, setSaid] = useState<Said>(null)
   const [setup, setSetup] = useState(false)
   const row = useRef<HTMLDivElement>(null), back = useRef(false)
   const live = d.runs.find((r) => r.live), newest = d.runs[0], done = d.runs.find((r) => !r.live && (r.state === 'passed' || r.state === 'failed'))
   const why = off ?? d.why, going = !!live || !!d.ask || busy, seen = `${newest?.id} ${newest?.attempt} ${newest?.state}`
   // What a question was about may be gone or another one by now: then it is not answered any more.
-  const asking = question && !why && (question.what === 'cancel' ? live?.id === question.run : !going && (question.what === 'deploy' || (newest?.id === question.run && newest?.state === 'failed'))) ? question.what : null
+  const asking = question && !why && (question.what === 'cancel' ? live?.id === question.run?.id : !going && (question.what === 'deploy' || (newest?.id === question.run?.id && newest?.state === 'failed'))) ? question : null
   useEffect(() => { if (!asking && back.current) { back.current = false; (row.current?.querySelector<HTMLElement>('button:not(:disabled)') ?? row.current)?.focus({ preventScroll: true }) } }, [asking])
   const no = () => { back.current = true; setAsking(null) }
   const yes = async () => {
-    const { what, run: r } = question!
+    const { what, run: r, repo, workflow, ref } = question!
     back.current = true; setAsking(null); setBusy(true); setSaid(null)
-    const answer = await run(what, { node: nodeId, run: r })
+    const answer = await run(what, { node: nodeId, run: r?.id, expect: { repo, workflow, ref } })
     setSaid(answer && { ...answer, of: seen })
     await reload()
     setBusy(false)
   }
-  const plan = <>workflow <b>{d.workflow}</b> on branch <b>{d.ref}</b> of <b>{d.repo}</b></>
+  const ask = (what: Question['what'], r?: DeployRun) => { setSaid(null); setAsking({ what, run: r, repo: d.repo, workflow: d.workflow, ref: d.ref }) }
+  const plan = asking && <>workflow <b>{asking.workflow}</b> on branch <b>{asking.ref}</b> of <b>{asking.repo}</b></>, of = asking?.run
   return (
     <section className="feed" aria-label="Deploy">
       <div className="mono-label">DEPLOY</div>
@@ -66,14 +69,14 @@ export function DeployPanel({ d, now, nodeId, off, reload, changed }: { d: Deplo
       {!d.runs.length && !d.ask && d.at && <p className="feed-note">No deploy of this branch yet.</p>}
       {d.note && now - d.note.at < 86_400_000 && <p className="feed-note warn">{d.note.text}</p>}
       {said && (!said.ok || said.of === seen) && <p className={`feed-note${said.ok ? '' : ' warn'}`} role={said.ok ? 'status' : 'alert'}>{said.say}</p>}
-      {asking === 'deploy' && <Confirm yes="Start the deploy" no="Not now" onYes={yes} onNo={no}>Start {plan}?</Confirm>}
-      {asking === 'rerun' && newest && <Confirm yes="Run them again" no="Not now" onYes={yes} onNo={no}>Run the failed jobs of deploy {newest.id} again ({newest.sha}{newest.title && `, “${newest.title}”`})? It is {plan}.</Confirm>}
-      {asking === 'cancel' && live && <Confirm yes="Cancel the deploy" no="Let it run" onYes={yes} onNo={no}>Cancel deploy {live.id}, {plan}? What it has uploaded so far stays as it is.</Confirm>}
+      {asking?.what === 'deploy' && <Confirm yes="Start the deploy" no="Not now" onYes={yes} onNo={no}>Start {plan}?</Confirm>}
+      {asking?.what === 'rerun' && of && <Confirm yes="Run them again" no="Not now" onYes={yes} onNo={no}>Run the failed jobs of deploy {of.id} again ({of.sha}{of.title && `, “${of.title}”`})? It is {plan}.</Confirm>}
+      {asking?.what === 'cancel' && of && <Confirm yes="Cancel the deploy" no="Let it run" onYes={yes} onNo={no}>Cancel deploy {of.id}, {plan}? What it has uploaded so far stays as it is.</Confirm>}
       {why ? <p className="feed-note">{why}</p> : !asking && (
         <div className="ask-row" ref={row} tabIndex={-1}>
-          {live ? <button className="btn ghost" disabled={busy || d.cancelling === live.id} onClick={() => { setSaid(null); setAsking({ what: 'cancel', run: live.id }) }}>{d.cancelling === live.id ? 'Cancelling…' : 'Cancel the deploy…'}</button>
-            : <button className="btn primary" disabled={going} onClick={() => { setSaid(null); setAsking({ what: 'deploy' }) }}>{busy ? 'Asking GitHub…' : d.ask ? 'Deploying…' : 'Deploy…'}</button>}
-          {!going && newest?.state === 'failed' && <button className="btn ghost" onClick={() => { setSaid(null); setAsking({ what: 'rerun', run: newest.id }) }}>Run failed jobs again…</button>}
+          {live ? <button className="btn ghost" disabled={busy || d.cancelling === live.id} onClick={() => ask('cancel', live)}>{d.cancelling === live.id ? 'Cancelling…' : 'Cancel the deploy…'}</button>
+            : <button className="btn primary" disabled={going} onClick={() => ask('deploy')}>{busy ? 'Asking GitHub…' : d.ask ? 'Deploying…' : 'Deploy…'}</button>}
+          {!going && newest?.state === 'failed' && <button className="btn ghost" onClick={() => ask('rerun', newest)}>Run failed jobs again…</button>}
         </div>
       )}
       {!asking && <p className="feed-note">{d.workflow} on {d.ref}{!off && changed && <> · <button className="feed-more" aria-expanded={setup} onClick={() => setSetup(!setup)}>Change</button></>}</p>}

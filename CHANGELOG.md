@@ -14,8 +14,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 - A repo and its site show "Deploying" while a deploy runs, wherever it was started, but never over a problem. A failed deploy is "Deploy failed" on the repo and no longer counts as "CI failing" as well.
-- A site that stops answering during its deploy is not announced as down until it still fails after the deploy, or after 15 minutes.
-- The server refuses requests that a browser marks as sent by another website, and `POST /api/apply` needs `Content-Type: application/json` (the `sg` command sends it).
+- A site that stops answering during its deploy is not announced as down until it still fails after the deploy, or 15 minutes after it stopped answering.
+- API tokens generated in Settings can no longer apply a config that changes `auth:`, `plugins:`, or what a node deploys. `sg plan` warns of it. Make such changes in the app, or apply them with `SITEGARDEN_API_TOKEN`.
+- The server refuses requests that a browser marks as sent by another website, and `POST /api/apply` and `POST /api/estates` need `Content-Type: application/json` (the app and the `sg` command send it).
 
 ### Fixed
 - A run that left the list of recent runs while it was in progress is no longer shown as running for ever.

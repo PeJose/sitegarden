@@ -21,10 +21,12 @@ The map shows that a deploy is needed, or that one failed, and then sends you to
 - **A lost answer** (timeout, broken connection, 5xx, a server that stopped meanwhile) is never sent again. The card says that it is not known; the server looks. One new run: it is followed and called "most likely" this one. None in 3 minutes: the card says that it did not start and the button is back.
 - **Redirects are not followed when writing.** A renamed repo has to be renamed in the config first.
 - **The `deploy` check** is its own check on repo nodes with `deploy:`. It is `working` while a deploy runs, `degraded` ("Deploy failed") after a failed one, never `down`. That workflow then no longer counts for "CI failing", so one failure is told once.
-- **The site** is shown as deploying by the map (a flow on the `deploy` edge), over a healthy status only. Its own status stays what its checks say. A failing check during a deploy sends "down" only when it still fails once the deploy is over, or after 15 minutes. When the deploy ends, the site is checked at once.
+- **The site** is shown as deploying by the map (a flow on the `deploy` edge), over a healthy status only. Its own status stays what its checks say. A failing check during a deploy sends "down" only when it still fails once the deploy is over, or 15 minutes after the site failed, however many deploys follow each other. When the deploy ends, the site is checked at once.
+- **Another workflow or branch while one runs.** What is on its way belongs to the old one: it ends on the map and the site is checked. Put back, it is shown again.
+- **A clock that was set back** neither locks the button nor hides an outage: stored times that lie ahead count as now.
 - **Pace.** While a deploy runs its list is read every 15 seconds (3 minutes without a token), more slowly the longer it takes, through the same queue and limit as the rest. Unchanged answers are free with a token.
 - **One place in the scheduler.** Everything that waits for GitHub stands in one line and takes one of the four places among the running checks, so following a deploy never holds up the outage checks.
-- **`deploy:` is set in the node details,** because that is where its absence is noticed, and there is nothing to type: the server lists the workflows, reads which of them can be started by hand, and pins the choice to the default branch. It becomes a config revision like the other edits made in the app. Other branches: `sg apply`. The API tokens cannot do it.
+- **`deploy:` is set in the node details,** because that is where its absence is noticed, and there is nothing to type: the server lists the workflows, reads which of them can be started by hand, and pins the choice to the default branch. It becomes a config revision like the other edits made in the app. Other branches: `sg apply`. No API token can do it in the app; in a config the server's own token can, a generated one cannot.
 - **`deploy:` belongs to `essentials`,** so a config that has it stays valid when the GitHub plugin is turned off.
 - **Actions are refused by default.** Every request that is not a read and not on a short list of harmless ones is recorded and, in read-only mode, refused. A route added later is covered without anyone thinking of it.
 - **Refused attempts cannot push the rest out of the log:** the same one again within an hour raises a counter, and they have their own limit (500 of 2500 entries).
@@ -37,9 +39,10 @@ Refused in read-only mode: deploy, re-run, cancel, choosing the deploy workflow,
 
 | Threat | What stops it |
 |---|---|
-| A stolen or generated API token starts deploys | Generated tokens get 403 on every action; the server's own token may deploy but not choose the workflow |
+| A stolen or generated API token starts deploys | Generated tokens get 403 on every action, and a config from them that changes `auth:`, `plugins:`, or the `deploy:` or repo of a node with one is refused; the server's own token may deploy and apply such a config, but not choose the workflow in the app |
+| The config changes while the question is open | The question keeps its words and sends them along; the server compares them with the config and answers 409 |
 | Another website makes the browser send a request (Tailscale mode has no cookie to protect it) | JSON only, and requests a browser marks as coming from another site are refused, also for the older routes |
-| The browser names another repo, workflow, branch or input | It cannot: a request has a node id and maybe a run id, anything else is a 400 |
+| The browser names another repo, workflow, branch or input | It cannot: a request has a node id, maybe a run id, and what the question named, which is only compared; anything else is a 400 |
 | A forged run id, or one of another repo or workflow | It must be in the server's own list, see above |
 | Two starts for one wish | One at a time, stored before sending, no retry of any writing request |
 | Following somebody else's run | GitHub's id, or a rule that prefers "not found" |

@@ -144,12 +144,12 @@ A new token goes into the same file (steps 2, then `docker compose restart siteg
 
 ### Deploy from the map
 
-The details of a repo node, and of the site its `deploy` path leads to, can start one GitHub workflow of that repo, run the failed jobs of the last deploy again, and cancel a running one. The node names the workflow and the branch; the browser can choose neither when it starts a deploy.
+The details of a repo node, and of the site its `deploy` path leads to, can start one GitHub workflow of that repo, run the failed jobs of the last deploy again, and cancel a running one. The node names the workflow and the branch; the browser can choose neither when it starts a deploy. When they were changed while the question was open, nothing is started and you see the new ones.
 
 - **It starts once.** One deploy at a time per repo, workflow and branch, at least a minute apart and at most ten an hour. When GitHub's answer gets lost, the server sends nothing again: it looks whether the deploy started and says what it found, or that it does not know.
 - "Run failed jobs again" is offered only for the newest deploy, so an old version never lands on top of a newer one.
 - A running deploy is looked at every 15 seconds at first (every 3 minutes without the read token), also when it was started on GitHub.
-- **Who may:** people who are signed in, and `SITEGARDEN_API_TOKEN`. API tokens generated in Settings may not. Choosing the workflow needs a signed-in person. With `auth` off, everyone who can open the map may.
+- **Who may:** people who are signed in, and `SITEGARDEN_API_TOKEN`. API tokens generated in Settings may not, and they cannot get there through the config either, see [below](#run-it-on-a-server). Choosing the workflow needs a signed-in person. With `auth` off, everyone who can open the map may.
 
 **Turn it on.** First turn on [GitHub status](#github-status). Then:
 
@@ -314,7 +314,7 @@ auth:
 - `mode: tailscale` (default): a request without the header gets 401, a login not in `users` gets 403. The header is only trustworthy on loopback behind `tailscale serve`, so the server refuses to start in this mode on another address.
 - `mode: password`: a login page, a 30-day session cookie (HttpOnly, Secure, SameSite=Strict) and 5 tries per 15 minutes. Make the hash with `pnpm sg hash-password` and pass it as the secret `SITEGARDEN_PASSWORD_HASH` (or `SITEGARDEN_PASSWORD_HASH_FILE`). Setting it in tailscale mode also gives tagged devices, which have no Tailscale login, a way in.
 - API token, both modes: requests with `Authorization: Bearer <token>` matching the secret `SITEGARDEN_API_TOKEN` are let in. The CLI sends `SITEGARDEN_TOKEN`, so `SITEGARDEN_TOKEN=... pnpm sg apply --server https://sitegarden.<tailnet>.ts.net` works against a locked server.
-- Generated API tokens: Settings (the gear beside Refresh, or `/settings`) has an "API tokens" section. Name a token, copy it once (only its SHA-256 is stored), revoke it in one click. It works like `SITEGARDEN_API_TOKEN` for API calls but cannot create or revoke tokens; the env token stays as the bootstrap and recovery token.
+- Generated API tokens: Settings (the gear beside Refresh, or `/settings`) has an "API tokens" section. Name a token, copy it once (only its SHA-256 is stored), revoke it in one click. It is meant for `sg plan` and `sg apply`, from CI for example. It cannot create or revoke tokens, start deploys or updates, read the log of actions, or apply a config that changes `auth:`, `plugins:` or what a node deploys (`deploy:`, or the repo of a node with it): `sg plan` warns, `sg apply` is refused and says so. Make those changes in the app, or apply them with `SITEGARDEN_API_TOKEN`. The env token stays as the bootstrap and recovery token.
 
 The server listens on `HOST` (default `127.0.0.1`) and refuses a non-loopback address while auth is off, unless `SITEGARDEN_INSECURE=1`. `GET /api/health` is open, for health checks.
 

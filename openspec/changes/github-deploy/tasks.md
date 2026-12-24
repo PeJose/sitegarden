@@ -7,4 +7,5 @@
 - [x] 1.5 Flows on the map, held "down" messages. Verify: store, flow and alert tests.
 - [x] 1.6 Deploy section on repo and site, "Who did what" in Settings. Verify: rendering of hostile text; e2e against a local fake by thumb and by keyboard, 320 to 844 px, day and night.
 - [x] 1.7 README with the owner's steps, docs, changelog, version 1.7.0.
-- [ ] 1.8 On the owner's server: a real token with Actions: write on one repo, one deploy started, followed and one cancelled, and the run id in GitHub's answer.
+- [x] 1.8 After the review: compared targets, limits for generated tokens, flows after a config change, held outages, a clock set back. Verify: `server/actions.test.ts`, `deploy.test.ts`, `alerts.test.ts`, `sg.test.ts`, e2e.
+- [ ] 1.9 On the owner's server: a real token with Actions: write on one repo, one deploy started, followed and one cancelled, and the run id in GitHub's answer.
