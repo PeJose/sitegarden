@@ -24,4 +24,4 @@ The phone layout stops at 760 px of width, so a phone held sideways gets the des
 
 ## Impact
 
-- New `src/lib/layout.ts`, `src/map/taps.ts`, `src/ui/useSheetDrag.ts`, `src/ui/NodeSheet.tsx`; changes in `src/lib/view.ts`, `src/map/`, `src/ui/`, `src/App.tsx`, `src/index.css`. The server's tile plan and the desktop layout are unchanged.
+- New `src/lib/layout.ts`, `src/lib/usePhone.ts`, `src/map/taps.ts`, `src/ui/useSheetDrag.ts`, `src/ui/NodeSheet.tsx`; changes in `src/lib/view.ts`, `src/map/`, `src/ui/`, `src/App.tsx`, `src/index.css`. The server's tile plan and the desktop layout are unchanged.

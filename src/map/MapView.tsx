@@ -80,13 +80,13 @@ export function MapView({ world, scheme, size, collapsed, phone, onSelect }: { w
     return () => { off(); unbind() }
   }, [])
   useEffect(() => {
-    const was = framed.current
+    const old = framed.current
     framed.current = size
     if (!scene.moved) return viewport.set(initialViewport(size.w, size.h, world, mapSize.collapsed, phone))
-    if (!phone || (was.w === size.w && was.h === size.h)) return
+    if (!phone || (old.w === size.w && old.h === size.h)) return
     viewport.stop() // turned: the same place stays in the middle
     endFlight()
-    const v = recentre(viewport.current(), was, size), zoom = Math.max(v.zoom, limits().min), c: [number, number] = [size.w / 2, size.h / 2]
+    const v = recentre(viewport.current(), old, size), zoom = Math.max(v.zoom, limits().min), c: [number, number] = [size.w / 2, size.h / 2]
     viewport.set(place(zoom, c, toWorld(v, c), limits()))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [size.w, size.h, world, phone])
