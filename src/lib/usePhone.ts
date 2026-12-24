@@ -2,12 +2,25 @@ import { useSyncExternalStore } from 'react'
 import { PHONE_QUERY, SIDEWAYS_QUERY } from './layout'
 
 const query = matchMedia(PHONE_QUERY), sideways = matchMedia(SIDEWAYS_QUERY)
-export const onPhone = () => query.matches
-// The styles read the classes `phone` and `sideways` on <html>. main.tsx starts this before the first render, so nothing is measured in the other layout.
-export function watchLayout() {
-  const apply = () => { const c = document.documentElement.classList; c.toggle('phone', query.matches); c.toggle('sideways', sideways.matches) }
-  query.addEventListener('change', apply); sideways.addEventListener('change', apply)
-  apply()
+const KEYBOARD_MS = 500 // longer than the on-screen keyboard takes to leave
+let phone = query.matches
+const listeners = new Set<() => void>()
+const typing = () => !!document.activeElement?.matches('input:not([type=checkbox], [type=radio]), textarea, [contenteditable]')
+// The one value behind the hook, onPhone() and the classes `phone` and `sideways` on <html>. The on-screen keyboard can make the page as low as a phone:
+// while something is typed the layout stays, or the text would be lost with the input.
+function update() {
+  if (typing()) return
+  phone = query.matches
+  const c = document.documentElement.classList
+  c.toggle('phone', phone); c.toggle('sideways', phone && sideways.matches)
+  listeners.forEach((f) => f())
 }
-const subscribe = (changed: () => void) => { query.addEventListener('change', changed); return () => query.removeEventListener('change', changed) }
+// main.tsx starts this before the first render, so nothing is measured in the other layout.
+export function watchLayout() {
+  query.addEventListener('change', update); sideways.addEventListener('change', update)
+  document.addEventListener('focusout', () => setTimeout(update, KEYBOARD_MS))
+  update()
+}
+const subscribe = (changed: () => void) => { listeners.add(changed); return () => { listeners.delete(changed) } }
+export const onPhone = () => phone
 export const usePhone = () => useSyncExternalStore(subscribe, onPhone)

@@ -8,6 +8,7 @@ export function useSheetDrag(sheet: RefObject<HTMLElement | null>, onSwipe: (up:
   const drag = useRef<{ from: number; base: number; max: number } | null>(null)
   const dragged = useRef(false)
   const down = (e: PointerEvent<HTMLElement>) => {
+    if (e.button) return
     const el = sheet.current!, scroller = (e.target as Element).closest<HTMLElement>('.scroll')
     dragged.current = false
     if (!e.isPrimary || (scroller && scroller.scrollHeight > scroller.clientHeight)) return // this finger scrolls
@@ -16,6 +17,7 @@ export function useSheetDrag(sheet: RefObject<HTMLElement | null>, onSwipe: (up:
   const move = (e: PointerEvent<HTMLElement>) => {
     const d = drag.current
     if (!d || !e.isPrimary) return
+    if (!e.buttons) return release(e) // a mouse let go outside, before the pointer was captured
     const dy = e.clientY - d.from
     if (!dragged.current && Math.abs(dy) > TAP_PX) { dragged.current = true; e.currentTarget.setPointerCapture(e.pointerId) }
     if (!dragged.current) return

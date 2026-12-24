@@ -144,8 +144,9 @@ export function bindPane(el: HTMLElement, store: ReturnType<typeof createViewpor
     el.classList.remove('dragging')
     on.end()
     if (e.pointerType !== 'touch') return click ? on.click(pin) : undefined
-    const did = e.type === 'pointerup' ? taps.up(e.timeStamp, ptr.tapped, pin) : null
-    if (did === 'tap') on.click(pin)
+    const did = e.type === 'pointerup' ? taps.up(e.timeStamp, ptr.tapped) : null
+    if (did) (document.activeElement as HTMLElement | null)?.blur() // noClick keeps the browser from doing it: closes the keyboard and the list of problems
+    if (did && typeof did === 'object') on.click(did.pin)
     else if (did) on.zoom(did === 'in' ? 2 : 0.5, did === 'in' ? from : [(from[0] + second[0]) / 2, (from[1] + second[1]) / 2])
   }
   const down = (e: PointerEvent) => {
@@ -155,8 +156,8 @@ export function bindPane(el: HTMLElement, store: ReturnType<typeof createViewpor
     if (!ptr.size) {
       const touch = e.pointerType === 'touch'
       from = at(e)
-      pin = touch ? on.hit(from) : (e.target as Element).closest('[data-pin]')?.getAttribute('data-pin') ?? null
-      if (touch) taps.down(e.timeStamp, from)
+      if (touch) taps.down(e.timeStamp, from, on.hit(from))
+      else pin = (e.target as Element).closest('[data-pin]')?.getAttribute('data-pin') ?? null
       if (touch && taps.again) { const v = store.current(); held = { zoom: v.zoom, w: toWorld(v, from) } }
       addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up)
       el.classList.add('dragging')
@@ -174,9 +175,12 @@ export function bindPane(el: HTMLElement, store: ReturnType<typeof createViewpor
     wheel = window.setTimeout(() => { wheel = 0; on.end() }, 150)
     store.request(place(wheelZoom(v.zoom, e, mac), p, wheelWorld, limits()))
   }
+  // A tap has acted on pointerup. The click a browser makes of it afterwards would land on what that brought under the finger, such as a link in the details.
+  const noClick = (e: TouchEvent) => { if (e.cancelable) e.preventDefault() }
+  el.addEventListener('touchend', noClick, { passive: false })
   el.addEventListener('pointerdown', down)
   el.addEventListener('wheel', onWheel, { passive: false })
-  return () => { el.removeEventListener('pointerdown', down); el.removeEventListener('wheel', onWheel); clearTimeout(wheel); removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up) }
+  return () => { el.removeEventListener('touchend', noClick); el.removeEventListener('pointerdown', down); el.removeEventListener('wheel', onWheel); clearTimeout(wheel); removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up) }
 }
 
 // Labels, pins and chips scale with the map while the zoom moves and are laid out once, for the exact zoom, after it has rested.

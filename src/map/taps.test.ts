@@ -13,29 +13,37 @@ test('a finger gets the nearest pin within 22 px, and two close pins split the r
   assert.equal(nearestPin(pins, { ...v, zoom: 2 }, [530, 450]), 'a') // drawn 34 px wide each side at zoom 2: all of it counts
 })
 
+const map = { pin: null }, site = { pin: 'site' }
 test('two taps on the map are a tap and a zoom in; too slow or too far apart they are two taps', () => {
   const t = new Taps()
-  t.down(0, [100, 100]); assert.equal(t.up(50, 1, null), 'tap')
-  t.down(200, [110, 105]); assert.equal(t.again, true); assert.equal(t.up(250, 1, null), 'in')
-  t.down(400, [110, 105]); assert.equal(t.again, false); assert.equal(t.up(450, 1, null), 'tap') // the third starts over
-  t.down(800, [110, 105]); assert.equal(t.up(850, 1, null), 'tap')
-  t.down(1000, [200, 105]); assert.equal(t.up(1050, 1, null), 'tap')
+  t.down(0, [100, 100], null); assert.deepEqual(t.up(50, 1), map)
+  t.down(200, [110, 105], null); assert.equal(t.again, true); assert.equal(t.up(250, 1), 'in')
+  t.down(400, [110, 105], null); assert.equal(t.again, false); assert.deepEqual(t.up(450, 1), map) // the third starts over
+  t.down(800, [110, 105], null); assert.deepEqual(t.up(850, 1), map)
+  t.down(1000, [200, 105], null); assert.deepEqual(t.up(1050, 1), map)
 })
 
-test('a pin is picked at once and never starts a double tap; as the second tap it is part of the zoom', () => {
+test('a pin is picked at once, also right after a near miss, and never zooms', () => {
   const t = new Taps()
-  t.down(0, [10, 10]); assert.equal(t.up(40, 1, 'site'), 'tap')
-  t.down(150, [10, 10]); assert.equal(t.up(200, 1, 'site'), 'tap')
-  t.down(1000, [10, 10]); assert.equal(t.up(1040, 1, null), 'tap')
-  t.down(1150, [20, 10]); assert.equal(t.up(1200, 1, 'site'), 'in')
+  t.down(0, [10, 10], null); assert.deepEqual(t.up(40, 1), map)
+  t.down(150, [36, 10], 'site'); assert.equal(t.again, false); assert.deepEqual(t.up(200, 1), site)
+})
+
+test('a second tap at the spot of a pin means that pin, wherever the map has moved it', () => {
+  const t = new Taps()
+  t.down(0, [10, 10], 'site'); assert.deepEqual(t.up(40, 1), site)
+  t.down(150, [12, 10], null); assert.equal(t.again, false); assert.deepEqual(t.up(200, 1), site)
+  t.down(300, [12, 10], 'other'); assert.deepEqual(t.up(340, 1), site)
+  t.down(450, [42, 10], 'other'); assert.deepEqual(t.up(490, 1), { pin: 'other' }) // a finger's width away it is another pin
+  t.down(1000, [42, 10], null); assert.deepEqual(t.up(1040, 1), map)
 })
 
 test('two fingers zoom out only when they tap, and a drag is no tap', () => {
   const t = new Taps()
-  t.down(0, [10, 10]); assert.equal(t.up(120, 2, null), 'out')
-  t.down(1000, [10, 10]); assert.equal(t.up(1600, 2, null), null) // held
-  t.down(2000, [10, 10]); assert.equal(t.up(2100, 0, null), null)
-  t.down(2200, [10, 10]); assert.equal(t.again, false)
+  t.down(0, [10, 10], null); assert.equal(t.up(120, 2), 'out')
+  t.down(1000, [10, 10], null); assert.equal(t.up(1600, 2), null) // held
+  t.down(2000, [10, 10], 'site'); assert.equal(t.up(2100, 0), null)
+  t.down(2200, [10, 10], null); assert.equal(t.again, false)
 })
 
 test('dragging after a double tap zooms in downwards and out upwards', () => {

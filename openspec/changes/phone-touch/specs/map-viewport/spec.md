@@ -11,7 +11,19 @@ On touch the map SHALL zoom in around the finger on a double tap, zoom with the 
 
 #### Scenario: Double tap on a pin
 - **WHEN** the owner taps the same pin twice
-- **THEN** its details stay open and the zoom does not change
+- **THEN** its details stay open and the zoom does not change, also when the sheet or the map has moved under the finger in between
+
+#### Scenario: Near miss, then the pin
+- **WHEN** the owner taps the map beside a pin and then the pin, however soon
+- **THEN** its details open and the zoom does not change
+
+#### Scenario: Details open under the finger
+- **WHEN** a tap opens details that cover the place of the tap at once
+- **THEN** no link or button in them is pressed by that tap
+
+#### Scenario: Touch taken over by the system
+- **WHEN** a touch on a pin is cancelled
+- **THEN** nothing is picked
 
 #### Scenario: Pinch
 - **WHEN** two fingers move apart or together

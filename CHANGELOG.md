@@ -14,9 +14,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A tap picks the nearest pin within a finger's width, so pins no longer have to be hit exactly. Everything else you can tap on a phone is at least 44 pixels in size.
 - Lists and Settings fit narrow phones without cut text, and typing a token name no longer zooms the page on an iPhone.
 - With "reduce motion" turned on in the system, zoom steps and flights over the map happen at once.
+- What lies behind Settings, or behind the open menu on a phone, can no longer be reached with the Tab key. Closing Settings, or the node details with Esc, puts the keyboard focus back where it was.
 
 ### Fixed
 - Putting a second finger on the map after dragging it against its edge no longer makes the zoom jump.
+- The on-screen keyboard of a tablet or a wide phone no longer switches the layout while you type, which would lose the text.
+- The close button of Settings no longer covers text on phones.
 
 ## [1.4.0] - 2026-12-24
 

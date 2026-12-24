@@ -255,8 +255,8 @@ html.tab-hidden *, html.tab-hidden *::before, html.tab-hidden *::after { animati
   .sheet { position: fixed; left: 12px; right: 12px; top: calc(72px + var(--safe-t)); width: auto; max-height: calc(100vh - 156px); max-height: calc(100dvh - 156px - var(--safe-t) - var(--safe-b)); overscroll-behavior: contain; background: var(--solid); }
   .sheet .x { width: 44px; height: 44px; }
   .irow { flex-wrap: wrap; gap: 2px 12px; padding: 8px 0; } .irow > * { min-width: 0; overflow-wrap: anywhere; } .irow > .link { min-width: 44px; min-height: 44px; }
-  .sheet.wide { left: 0; right: 0; top: 0; max-height: none; }
-  .sheet.wide .inner { padding: calc(40px + var(--safe-t)) calc(20px + var(--safe-r)) calc(48px + var(--safe-b)) calc(20px + var(--safe-l)); } .sheet.wide .x { right: calc(8px + var(--safe-r)); top: calc(8px + var(--safe-t)); background: var(--solid); border-radius: 50%; }
+  .sheet.wide { left: 0; right: 0; top: 0; max-height: none; padding-top: calc(56px + var(--safe-t)); overflow: hidden; } /* the close button has the strip at the top to itself */
+  .sheet.wide .inner { max-height: 100%; overflow-y: auto; overscroll-behavior: contain; padding: 4px calc(20px + var(--safe-r)) calc(48px + var(--safe-b)) calc(20px + var(--safe-l)); } .sheet.wide .x { right: calc(8px + var(--safe-r)); top: calc(8px + var(--safe-t)); background: var(--solid); border-radius: 50%; }
   .kv { grid-template-columns: 96px 1fr; } .kv dd { min-width: 0; overflow-wrap: anywhere; }
   .tokform input { min-height: 44px; font-size: 16px; } .update .btn { flex: 1 1 100%; } .update a { display: inline-flex; align-items: center; min-height: 44px; }
   .b-btn, .b-add, .b-links a { min-height: 44px; } .b-sq { width: 44px; min-height: 44px; } .b-theme .funswitch { height: 44px; }
@@ -268,4 +268,5 @@ html.tab-hidden *, html.tab-hidden *::before, html.tab-hidden *::after { animati
   .pop { max-height: calc(100vh - 12px - var(--safe-t)); max-height: calc(100dvh - 12px - var(--safe-t)); } .pop .bar { margin-left: calc(-1 * var(--safe-l)); } .pop .body { gap: 10px; }
   .sheet:not(.wide) { left: calc(12px + var(--safe-l)); right: auto; top: calc(12px + var(--safe-t)); width: min(460px, 60vw); max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px - var(--safe-t) - var(--safe-b)); }
   .controls { bottom: calc(12px + var(--safe-b)); }
+  .sheet.wide { padding-top: 0; } .sheet.wide .inner { padding-top: calc(28px + var(--safe-t)); padding-right: calc(64px + var(--safe-r)); } /* here a column at the right instead */
 }

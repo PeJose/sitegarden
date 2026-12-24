@@ -75,8 +75,10 @@ function Fun({ scheme, style, toggleScheme, setStyle, world, current }: ReturnTy
     addEventListener('popstate', onPop)
     return () => removeEventListener('popstate', onPop)
   }, [])
-  const openSettings = () => { history.pushState(null, '', '/settings'); setSettings(true) }
+  const opener = useRef<HTMLElement | null>(null) // what the focus goes back to: it is lost when the page behind Settings becomes inert
+  const openSettings = () => { opener.current = document.activeElement as HTMLElement | null; history.pushState(null, '', '/settings'); setSettings(true) }
   const closeSettings = useCallback(() => { history.pushState(null, '', '/' + location.search); setSettings(false) }, [])
+  useEffect(() => { if (!settings) { opener.current?.focus({ preventScroll: true }); opener.current = null } }, [settings])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -102,24 +104,31 @@ function Fun({ scheme, style, toggleScheme, setStyle, world, current }: ReturnTy
   askedRef.current = (id) => {
     if (!nodeById(id)) return
     setMenu(false)
+    opener.current = null
     if (location.pathname === '/settings') closeSettings()
     pickFromPanel(id)
   }
   useEffect(() => onAsk((id) => askedRef.current(id)), [])
 
+  const openMenu = (open: boolean) => { if (open) { setPicked(null); setPanel(null) } setMenu(open) } // what would lie over it
+  const said = toast && <div className="toast" role="status">{toast}</div>
+
   return (
     <div className={`app${collapsed ? ' collapsed' : ''}${current ? '' : ' stale'}`} ref={app} style={{ '--inset': `${heroInset(size?.w ?? 1440, collapsed, phone)}px` } as CSSProperties}>
+      <div style={{ display: 'contents' }} inert={settings}>
       <HeroSmear scheme={scheme} seed={world.seed} appRef={app} />
-      <Hero onPanel={(id) => { setMenu(false); setPanel(id) }} onSettings={() => { setMenu(false); openSettings() }} say={say} collapsed={collapsed} onToggle={toggle} phone={phone} menu={menu} setMenu={setMenu} />
-      <div className="mapbox" ref={box}>
+      <Hero onPanel={(id) => { setMenu(false); setPanel(id) }} onSettings={() => { setMenu(false); openSettings() }} say={say} collapsed={collapsed} onToggle={toggle} phone={phone} menu={menu} setMenu={openMenu} />
+      <div className="mapbox" ref={box} inert={phone && menu}>
         {size && <MapView world={world} scheme={scheme} size={size} collapsed={collapsed} phone={phone} onSelect={(id) => { setPicked(id ? { id } : null); setPanel(null) }} />}
         <StatusStrip onPick={pickFromPanel} />
         {phone ? size && <NodeSheet picked={picked && nodeById(picked.id) ? picked : null} size={size} onClose={() => setPicked(null)} />
           : selected && nodeById(selected) && <Anchored key={selected} id={selected} boxW={size?.w ?? 1440} />}
         {panel && registry.resolve('sidepanel', 'tabs', extConfig.extensions).find((t) => t.id === panel)?.render({ onClose: () => setPanel(null), onPick: pickFromPanel })}
-        {toast && <div className="toast" role="status">{toast}</div>}
+        {!phone && said}
         {!phone && <CommandBar say={say} />}
         <Controls scheme={scheme} style={style} toggleScheme={toggleScheme} setStyle={setStyle}  />
+      </div>
+      {phone && said /* outside the box, which is inert while a command is typed in the menu */}
       </div>
       {settings && <Settings onClose={closeSettings} />}
     </div>

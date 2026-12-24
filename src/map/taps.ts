@@ -16,23 +16,27 @@ export function nearestPin(pins: Iterable<[string, Pt]>, v: Viewport, p: Pt): st
 }
 
 // Tells taps apart. A tap acts at once, so nothing waits for a second one: that is why only a tap on empty map can start a double tap.
+// A second tap at a pin's spot means that pin again, even when the map has moved it away from under the finger by then.
 export class Taps {
-  again = false // this press follows a tap on the map at the same spot
-  private last: { t: number; p: Pt } | null = null
+  again = false // this press follows a tap on the map at the same spot, and is on the map too
+  private last: { t: number; p: Pt; pin: string | null } | null = null
   private t0 = 0
   private p0: Pt = [0, 0]
-  down(t: number, p: Pt) {
-    this.again = !!this.last && t - this.last.t < TAP_MS && dist(p, this.last.p) < NEAR_PX
+  private pin: string | null = null
+  down(t: number, p: Pt, pin: string | null) {
+    const last = this.last, d = last && t - last.t < TAP_MS ? dist(p, last.p) : Infinity
+    this.pin = last?.pin && (d < FINGER_PX || (!pin && d < NEAR_PX)) ? last.pin : pin
+    this.again = !this.pin && d < NEAR_PX
     this.last = null
     this.t0 = t; this.p0 = p
   }
   // `fingers` that tapped, 0 when any of them moved.
-  up(t: number, fingers: number, pin: string | null): 'tap' | 'in' | 'out' | null {
+  up(t: number, fingers: number): { pin: string | null } | 'in' | 'out' | null {
     if (fingers === 2) return t - this.t0 < TAP_MS ? 'out' : null
     if (fingers !== 1) return null
     if (this.again) return 'in'
-    if (!pin) this.last = { t, p: this.p0 }
-    return 'tap'
+    this.last = { t, p: this.p0, pin: this.pin }
+    return { pin: this.pin }
   }
 }
 export const dragZoom = (zoom: number, dy: number) => zoom * 2 ** (dy / DRAG_PX)

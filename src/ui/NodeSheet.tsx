@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent } from 'react'
 import { nodeById } from '../mock/data'
 import { freeArea } from '../lib/view'
 import { showPin } from '../map/MapView'
@@ -6,6 +6,7 @@ import { pinAt } from '../world'
 import { useNodeCard } from './Popover'
 import { useSheetDrag } from './useSheetDrag'
 
+const RISE_MS = 300 // the second tap of a double tap comes within this
 export interface Picked { id: string; zoom?: number } // a new object for every pick, `zoom` when the map flies to it
 
 // Node details on phones. It stays mounted, so it can slide both ways, and goes on showing the last node while it leaves.
@@ -15,6 +16,8 @@ export function NodeSheet({ picked, size, onClose }: { picked: Picked | null; si
   if (picked) shown.current = picked
   const { handlers } = useSheetDrag(sheet, (up) => { if (!up) onClose() })
   const open = !!picked
+  const since = useRef(0)
+  useLayoutEffect(() => { since.current = performance.now() }, [picked])
   useEffect(() => { if (picked) sheet.current?.focus({ preventScroll: true }) }, [picked])
   useEffect(() => {
     if (!picked || !sheet.current) return
@@ -24,9 +27,11 @@ export function NodeSheet({ picked, size, onClose }: { picked: Picked | null; si
   }, [picked, size])
   const id = shown.current?.id, node = id && nodeById(id)
   if (!node) return null
-  const close = (e: { detail: number }) => { onClose(); if (!e.detail) document.querySelector<HTMLElement>(`[data-pin="${CSS.escape(node.id)}"]`)?.focus({ preventScroll: true }) } // by keyboard: back to the pin
+  const toPin = () => document.querySelector<HTMLElement>(`[data-pin="${CSS.escape(node.id)}"]`)?.focus({ preventScroll: true }) // closed by keyboard
+  const close = (e: { detail: number }) => { onClose(); if (!e.detail) toPin() }
+  const early = (e: MouseEvent<HTMLElement>) => { if (e.detail && performance.now() - since.current < RISE_MS) { e.preventDefault(); e.stopPropagation() } } // that second tap, on a sheet that has just come under the finger
   return (
-    <aside className={`pop${open ? ' open' : ''}`} ref={sheet} aria-label={`${node.name} details`} tabIndex={-1} inert={!open} {...handlers}>
+    <aside className={`pop${open ? ' open' : ''}`} ref={sheet} aria-label={`${node.name} details`} tabIndex={-1} inert={!open} onClickCapture={early} onKeyDown={(e: KeyboardEvent<HTMLElement>) => { if (e.key === 'Escape') toPin() }} {...handlers}>
       <Card key={node.id} id={node.id} onClose={close} />
     </aside>
   )
