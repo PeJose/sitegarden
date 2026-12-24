@@ -2,7 +2,7 @@ import { createECDH } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
 
 // Nothing here reaches a push service: subscriptions are made up, with an address that cannot exist, and pushes are handed to the worker by the browser itself.
-test.use({ serviceWorkers: 'allow' })
+test.use({ serviceWorkers: 'allow', channel: 'chromium' }) // the full browser: the headless shell, Playwright's default, shows no notifications
 const ecdh = createECDH('prime256v1')
 ecdh.generateKeys()
 const keys = { p256dh: ecdh.getPublicKey('base64url'), auth: Buffer.alloc(16, 1).toString('base64url') }
