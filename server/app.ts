@@ -8,10 +8,11 @@ import { bodyLimit } from 'hono/body-limit'
 import { compress } from 'hono/compress'
 import type { ConfigEstate, Positions } from '../src/gen/types'
 import { rngFor } from '../src/gen/rng'
+import { createAlerts } from './alerts'
 import { apply, want } from './apply'
 import { computePlan, estimateMs, missing } from './plan'
 import { createAuth } from './auth'
-import { addEstate, authConfig, bootstrap, canEditConfig, bus, db, forgetPosition, host, latestYaml, loadGraph, loadPositions, removeLastEstate, savePositions, schemaJson, secretWarnings, secrets, toRenderConfig, validate } from './config'
+import { addEstate, authConfig, bootstrap, canEditConfig, bus, db, forgetPosition, host, http, latestYaml, loadGraph, loadPositions, removeLastEstate, savePositions, schemaJson, secretWarnings, secrets, toRenderConfig, validate } from './config'
 import { eventsHandler } from './core/events'
 import { log } from './core/log'
 import { ConfigError, diffGraphs, type Graph, type Issue } from './core/graph'
@@ -21,6 +22,7 @@ import { createScheduler, nodeStatus } from './core/scheduler'
 import { SDK_VERSION } from './core/sdk'
 import { makeEstate } from './mock'
 import { createUpdates } from './update'
+import { createPush, deviceLabel } from './push'
 import { ART, DATA, RENDERER, currentRelease, has, hash, writeAtomic } from './store'
 
 export const app = new Hono()
@@ -78,6 +80,25 @@ app.put('/api/update', async (c) => {
   log.info(`[update] automatic updates turned ${b.auto ? 'on' : 'off'} by ${who(c)}`)
   void updates.tick()
   return c.json({ ok: true })
+})
+
+// Phone notifications. A device belongs to a person, so no API token, generated or not, may add, list or remove one. What may be told follows the config: a login that is no longer allowed gets nothing.
+const allowed = (user: string) => { const a = authConfig(); return !a.enabled || (user === 'owner' && !!secrets.value('SITEGARDEN_PASSWORD_HASH')) || (a.mode === 'tailscale' && a.users.some((u) => u.toLowerCase() === user)) }
+export const push = createPush({ db, secrets, allowed, subject: process.env.SITEGARDEN_VAPID_SUBJECT, request: http.forPlugin({ id: 'push', permissions: { network: ['*'], secrets: [], actions: [] } }, 0) })
+const person = async (c: Context, next: Next) => !authConfig().enabled || (c.get('user') && who(c) !== 'api' && !who(c).startsWith('token:')) ? next() : c.json({ error: 'notifications belong to a signed-in user' }, 403)
+const owner = (c: Context) => authConfig().enabled ? who(c).toLowerCase() : null
+app.use('/api/push*', person)
+app.get('/api/push', (c) => c.json({ key: push.key(), devices: push.devices(owner(c)).map(({ id, label, created, last_ok }) => ({ id, label, created, last_ok })) }, 200, { 'Cache-Control': 'no-store' }))
+app.post('/api/push', jsonOnly, bodyLimit({ maxSize: 8192, onError: (c) => c.json({ error: 'too big' }, 413) }), async (c) => {
+  const b = await c.req.json().catch(() => null), r = push.subscribe(owner(c), deviceLabel(c.req.header('user-agent')), b && typeof b === 'object' ? b : null)
+  return 'error' in r ? c.json({ error: r.error }, r.status) : c.json(r, 200, { 'Cache-Control': 'no-store' })
+})
+app.delete('/api/push/:id', (c) => push.remove(owner(c), Number(c.req.param('id'))) ? c.body(null, 204) : c.json({ error: 'no such device' }, 404))
+app.post('/api/push/:id/test', jsonOnly, async (c) => {
+  const d = push.devices(owner(c)).find((x) => x.id === Number(c.req.param('id')))
+  if (!d) return c.json({ error: 'gone' }, 404)
+  const outcome = await push.test(d)
+  return outcome === 'ok' ? c.json({ ok: true }) : c.json({ error: outcome ?? 'wait' }, outcome ? 502 : 429)
 })
 
 app.get('/schema.json', async (c) => c.json(await schemaJson(latestYaml())))
@@ -199,6 +220,8 @@ const key = (r: ReturnType<typeof currentRelease>) => r && `${r.id}:${r.rev}`
 app.get('/api/events', eventsHandler(bus, () => key(currentRelease())))
 const graph = createHolder(() => loadGraph(latestYaml()), bus.emit)
 export const scheduler = createScheduler({ db, emit: bus.emit, redact: secrets.redact })
+export const alerts = createAlerts({ db, push, scheduler, redact: secrets.redact, about: (id) => { const g = graph.get(), n = g?.nodes.find((x) => x.id === id); return g?.groups.find((x) => x.id === n?.group)?.label } })
+bus.on(alerts.on)
 app.post('/api/refresh', async (c) => {
   const b = (await c.req.json().catch(() => null)) as { node?: unknown } | null
   if (b?.node !== undefined && typeof b.node !== 'string') return c.json({ error: 'node must be a node id' }, 400)
@@ -250,7 +273,7 @@ async function runApply() {
   } finally { running = false }
 }
 // A good reload re-plans the checks (plugins were reloaded first) and re-renders.
-const reloaded = () => graph.reload().then((ok) => { if (ok) { secretWarnings(graph.get()!).forEach((w) => log.warn(`[secrets] ${w.message}`)); scheduler.set(graph.get()!.nodes, host.checks(), host.configured(graph.get()!.nodes)); void runApply() } })
+const reloaded = () => graph.reload().then((ok) => { if (ok) { secretWarnings(graph.get()!).forEach((w) => log.warn(`[secrets] ${w.message}`)); scheduler.set(graph.get()!.nodes, host.checks(), host.configured(graph.get()!.nodes)); alerts.keep(graph.get()!.nodes.map((n) => n.id)); void runApply() } })
 
 // Built web app next to the API; hashed files under /assets never change, the page itself is always revalidated. Unknown page paths get the app (client-side routes).
 const WEB = path.resolve(process.env.SITEGARDEN_WEB ?? path.join(import.meta.dirname, '../dist'))
@@ -276,7 +299,7 @@ export function start(port: number, addr = '127.0.0.1') {
       log.info(`[server] http://localhost:${i.port}`)
       void reloaded()
       const updateTimer = setInterval(() => void updates.tick(), 600_000).unref()
-      resolve({ port: i.port, close: () => { clearInterval(updateTimer); watcher.close(); scheduler.stop(); server.close() } })
+      resolve({ port: i.port, close: () => { clearInterval(updateTimer); watcher.close(); scheduler.stop(); alerts.stop(); push.stop(); server.close() } })
     })
   })
 }

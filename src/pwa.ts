@@ -1,3 +1,6 @@
+import { syncPush } from './push'
+import { askFor } from './select'
+
 // What the worker (public/sw.js) saves. A page loads before its first worker takes over, and an older worker saved less, so whatever was
 // fetched before that is asked for once more, through the worker: the map opens offline after one visit. The files under /a/ come from the browser's own cache.
 const SAVED = /^\/(a\/.+|api\/(release|status|config))$/
@@ -14,5 +17,6 @@ export function registerWorker() {
       }
     }).observe({ type: 'resource', buffered: true }) // stays on: a download that began before still lands here when it ends
   }, { once: true })
-  navigator.serviceWorker.register('/sw.js').catch(() => {}) // no worker: the app only loses its offline copy
+  navigator.serviceWorker.addEventListener('message', (e) => { if (e.data?.type === 'select') askFor(e.data.node) })
+  navigator.serviceWorker.register('/sw.js').then(() => syncPush()).catch(() => {}) // no worker: the app only loses its offline copy and notifications
 }

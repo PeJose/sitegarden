@@ -20,11 +20,12 @@ const pause = (ms: number, signal: AbortSignal) => new Promise<void>((done) => {
   signal.addEventListener('abort', end)
 })
 
-// Reads JSON, trying again after a failure; rejects when every try failed or `signal` is aborted. 403 is an answer, not a hiccup: it is not retried.
+const refused = (e: unknown) => e instanceof HttpError && (e.status === 401 || e.status === 403)
+// Reads JSON, trying again after a failure; rejects when every try failed or `signal` is aborted. 401 and 403 are answers, not hiccups: they are not retried.
 export async function loadJson<T>(url: string, signal: AbortSignal, { timeout, waits } = LIMITS): Promise<T> {
   for (let i = 0; ; i++) {
     try { return await once<T>(url, signal, timeout) } catch (e) {
-      if (signal.aborted || i >= waits.length || (e instanceof HttpError && e.status === 403)) throw e
+      if (signal.aborted || i >= waits.length || refused(e)) throw e
       await pause(waits[i], signal)
       if (signal.aborted) throw e
     }
@@ -45,7 +46,7 @@ export function useLoad<T>(url: string) {
       const next = await loadJson<T>(url, signal)
       if (!signal.aborted) setData(next)
     } catch (e) {
-      if (!signal.aborted) setProblem(e instanceof HttpError && e.status === 403 ? 'denied' : 'failed')
+      if (!signal.aborted) setProblem(refused(e) ? 'denied' : 'failed')
     }
   }, [url])
   useEffect(() => {

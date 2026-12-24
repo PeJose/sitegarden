@@ -80,3 +80,37 @@ self.addEventListener('fetch', (e) => {
   else if (KEEP[p]) e.respondWith(networkFirst(e, p, KEEP[p]))
   else if (e.request.mode === 'navigate' && !/^\/(api\/|login$|logout$)|\.\w+$/.test(p)) e.respondWith(networkFirst(e, PAGE, savePage)) // any address of the app is the same page
 })
+
+// Notifications, sent by server/push.ts. Every push shows one, whatever is in it: browsers take the permission away from a worker that stays silent.
+const read = (e) => { try { return e.data.json() ?? {} } catch { return {} } }
+const shown = () => self.registration.getNotifications().catch(() => [])
+self.addEventListener('push', (e) => e.waitUntil((async () => {
+  let m = read(e)
+  // Push services keep no order. A message older than one on the screen that took its place shows that one again, in silence.
+  const newer = m.tag && (await shown()).find((n) => n.data?.at > m.at && (n.tag === m.tag || n.data.close?.includes(m.tag)))
+  if (newer) m = { ...newer.data, title: newer.title, body: newer.body, tag: newer.tag, quiet: true }
+  const { title = 'sitegarden', body = 'Something changed. Open the map to see it.', tag, node, close = [], quiet, at } = m
+  const show = (more) => self.registration.showNotification(title, { body, icon: '/icon-192.png', badge: '/badge-96.png', data: { node, close, at }, ...more })
+  await show(tag ? { tag, renotify: !quiet } : {}).catch(() => show()) // a newer status of a node replaces the older one, with a sound
+  for (const n of await shown()) if (close.includes(n.tag) && !(n.data?.at > at)) n.close()
+})()))
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close()
+  const node = e.notification.data?.node
+  e.waitUntil((async () => {
+    const pages = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).filter((c) => /^\/(settings)?$/.test(new URL(c.url).pathname)) // not the sign-in page or an image
+    const page = pages.find((c) => c.focused) ?? pages.find((c) => c.visibilityState === 'visible') ?? pages[0]
+    if (page) {
+      if (node) page.postMessage({ type: 'select', node })
+      try { return await page.focus() } catch { /* it may be gone: open a new one */ }
+    }
+    await self.clients.openWindow(node ? `/?select=${encodeURIComponent(node)}` : '/')
+  })())
+})
+// The browser replaced or dropped the subscription. Not every browser says so: the app also reports its subscription on every start (src/push.ts).
+self.addEventListener('pushsubscriptionchange', (e) => e.waitUntil((async () => {
+  const push = self.registration.pushManager
+  const sub = e.newSubscription ?? (await push.getSubscription()) ?? (await push.subscribe({ userVisibleOnly: true, applicationServerKey: (await (await fetch('/api/push')).json()).key }))
+  const res = await fetch('/api/push', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...sub.toJSON(), replaces: e.oldSubscription?.endpoint, sync: true }) })
+  if (res.ok && (await res.json()).removed) await sub.unsubscribe()
+})().catch(() => {})))

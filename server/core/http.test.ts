@@ -31,8 +31,8 @@ const local = (network?: string[], secrets?: string[]) => createHttp({ secrets: 
 const ask = (c: ReturnType<typeof local>, path: string, init?: HttpInit) => c(`http://a.test:${port}${path}`, init)
 
 test('every private, loopback, link-local, CGNAT, ULA, multicast and mapped address is blocked, public ones are not', () => {
-  for (const a of ['127.0.0.1', '0.1.2.3', '10.0.0.5', '172.16.0.1', '172.31.255.255', '192.168.1.20', '169.254.169.254', '100.64.0.1', '100.127.255.255', '224.0.0.1', '::1', '::', 'fe80::1', 'fc00::1', 'fd00:ec2::254', 'ff02::1', '::ffff:10.0.0.1', '::ffff:7f00:1', '::ffff:a9fe:a9fe']) assert.ok(blocked(a), a)
-  for (const a of ['93.184.216.34', '8.8.8.8', '172.32.0.1', '100.128.0.1', '2606:4700::1111', '::ffff:8.8.8.8', '::ffff:808:808']) assert.ok(!blocked(a), a)
+  for (const a of ['127.0.0.1', '0.1.2.3', '10.0.0.5', '172.16.0.1', '172.31.255.255', '192.168.1.20', '169.254.169.254', '100.64.0.1', '100.127.255.255', '224.0.0.1', '::1', '::', 'fe80::1', 'fc00::1', 'fd00:ec2::254', 'ff02::1', '::ffff:10.0.0.1', '::ffff:7f00:1', '::ffff:a9fe:a9fe', '192.0.0.1', '198.18.0.1', '198.19.255.255', '240.0.0.1', '255.255.255.255', '::7f00:1', '::127.0.0.1', '64:ff9b::7f00:1', '64:ff9b::10.0.0.1', '2002:7f00:1::', 'fec0::1']) assert.ok(blocked(a), a)
+  for (const a of ['93.184.216.34', '8.8.8.8', '172.32.0.1', '100.128.0.1', '192.0.1.1', '198.17.255.255', '198.20.0.1', '223.255.255.255', '64:ff9c::1', '2001:4860:4860::8888', '2003::1', '2606:4700::1111', '::ffff:8.8.8.8', '::ffff:808:808']) assert.ok(!blocked(a), a)
 })
 
 test('the lookup fails when any answer is blocked, including a mixed one, and passes a public answer through unchanged', async () => {
@@ -132,6 +132,10 @@ test('cloud metadata stays blocked with allowPrivate, as a literal, mapped, by n
   for (const u of ['http://169.254.169.254/latest', 'http://[fd00:ec2::254]/', 'http://[::ffff:a9fe:a9fe]/', 'http://metadata.google.internal/']) await assert.rejects(client('127.0.0.1')(u, open), /blocked/, u)
   await assert.rejects(client('169.254.169.254')(`http://x.test:${port}/`, open), /blocked address 169\.254\.169\.254/)
   await assert.rejects(client('93.184.216.34', '::ffff:a9fe:a9fe')(`http://x.test:${port}/`, open), /blocked address/)
+  for (const a of ['64:ff9b::808:808', '64:ff9b::8.8.8.8', '64:ff9b::ac0f:1']) assert.ok(!blocked(a), a) // NAT64 to a public address
+  for (const a of ['64:ff9b::ac10:1', '64:ff9b::c0a8:101', '64:ff9b::a9fe:a9fe', '64:ff9b::6440:1', '64:ff9b::']) assert.ok(blocked(a), a)
+  for (const a of ['64:ff9b::a9fe:a9fe', '2002:a9fe:a9fe::1', '::a9fe:a9fe']) assert.ok(isMetadata(a), a)
+  assert.ok(!isMetadata('64:ff9b::a00:1') && !isMetadata('::1'))
   assert.ok(isMetadata('169.254.169.254') && !isMetadata('169.254.1.1'))
   assert.equal(conns, 0)
   assert.equal(await (await client('127.0.0.1')(`http://x.test:${port}/`, open)).text(), 'hello')

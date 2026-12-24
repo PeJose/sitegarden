@@ -21,8 +21,8 @@ test('a network error, a server error, broken JSON and a hung request are tried 
   }
 })
 
-test('it gives up after the last retry, and at once on 403', async () => {
-  for (const [status, calls] of [[500, 3], [403, 1]]) {
+test('it gives up after the last retry, and at once on 401 and 403', async () => {
+  for (const [status, calls] of [[500, 3], [401, 1], [403, 1]]) {
     const f = stub(reply(status))
     await assert.rejects(loadJson('/x', signal(), fast), { status })
     assert.equal(f.calls(), calls)

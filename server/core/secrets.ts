@@ -20,6 +20,8 @@ export function createSecrets(env: Record<string, string | undefined> = process.
   const value = (name: string) => 'value' in get(name) ? (get(name) as { value: string }).value : undefined
   return {
     value,
+    // A secret the server made itself: from here on it is redacted like the others.
+    keep(name: string, value: string) { known.add(name); cache.set(name, { value }) },
     // Declared names with no value, with the reason when the file could not be read.
     missing: (names: string[]) => names.flatMap((secret) => { const g = get(secret); return 'value' in g ? [] : [{ secret, message: g.error ? `secret ${secret} could not be read: ${g.error}` : `secret ${secret} is not set` }] }),
     // Values shorter than 4 characters would mangle ordinary text; Basic auth carries the base64 form, so that is replaced too.

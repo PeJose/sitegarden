@@ -22,7 +22,7 @@ sink.redact = secrets.redact
 export const bus = createBus(db, secrets.redact)
 // Declared secrets that have no value: not an error, `sg plan` and the log say so.
 export const secretWarnings = (g: Graph) => secrets.missing(Object.keys(g.secrets))
-const http = createHttp({ secrets })
+export const http = createHttp({ secrets })
 export const host = createHost({ baseDir: path.dirname(CONFIG_FILE), db, http, emit: bus.emit })
 let loaded = ''
 const pluginList = (text: string) => {

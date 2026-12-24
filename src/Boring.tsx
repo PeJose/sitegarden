@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { edges, groups, nodeById, nodes } from './mock/data'
 import { live, useEngine } from './live/store'
 import { NO_DEPLOY, deploy } from './live/demo'
@@ -8,6 +8,7 @@ import { FunSwitch } from './ui/Controls'
 import { ago, useNow } from './lib/time'
 import { minutesSince, statusTime } from './summary'
 import { Stale } from './ui/Stale'
+import { onAsk } from './select'
 import { plantEstate } from './world'
 
 // Boring.dc.html: same data, no ornaments. Estates are cards in a 2-column board; nodes sit in flow order inside their card.
@@ -86,6 +87,7 @@ function Side({ n }: { n: MockNode }) {
 
 export function Boring({ setStyle }: { setStyle: (s: Style) => void }) {
   const [sel, setSel] = useState(new URLSearchParams(location.search).get('select') ?? nodes[0].id)
+  useEffect(() => onAsk(setSel), [])
   const bd = board()
   const st = useEngine((s) => s)
   const now = useNow(15000)

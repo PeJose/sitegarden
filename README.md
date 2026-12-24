@@ -134,6 +134,7 @@ Plugins never see a value. A plugin makes requests only through `ctx.http(url, i
 | `SITEGARDEN_WEB` | `dist` | built web app the server serves |
 | `SITEGARDEN_DEMO` | unset | `1` loads the `mock` plugin (demo statuses and flows) |
 | `SG_RENDER_WORKERS` | CPU cores − 2 | parallel render workers |
+| `SITEGARDEN_VAPID_SUBJECT` | the project's URL | contact given to push services: an `https://` or `mailto:` address |
 | `SITEGARDEN_UPDATES` | on | `off` hides updates in Settings and never asks GitHub for new releases |
 
 ## Run it on a server
@@ -148,6 +149,15 @@ docker compose up -d               # pulls the published image; --build builds i
 ### On your phone
 
 Add the map to the home screen: in Android Chrome, menu, "Add to Home screen", "Install"; in iOS Safari, Share, "Add to Home Screen". It needs HTTPS, which `tailscale serve` provides. With no network it opens the last map, marked as offline. That copy stays in the browser until you clear the site's data, also after the session ends.
+
+### Notifications
+
+Settings has a NOTIFICATIONS section that tells this device when something goes down and when it is back up. Turn it on once per device and press "Send a test". It needs HTTPS and a signed-in user; an iPhone needs iOS 16.4 and the app on the home screen first. The server needs outgoing HTTPS to the push service of the browser (Google, Apple, Mozilla or Microsoft).
+
+- "Down" is sent when a check fails twice in a row; the second run comes 30 seconds after the first. `alert_after` counts before that. "Back up" is sent when no check of the node fails any more. Slow, paused and unknown are never sent, nor is a new node that never worked.
+- Five or more outages within five minutes are one notification. When the server itself is offline, messages are tried again for about 13 minutes; a restart in that time drops the ones still waiting, but not the "back up" of an outage that goes on.
+- The server makes its own keys and keeps them in its database. To bring your own, set the secrets `SITEGARDEN_VAPID_PUBLIC_KEY` and `SITEGARDEN_VAPID_PRIVATE_KEY` (or their `_FILE` forms; `npx web-push generate-vapid-keys` prints a pair). With new keys, each device subscribes again the next time the app is opened on it.
+- Signing out does not turn notifications off; use the switch, or remove the device from another one. A login taken out of `auth.users` gets nothing more.
 
 ### Updating
 

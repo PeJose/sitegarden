@@ -8,6 +8,7 @@ import { WEB_SDK_VERSION } from '../ext/sdk'
 import { useLoad } from '../lib/load'
 import { ago } from '../lib/time'
 import { LoadFailed } from './LoadFailed'
+import { Notifications } from './Notifications'
 import { Updates } from './Updates'
 import { estateOf, plantEstate, removeLastEstate } from '../world'
 
@@ -59,6 +60,8 @@ export function Settings({ onClose }: { onClose: () => void }) {
         </div>
 
         <Updates />
+
+        <Notifications />
 
         <div className="group">
           <div className="mono-label">PLUGINS</div>

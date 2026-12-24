@@ -180,3 +180,26 @@ test('an older version running on the file for a while still records status chan
   assert.deepEqual([...again.statusChanges('n')].map((c) => [c.prev, c.at]), [['ok', 5000], ['down', 3000], [null, 1000]])
   again.close()
 })
+
+test('notifications: a v7 file gets the tables; an endpoint is one device; old removals go with the daily prune', () => {
+  let t = 1000
+  const f = tmp(), old = new DatabaseSync(f)
+  openDb(f).close()
+  old.exec('DROP TABLE push_devices; DROP TABLE push_removed; DROP TABLE alerts; PRAGMA user_version=7')
+  old.close()
+  const db = openDb(f, () => t), d = { endpoint: 'https://p.example/1', p256dh: 'k', auth: 'a', label: 'Chrome', user: 'owner', created: 1 }
+  const id = db.savePushDevice(d)
+  assert.equal(db.savePushDevice({ ...d, auth: 'b', created: 2 }), id)
+  db.pushDelivered(id, 5)
+  assert.deepEqual(db.pushDevices().map((x) => ({ ...x })), [{ ...d, id, auth: 'b', last_ok: 5 }])
+  db.setPushRemoved('h', true)
+  t += 400 * 86_400_000
+  assert.equal(db.pushRemoved('h'), true)
+  db.prune(0)
+  assert.equal(db.pushRemoved('h'), false)
+  db.setAlert({ node: 'b', state: 'sent', at: 2, grp: 'g' }); db.setAlert({ node: 'a', state: 'pending', at: 3, grp: null }); db.setAlert({ node: 'a', state: 'sent', at: 1, grp: null })
+  assert.deepEqual(db.alerts().map((a) => [a.node, a.state]), [['a', 'sent'], ['b', 'sent']])
+  db.removeAlert('a')
+  assert.deepEqual([db.alert('a'), db.alert('b')?.grp], [undefined, 'g'])
+  db.close()
+})

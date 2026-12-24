@@ -1,4 +1,5 @@
 // Writes the app icons in public/ from favicon.svg: `pnpm icons` after the logo changes, then commit the PNGs.
+import fs from 'node:fs'
 import path from 'node:path'
 import sharp from 'sharp'
 
@@ -16,3 +17,6 @@ for (const { file, size, logo, background } of icons) {
   const icon = sharp({ create: { width: size, height: size, channels: 4, background: background ?? '#0000' } }).composite([{ input }])
   await (background ? icon.removeAlpha() : icon).png({ compressionLevel: 9 }).toFile(path.join(dir, file))
 }
+// Android draws the badge in the status bar from its alpha channel alone: the logo's outline in one colour.
+const outline = /<path[^>]*? d="([^"]+)"/.exec(fs.readFileSync(path.join(dir, 'favicon.svg'), 'utf8'))![1]
+await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="-3 -4 54 54"><path fill="#fff" d="${outline}"/></svg>`)).png({ compressionLevel: 9 }).toFile(path.join(dir, 'badge-96.png'))
