@@ -24,6 +24,10 @@ The phone layout SHALL apply below 760 px of width, and on touch screens lower t
 - **THEN** the layout, the text and the focus stay as they are
 - **AND** the layout is decided again once the input loses the focus
 
+#### Scenario: Turned while typing
+- **WHEN** the owner turns the phone while a text input has focus
+- **THEN** the layout changes at once and the text and focus stay
+
 ### Requirement: Keyboard focus stays on top
 What lies behind Settings, and on phones behind the open menu, SHALL NOT be reachable with the Tab key.
 

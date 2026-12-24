@@ -78,7 +78,13 @@ function Fun({ scheme, style, toggleScheme, setStyle, world, current }: ReturnTy
   const opener = useRef<HTMLElement | null>(null) // what the focus goes back to: it is lost when the page behind Settings becomes inert
   const openSettings = () => { opener.current = document.activeElement as HTMLElement | null; history.pushState(null, '', '/settings'); setSettings(true) }
   const closeSettings = useCallback(() => { history.pushState(null, '', '/' + location.search); setSettings(false) }, [])
-  useEffect(() => { if (!settings) { opener.current?.focus({ preventScroll: true }); opener.current = null } }, [settings])
+  useEffect(() => {
+    const el = opener.current
+    if (settings || !el) return
+    opener.current = null
+    el.focus({ preventScroll: true })
+    if (document.activeElement !== el) document.querySelector<HTMLElement>('.peek')?.focus({ preventScroll: true }) // on a phone it was in the menu, which has closed
+  }, [settings])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

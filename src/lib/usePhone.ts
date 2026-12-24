@@ -7,9 +7,12 @@ let phone = query.matches
 const listeners = new Set<() => void>()
 const typing = () => !!document.activeElement?.matches('input:not([type=checkbox], [type=radio]), textarea, [contenteditable]')
 // The one value behind the hook, onPhone() and the classes `phone` and `sideways` on <html>. The on-screen keyboard can make the page as low as a phone:
-// while something is typed the layout stays, or the text would be lost with the input.
+// while something is typed the layout stays, or the text would be lost with the input. A new width is no keyboard but a turned phone or a resized window.
+const pageWidth = () => document.documentElement.clientWidth
+let width = 0 // when the typing began
 function update() {
-  if (typing()) return
+  if (typing() && pageWidth() === width) return
+  width = pageWidth()
   phone = query.matches
   const c = document.documentElement.classList
   c.toggle('phone', phone); c.toggle('sideways', phone && sideways.matches)
@@ -18,6 +21,7 @@ function update() {
 // main.tsx starts this before the first render, so nothing is measured in the other layout.
 export function watchLayout() {
   query.addEventListener('change', update); sideways.addEventListener('change', update)
+  document.addEventListener('focusin', () => { width = pageWidth() })
   document.addEventListener('focusout', () => setTimeout(update, KEYBOARD_MS))
   update()
 }

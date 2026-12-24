@@ -464,6 +464,34 @@ test('the on-screen keyboard does not change the layout under a text, and leavin
   await page.close()
 })
 
+test('turning the phone while typing changes the layout at once and keeps the text', async ({ browser, baseURL }) => {
+  const page = await browser.newPage({ baseURL, viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true })
+  await page.goto('/?still=1')
+  await page.getByRole('button', { name: 'Show the menu' }).tap()
+  const input = page.getByRole('textbox', { name: 'Command' })
+  await input.tap()
+  await page.keyboard.type('open fern')
+  await expect(page.locator('html')).toHaveClass(/sideways/)
+  await page.setViewportSize({ width: 320, height: 568 })
+  await expect(page.locator('html')).not.toHaveClass(/sideways/)
+  await expect(input).toBeFocused()
+  await expect(input).toHaveValue('open fern')
+  const run = (await page.getByRole('button', { name: 'Run' }).boundingBox())!
+  expect(run.x + run.width).toBeLessThanOrEqual(320)
+  await page.close()
+})
+
+test('closing Settings on a phone puts the focus on the menu handle, as the menu it was opened from has closed', async ({ browser, baseURL }) => {
+  const page = await browser.newPage({ baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+  await page.goto('/?still=1')
+  await page.getByRole('button', { name: 'Show the menu' }).tap()
+  await page.getByRole('button', { name: 'Settings →' }).press('Enter')
+  await expect(page.getByRole('region', { name: 'Settings' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button', { name: 'Show the menu' })).toBeFocused()
+  await page.close()
+})
+
 test('a low window with a mouse keeps the desktop layout', async ({ browser, baseURL }) => {
   const page = await browser.newPage({ baseURL, viewport: { width: 1200, height: 450 }, hasTouch: false, isMobile: false })
   await page.goto('/')
