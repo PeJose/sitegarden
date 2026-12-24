@@ -72,6 +72,7 @@ Root slots defined by the core:
 |---|---|---|
 | `map` | `layers` | `layer:*` extensions, ordered by `order` |
 | `sidepanel` | `tabs` | `tab:*` |
+| `node` | `details` | `details:*`, sections in the details of a node |
 | `nav` | `views` | `view:*` |
 | `palette` | `commands` | `command:*` |
 
@@ -147,16 +148,17 @@ export default definePlugin({
 - **Supported API: React 18 through `preact/compat` 10.** Plugins import `react` and `react-dom` as usual; the host's build aliases them to `preact/compat` (and `react/jsx-runtime` to `preact/jsx-runtime`). Hooks, `memo`, `Fragment`, `createPortal`, `useSyncExternalStore`, `useId`, `Suspense`/`lazy`, class error boundaries and `dangerouslySetInnerHTML` work. Not supported: `use()`, `useActionState`, `useOptimistic`, `ref` as a plain prop (use `forwardRef`), `<title>` hoisting; `startTransition` runs immediately. Events are native DOM events (no synthetic layer), `onChange` on inputs fires on `input`. No StrictMode double render in dev.
 - A plugin must not bundle its own copy of `preact` or `react`: two runtimes break hooks. The conformance kit fails a plugin that does.
 - Dev mode: the host's Vite dev server hot-reloads a plugin (`@preact/preset-vite`, prefresh).
-- `vite/sitegarden-plugins.ts` reads the config's `plugins:` (`SITEGARDEN_CONFIG`, default `sitegarden.yaml`) at build time and imports each manifest's `web` entry as `virtual:sitegarden-web-plugins`; an unreadable manifest fails the build. At runtime a bundled plugin registers only when `/api/config` lists it in `plugins` (loaded on the server), so removing it from the config hides its web part without a rebuild; adding one needs a rebuild. A plugin whose `register` throws is logged and leaves nothing behind.
+- `vite/sitegarden-plugins.ts` reads the config's `plugins:` (`SITEGARDEN_CONFIG`, default `sitegarden.yaml`) at build time and imports each manifest's `web` entry as `virtual:sitegarden-web-plugins`; an unreadable manifest fails the build. At runtime a bundled plugin registers only when `/api/config` lists it in `plugins` (loaded on the server), so removing it from the config hides its web part without a rebuild. The web parts of the app's own `plugins/` are always in the build, so those can be turned on in a published image; adding a plugin of your own needs a rebuild. A plugin whose `register` throws is logged and leaves nothing behind.
 - A web plugin imports only `@sitegarden/web-sdk` (`src/ext/sdk.ts`), never other `src/` files. `ctx.add` accepts only ids of the plugin's own id (`kind:<plugin>:name`).
 
 ## Plugin API v1 (frozen)
 
 Stable until v2: additive changes bump the minor (`SDK_VERSION`, `WEB_SDK_VERSION`); removals or changed meaning need v2. Everything not listed is internal.
 
-- **Server** (`server/core/sdk.ts`, `SDK_VERSION`): `definePlugin`, every member of `PluginContext`, `CheckResult` (`status`, `detail?`, `ms?`), `Status`.
-- **Web** (`src/ext/sdk.ts`, `WEB_SDK_VERSION` 1.0.0): `defineWebPlugin({ id, register(ctx) })`, `WebPluginContext` (`id`, `add`, `override`), `useNodes()`, `useStatuses()` (with `CheckState`), `Extension` (`id`, `slot`, `input`, `order?`, `title?`, `render`), `Render`, `Status`.
-- **Slots**: `map/layers` (`layer:*`) and `sidepanel/tabs` (`tab:*`; `title` labels the hero menu button, `render` gets `{ onClose, onPick(nodeId) }`).
+- **Server** (`server/core/sdk.ts`, `SDK_VERSION`): `definePlugin`, every member of `PluginContext`, `CheckResult` (`status`, `detail?`, `ms?`, `same?`), `CheckDef`, `Status`. Since 1.4 a check can have `when(node)` (which nodes it watches), `serial: true` (one node at a time, for a check that waits for one slow service: it then never takes more than one of the scheduler's four places), `words` (its own words for a status, in place of "Slow"; such a check adds no response times) and `details(node)` (JSON for the node details, served at `/api/details/<check>?node=<id>` with secrets redacted); `run(node, { asked })` learns whether somebody pressed "Check now" and may return nothing (it was not time to look) or `same: true` (nothing new: only the time of the last result moves, no history row and no stored event; open pages are told). `ctx.secret(name)` says `set`, `missing` or `unreadable`, never the value.
+- **Manifest**: `offer: "<what it does>"` gives a plugin in the app's own `plugins/` a switch in Settings.
+- **Web** (`src/ext/sdk.ts`, `WEB_SDK_VERSION` 1.1.0): `defineWebPlugin({ id, register(ctx) })`, `WebPluginContext` (`id`, `add`, `override`), `useNodes()`, `useStatuses()` (with `CheckState`), `useDetails(check, nodeId)` (since 1.1: `{ data, failed, now }`, read again when the check has news and once a minute), `Extension` (`id`, `slot`, `input`, `order?`, `title?`, `render`), `Render`, `Status`.
+- **Slots**: `map/layers` (`layer:*`) and `sidepanel/tabs` (`tab:*`; `title` labels the hero menu button, `render` gets `{ onClose, onPick(nodeId) }`), and since 1.1 `node/details` (`details:*`; `render` gets `{ nodeId }`, the host's CSS has `feed` classes for lists).
 
 ## Config schema merging
 

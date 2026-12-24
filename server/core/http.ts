@@ -45,6 +45,7 @@ export interface HttpResponse { status: number; headers: Headers; text(): Promis
 export function createHttp({ secrets, lookup = dns.lookup, isBlocked = blocked }: { secrets: Secrets; lookup?: Lookup; isBlocked?: (addr: string) => boolean }) {
   const agents = { guarded: new Agent({ connect: { lookup: checkedLookup(lookup, isBlocked) } }), open: new Agent({ connect: { lookup: checkedLookup(lookup, isMetadata) } }) }
   return {
+    secretState: secrets.state,
     forPlugin: (m: Pick<Manifest, 'id' | 'permissions'>, maxHops = MAX_HOPS) => async (url: string, init: HttpInit = {}): Promise<HttpResponse> => {
       const { timeoutMs = 10_000, maxBytes = 5 * MB } = init
       // Only names the plugin lists may be substituted, and only in the URL and header values.

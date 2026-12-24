@@ -12,7 +12,7 @@ import { createAlerts } from './alerts'
 import { apply, want } from './apply'
 import { computePlan, estimateMs, missing } from './plan'
 import { createAuth } from './auth'
-import { addEstate, authConfig, bootstrap, canEditConfig, bus, db, forgetPosition, host, http, latestYaml, loadGraph, loadPositions, removeLastEstate, savePositions, schemaJson, secretWarnings, secrets, toRenderConfig, validate } from './config'
+import { addEstate, authConfig, bootstrap, canEditConfig, bus, db, forgetPosition, host, http, latestYaml, loadGraph, loadPositions, offered, removeLastEstate, savePositions, schemaJson, secretWarnings, secrets, setPlugin, toRenderConfig, validate } from './config'
 import { eventsHandler } from './core/events'
 import { log } from './core/log'
 import { ConfigError, diffGraphs, type Graph, type Issue } from './core/graph'
@@ -39,7 +39,7 @@ const guard = async (c: Context, next: Next) => canEditConfig(c) ? next() : c.js
 // Everything the settings page shows. Plugin failure reasons stay in the log: never `error` or `dir`.
 app.get('/api/settings', (c) => {
   const rev = db.latestRev(), r = rev ? db.getRev(rev) : undefined
-  return c.json({ version: VERSION, sdk: SDK_VERSION, renderer: RENDERER, demo: demo(), config: r ? { rev: r.rev, at: r.at, source: r.source } : null, plugins: host.plugins().map((p) => ({ id: p.id, version: p.version, status: p.status })) }, 200, { 'Cache-Control': 'no-store' })
+  return c.json({ version: VERSION, sdk: SDK_VERSION, renderer: RENDERER, demo: demo(), config: r ? { rev: r.rev, at: r.at, source: r.source } : null, plugins: host.plugins().map((p) => ({ id: p.id, version: p.version, status: p.status })), offers: offered().map(({ id, offer, on, secrets }) => ({ id, offer, on, secrets })) }, 200, { 'Cache-Control': 'no-store' })
 })
 
 // Generated API tokens: the value leaves the server once, in the POST response; only its SHA-256 is stored. A generated token cannot manage tokens.
@@ -200,6 +200,21 @@ app.post('/api/apply', async (c) => {
   return c.json({ rev: await commit(b.yaml, 'cli', base, b.render === 'client' && b.positions && typeof b.positions === 'object' ? (b.positions as Positions) : undefined) })
 })
 
+app.put('/api/plugins/:id', manage, guard, jsonOnly, async (c) => {
+  const b = (await c.req.json().catch(() => null)) as { on?: unknown } | null, base = db.latestRev(), o = offered().find((x) => x.id === c.req.param('id'))
+  if (typeof b?.on !== 'boolean') return c.json({ error: 'on must be true or false' }, 400)
+  if (!o) return c.json({ error: 'no such plugin' }, 404)
+  if (o.on === b.on) return c.json({ rev: base })
+  let rev: number
+  try { rev = await commit(setPlugin(latestYaml(), o.dir, b.on), 'gui', base) } catch (e) {
+    const before = await validate(latestYaml()).then(() => null, (x: unknown) => x) // was it wrong already?
+    if (e instanceof DriftError || !(before instanceof ConfigError)) throw e
+    return c.json({ error: 'stored config is invalid', issues: rejected(before.message, before.issues) }, 422)
+  }
+  log.info(`[plugins] ${o.id} turned ${b.on ? 'on' : 'off'} by ${who(c)}`)
+  return c.json({ rev })
+})
+
 app.post('/api/estates', async (c) => {
   // An explicit estate in the body is planted as given; an empty body plants a random one.
   const body = (await c.req.json().catch(() => null)) as ConfigEstate | null
@@ -221,7 +236,7 @@ app.delete('/api/estates/last', async (c) => {
 const key = (r: ReturnType<typeof currentRelease>) => r && `${r.id}:${r.rev}`
 app.get('/api/events', eventsHandler(bus, () => key(currentRelease())))
 const graph = createHolder(() => loadGraph(latestYaml()), bus.emit)
-export const scheduler = createScheduler({ db, emit: bus.emit, redact: secrets.redact })
+export const scheduler = createScheduler({ db, emit: bus.emit, tell: bus.tell, redact: secrets.redact })
 export const alerts = createAlerts({ db, push, scheduler, redact: secrets.redact, about: (id) => { const g = graph.get(), n = g?.nodes.find((x) => x.id === id); return g?.groups.find((x) => x.id === n?.group)?.label } })
 bus.on(alerts.on)
 app.post('/api/refresh', async (c) => {
@@ -234,9 +249,10 @@ const POINTS = 48
 app.get('/api/status', (c) => {
   if (!graph.get()) return c.json({ pending: true }, 503, { 'Cache-Control': 'no-store' }) // still starting: "no nodes" would look like an answer
   const lastEventId = db.lastEventId(), live = scheduler.active(), snaps = db.snapshots().filter((s) => live.has(`${s.check_id}@${s.node}`)), nodes: Record<string, unknown> = {}
+  const words = Object.fromEntries(host.checks().flatMap((k) => (k.words ? [[k.id, k.words]] : [])))
   for (const n of graph.get()!.nodes) {
     const own = snaps.filter((s) => s.node === n.id), state = nodeStatus(db, n.id, own, scheduler.known(n.id)) // a check removed from the config no longer counts
-    const points = (limit: number) => db.history(n.id, limit).filter((r) => live.has(`${r.check_id}@${n.id}`) && (r.ms !== null || r.status !== 'ok')).slice(-POINTS)
+    const points = (limit: number) => db.history(n.id, limit).filter((r) => live.has(`${r.check_id}@${n.id}`) && !(r.check_id in words) && (r.ms !== null || r.status !== 'ok')).slice(-POINTS)
     let history = points(POINTS)
     if (history.length < POINTS) history = points(500) // some of the newest rows add no point: look further back
     const withMs = own.filter((s) => s.ms !== null).sort((a, b) => b.at - a.at)[0]
@@ -247,7 +263,13 @@ app.get('/api/status', (c) => {
       checks: own.map((s) => ({ id: s.check_id, status: s.status, detail: s.detail, at: s.at, ms: s.ms })),
     }
   }
-  return c.json({ lastEventId, demo: demo(), nodes }, 200, { 'Cache-Control': 'no-store' })
+  return c.json({ lastEventId, demo: demo(), words, nodes }, 200, { 'Cache-Control': 'no-store' })
+})
+// What a check knows about a node beyond its status, for the open card.
+app.get('/api/details/:check', (c) => {
+  const id = c.req.param('check'), n = graph.get()?.nodes.find((x) => x.id === c.req.query('node')), check = host.checks().find((x) => x.id === id)
+  if (!n || !check?.details || !scheduler.active().has(`${id}@${n.id}`)) return c.json({ error: 'no such details' }, 404)
+  return c.body(secrets.redact(JSON.stringify(check.details(n) ?? null)), 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
 })
 let last = key(currentRelease())
 const debounce = (ms: number, f: () => void) => { let t: ReturnType<typeof setTimeout>; return () => { clearTimeout(t); t = setTimeout(f, ms) } }

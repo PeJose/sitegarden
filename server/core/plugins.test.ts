@@ -32,7 +32,7 @@ test('plugins load in dependsOn order, whatever the list order; registrations ar
 test('a plugin for a newer apiVersion is refused with both versions, others load', async () => {
   const h = createHost({ baseDir })
   await h.load(['./newer-api', './base'])
-  assert.match(status(h)['newer-api']!, /\^2.*1\.3\.0/)
+  assert.match(status(h)['newer-api']!, /\^2.*1\.4\.0/)
   assert.equal(status(h).base, 'loaded')
 })
 
@@ -103,11 +103,11 @@ test('ctx.http reaches only what the manifest permits, and substitutes only the 
     process.env.FX_URL = url
     const h = createHost({ baseDir, http: client })
     await h.load(['./fetcher'])
-    assert.deepEqual(await h.checks()[0].run({ id: 'n', type: 't' }), { status: 'ok', detail: 'Bearer tok-123456' })
+    assert.deepEqual(await h.checks()[0].run({ id: 'n', type: 't' }, { asked: false }), { status: 'ok', detail: 'Bearer tok-123456' })
     // the same call from a plugin whose manifest has no permissions
     const bare = createHost({ baseDir, http: client, importModule: async () => ({ default: { id: 'base', register: (ctx) => void ctx.registerCheck({ id: 'x', every: '1m', run: async () => ({ status: 'ok', detail: await (await ctx.http(url, { allowPrivate: true })).text() }) }) } }) })
     await bare.load(['./base'])
-    await assert.rejects(Promise.resolve(bare.checks()[0].run({ id: 'n', type: 't' })), /plugin base may not call 127\.0\.0\.1/)
+    await assert.rejects(Promise.resolve(bare.checks()[0].run({ id: 'n', type: 't' }, { asked: false })), /plugin base may not call 127\.0\.0\.1/)
   } finally { server.close() }
 })
 
@@ -122,4 +122,12 @@ test('a check type is listed, builds scheduler entries from node config and is r
   assert.deepEqual(seen, [['ping', 'n', 'base', 2]])
   await h.unloadAll()
   assert.deepEqual([h.checkTypes(), h.configured(nodes)], [[], []])
+})
+
+test('ctx.secret says whether a listed secret has a value, never the value, and nothing about others', async () => {
+  const secrets = createSecrets({ GOOD: 'tok-123456', BAD_FILE: '/nope' }), seen: unknown[] = []
+  const h = createHost({ baseDir, http: createHttp({ secrets }), importModule: async () => ({ default: { id: 'fetcher', register: (ctx) => { for (const n of ['FX_TOKEN', 'GOOD']) try { seen.push(ctx.secret(n)) } catch (e) { seen.push((e as Error).message) } } } }) })
+  await h.load(['./fetcher'])
+  assert.deepEqual(seen, ['missing', 'plugin fetcher may not use secret GOOD'])
+  assert.deepEqual(['GOOD', 'BAD', 'NONE'].map(secrets.state), ['set', 'unreadable', 'missing'])
 })

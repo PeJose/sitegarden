@@ -1,0 +1,15 @@
+{
+  "name": "@sitegarden/github",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "sitegarden": {
+    "id": "github",
+    "apiVersion": "^1.4",
+    "dependsOn": { "essentials": "^1" },
+    "server": "./server.ts",
+    "web": "./web.tsx",
+    "offer": "GitHub status: CI, recent runs, commits and open pull requests of your repos",
+    "permissions": { "network": ["api.github.com"], "secrets": ["GITHUB_READ"] }
+  }
+}

@@ -36,7 +36,7 @@ export function StatusStrip({ onPick, onSettings }: { onPick: (id: string) => vo
             <button key={n.id} role="menuitem" className="prow" onClick={() => { setOpen(false); onPick(n.id) }}>
               <Dot status={st.nodes[n.id].status} size={10} radius={3} />
               <span className="pname"><b>{n.name}</b><span>{groups.find((g) => g.id === n.group)?.label}</span></span>
-              <span className="preason">{reasonOf(st.nodes[n.id], statusTime(st, now))}</span>
+              <span className="preason">{reasonOf(st.nodes[n.id], statusTime(st, now), st.words)}</span>
             </button>
           ))}
         </div>

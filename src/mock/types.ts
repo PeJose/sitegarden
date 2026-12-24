@@ -43,6 +43,7 @@ export interface NodeState {
   checks: CheckState[]
 }
 
+export type Words = Record<string, Partial<Record<Status, string>>> // check id -> its own words for a status, in place of "Slow"
 export type Link = 'live' | 'offline' | 'signedout' // whether the statuses are current, and if not, why
 
 export interface EngineState {
@@ -52,5 +53,6 @@ export interface EngineState {
   edges: Record<string, { lastResult: 'ok' | 'failed' | null }>
   flows: Record<string, 'deploy' | 'webhook'> // edge id -> flow in flight
   demo: boolean // the server runs the mock plugin: the client may play deploy/webhook flows
+  words: Words
   updatedAt: number
 }

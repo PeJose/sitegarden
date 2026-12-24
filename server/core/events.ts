@@ -9,7 +9,7 @@ const OVERLAP_MS = 60_000 // a fresh page reads /api/status beside the stream: t
 // `redact` runs over every string in an event before it is stored or pushed.
 export function createBus(db: Db, redact = (s: string) => s) {
   const scrub = (v: unknown): unknown => typeof v === 'string' ? redact(v) : Array.isArray(v) ? v.map(scrub) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, scrub(x)])) : v
-  const listeners = new Set<(e: StoredEvent) => void>()
+  const listeners = new Set<(e: StoredEvent) => void>(), open = new Set<(type: string, data: unknown) => void>()
   const prune = () => db.prune(Date.now() - KEEP_DAYS * 86_400_000)
   prune()
   setInterval(prune, 86_400_000).unref() // a server that runs for months still drops old rows
@@ -20,6 +20,9 @@ export function createBus(db: Db, redact = (s: string) => s) {
       listeners.forEach((f) => f(e))
       return e
     },
+    // For the pages that are open now, and nobody else: not stored, not replayed, not seen by `on`.
+    tell(type: string, data: unknown) { open.forEach((f) => f(type, scrub(data))) },
+    onTell(f: (type: string, data: unknown) => void) { open.add(f); return () => void open.delete(f) },
     on(f: (e: StoredEvent) => void) { listeners.add(f); return () => void listeners.delete(f) },
   }
 }
@@ -35,8 +38,8 @@ export const eventsHandler = (bus: Bus, initial: () => string | null, keepAliveM
     sent = e.id
     void s.writeSSE({ id: String(e.id), event: e.type, data: JSON.stringify(e.data) })
   }
-  const off = bus.on(send)
-  s.onAbort(off)
+  const off = bus.on(send), quiet = bus.onTell((event, data) => void s.writeSSE({ event, data: JSON.stringify(data) })) // no id: the cursor stays
+  s.onAbort(() => { off(); quiet() })
   const first = initial()
   if (fresh && first) void s.writeSSE({ event: 'release', data: JSON.stringify(first) }) // no id: a fresh page learns the current release without moving the cursor
   // One release event is enough to load the map: a fresh page already got the current one, a returning page gets the newest it missed.

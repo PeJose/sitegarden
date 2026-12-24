@@ -5,6 +5,7 @@ world:
 plugins:
   - ./plugins/essentials
   - ./plugins/mock
+  - ./plugins/github # nodes with a `mock:` block get made-up data, no request goes out
 groups:
   - id: fernhill
     label: fernhill

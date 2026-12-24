@@ -51,7 +51,7 @@ export function Hero({ onPanel, say, collapsed, onToggle, phone, menu, setMenu }
             <span className="hl">{sum.subject}</span> {sum.quiet}.{' '}
             {sum.redeploying ? (
               <>A <u>redeploy</u> is already on its way; everything else is in bloom.</>
-            ) : redeploy ? (
+            ) : redeploy && !sum.word ? (
               <>A <button className="uline" disabled={!st.demo} title={st.demo ? undefined : NO_DEPLOY} onClick={() => deploy(redeploy.id)}>redeploy</button> might help; everything else is in bloom.</>
             ) : (
               <>Everything else is in bloom.</>

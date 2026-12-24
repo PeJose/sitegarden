@@ -9,7 +9,7 @@ import { createBus } from './core/events'
 import { createHttp } from './core/http'
 import { log, sink } from './core/log'
 import { createSecrets } from './core/secrets'
-import { createHost, withDemo } from './core/plugins'
+import { createHost, offers, withDemo } from './core/plugins'
 import { DATA, writeAtomic } from './store'
 
 export const CONFIG_FILE = path.resolve(process.env.SITEGARDEN_CONFIG ?? path.join(import.meta.dirname, '../sitegarden.yaml'))
@@ -96,7 +96,15 @@ function edit<T extends object | null>(text: string, f: (doc: YAML.Document) => 
   const out = f(doc)
   return { yaml: doc.toString({ lineWidth: 0 }), out }
 }
-const seq = (doc: YAML.Document, key: string) => (doc.get(key, true) ?? (doc.set(key, new YAML.YAMLSeq()), doc.get(key, true))) as YAML.YAMLSeq
+// The list under `key`, made when it is missing or has nothing under it.
+function seq(doc: YAML.Document, key: string) {
+  const old = doc.get(key, true) as YAML.Node | undefined
+  if (old && !(YAML.isScalar(old) && old.value === null)) return old as YAML.YAMLSeq
+  const list = new YAML.YAMLSeq()
+  if (old) Object.assign(list, { commentBefore: [old.commentBefore, old.comment].filter(Boolean).join('\n') || undefined })
+  doc.set(key, list)
+  return list
+}
 const MOCK = ['checks', 'baseMs', 'initialStatus']
 export const addEstate = (text: string, e: ConfigEstate) => edit(text, (doc) => {
   const add = (key: string, item: unknown) => seq(doc, key).add(doc.createNode(item))
@@ -108,6 +116,16 @@ export const addEstate = (text: string, e: ConfigEstate) => edit(text, (doc) => 
   for (const x of e.edges) add('edges', x)
   return {}
 }).yaml
+// Adds a bundled plugin to `plugins:`, or takes it out.
+const configDir = path.dirname(CONFIG_FILE)
+export const setPlugin = (text: string, dir: string, on: boolean) => edit(text, (doc) => {
+  const list = seq(doc, 'plugins'), here = (item: unknown) => { const v = YAML.isScalar(item) ? item.value : item; return typeof v === 'string' && path.resolve(configDir, v) === dir }
+  if (!on) list.items = list.items.filter((x) => !here(x))
+  else if (!list.items.some(here)) { const rel = path.relative(configDir, dir); list.add(doc.createNode(rel.startsWith('.') ? rel : `./${rel}`)) }
+  return {}
+}).yaml
+// Bundled plugins with a switch in Settings, and whether their secrets have values (never the values).
+export const offered = () => offers().map((o) => ({ id: o.id, dir: o.dir, offer: o.offer, on: pluginList(latestYaml()).some((e) => path.resolve(configDir, e) === o.dir), secrets: o.secrets.map((name) => ({ name, state: secrets.state(name) })) }))
 // null when only one group is left
 export function removeLastEstate(text: string): { yaml: string; id: string } | null {
   const r = edit<{ id: string } | null>(text, (doc) => {

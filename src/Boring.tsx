@@ -6,7 +6,8 @@ import type { MockNode, Status } from './mock/types'
 import type { SettingsPage } from './App'
 import { gear } from './ui/icons'
 import { ago, useNow } from './lib/time'
-import { minutesSince, statusTime } from './summary'
+import { minutesSince, statusTime, wordOf } from './summary'
+import { nodeDetails } from './ui/Popover'
 import { Stale } from './ui/Stale'
 import { onAsk } from './select'
 import { plantEstate } from './world'
@@ -46,7 +47,7 @@ const boringLinks = (n: MockNode) => {
 
 function Side({ n }: { n: MockNode }) {
   const st = useEngine((s) => s.nodes[n.id])
-  const demo = useEngine((s) => s.demo), link = useEngine((s) => s.link), seen = useEngine((s) => s.seen)
+  const words = useEngine((s) => s.words), demo = useEngine((s) => s.demo), link = useEngine((s) => s.link), seen = useEngine((s) => s.seen)
   const now = useNow(15000)
   const edge = edges.find((e) => e.type === 'deploy' && nodeById(e.from)?.group === n.group)
   const tint = st.status === 'down' ? ['#FEF2F2', '#FECACA'] : st.status === 'ok' ? ['#F0FDF4', '#BBF7D0'] : ['#EFF6FF', '#BFDBFE']
@@ -60,7 +61,7 @@ function Side({ n }: { n: MockNode }) {
         <div className="b-sm">{n.name} · {n.host}</div>
       </div>
       <div className="b-status" style={{ background: tint[0], borderColor: tint[1] }}>
-        <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 15, fontWeight: 600, color: textColor(st.status) }}><Marker status={st.status} size={10} />{LABEL[st.status]}</span>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 15, fontWeight: 600, color: textColor(st.status) }}><Marker status={st.status} size={10} />{wordOf(words, st) ?? LABEL[st.status]}</span>
         <span className="b-sm" style={{ color: '#374151' }}>{st.status === 'down' ? `down ${minutesSince(st.since, statusTime({ link, seen }, now))} min` : `${st.responseMs ? `200 · ${st.responseMs} ms · ` : ''}${ago(st.lastChecked, now)}`}</span>
       </div>
       {st.history.length > 0 && (
@@ -73,6 +74,7 @@ function Side({ n }: { n: MockNode }) {
           <div className="b-sm">Response time, last 24 h</div>
         </div>
       )}
+      {nodeDetails(n.id)}
       <div>
         <div className="b-h">Links</div>
         <div className="b-links">{boringLinks(n).map((l) => <a key={l.url} href={l.url} target="_blank" rel="noreferrer">{l.label}</a>)}</div>
@@ -119,7 +121,7 @@ export function Boring({ page }: { page: SettingsPage }) {
             return (
               <button key={n.id} className={`b-node ${sel === n.id ? 'sel' : ''} ${s === 'down' ? 'down' : ''}`} style={{ left: bd.pos[n.id][0], top: bd.pos[n.id][1] }} onClick={() => setSel(n.id)}>
                 <span style={{ fontSize: 14, fontWeight: 600 }}>{WORD[n.type]}</span>
-                <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: textColor(s) }}><Marker status={s} size={8} />{LABEL[s]}</span>
+                <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: textColor(s) }}><Marker status={s} size={8} />{(st.nodes[n.id] && wordOf(st.words, st.nodes[n.id])) ?? LABEL[s]}</span>
               </button>
             )
           })}

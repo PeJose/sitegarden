@@ -3,6 +3,18 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.6.0] - 2026-12-24
+
+### Added
+- GitHub status: a repo on the map shows whether CI passes on its default branch, and its details list the recent runs, the open pull requests ("Waiting to ship") and the latest commits, each with a link. It only reads. It is off until you turn it on under Plugins in Settings; private repos need a token, see "GitHub status" in the README.
+- Settings shows plugins that come with the app with a switch, and whether their tokens are set (never the tokens).
+- Plugin API 1.4 and web SDK 1.1: checks that attach themselves to nodes, have their own words for a status, report "nothing new", and give details to a section in the node details. See `docs/plugins.md`.
+
+### Changed
+- A plugin's check can run for one node at a time, so waiting for a slow service never delays the checks of your sites.
+- When something is down and something else only slow, the menu names what is down first.
+- The published image contains the web part of every plugin that comes with the app, so turning one on needs no build.
+
 ## [1.5.2] - 2026-12-24
 
 ### Added

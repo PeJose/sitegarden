@@ -1,14 +1,14 @@
 import { useSyncExternalStore } from 'react'
 import { edges, nodeById, nodes } from '../mock/data'
-import type { EngineState, Link, NodeState } from '../mock/types'
+import type { EngineState, Link, NodeState, Words } from '../mock/types'
 
 export const still = typeof location !== 'undefined' && new URLSearchParams(location.search).has('still') // screenshots: snapshot only, no events
-export interface Snapshot { lastEventId: number; demo: boolean; nodes: Record<string, Omit<NodeState, 'lastChecked' | 'since'> & { lastChecked: number | null; since: number | null }> }
+export interface Snapshot { lastEventId: number; demo: boolean; words?: Words; nodes: Record<string, Omit<NodeState, 'lastChecked' | 'since'> & { lastChecked: number | null; since: number | null }> }
 export interface Reading { snap: Snapshot | null; link: Link; at: number; from: number } // `at`: when the server gave this answer; `from`: how many events had arrived when it was asked
 
 // Every status comes from the server: /api/status once, then the SSE events. The demo overlay (`working`) is the only thing the client adds.
 class Live {
-  private state: EngineState = { link: 'live', seen: 0, nodes: {}, edges: {}, flows: {}, demo: false, updatedAt: Date.now() }
+  private state: EngineState = { link: 'live', seen: 0, nodes: {}, edges: {}, flows: {}, demo: false, words: {}, updatedAt: Date.now() }
   private server: Record<string, NodeState> = {}
   private working = new Set<string>()
   private lastId = 0
@@ -34,7 +34,7 @@ class Live {
       if (!snap && this.server[n.id]) return [n.id, this.server[n.id]]
       return [n.id, s ? { ...s, lastChecked: s.lastChecked ?? 0, since: s.since ?? now } : { status: 'unknown', lastChecked: 0, since: now, responseMs: null, history: [], checks: [] }]
     }))
-    this.set({ link, seen: snap ? at : this.state.seen, demo: link === 'live' && !!snap?.demo, edges: Object.fromEntries(edges.map((e) => [e.id, this.state.edges[e.id] ?? { lastResult: 'ok' as const }])) })
+    this.set({ link, words: snap?.words ?? this.state.words, seen: snap ? at : this.state.seen, demo: link === 'live' && !!snap?.demo, edges: Object.fromEntries(edges.map((e) => [e.id, this.state.edges[e.id] ?? { lastResult: 'ok' as const }])) })
     if (snap && from < this.count) this.recent.slice(from - this.count).forEach((x) => this.update(...x))
   }
   // The service worker answers with the saved statuses when the server does not, and says when they were saved; `fresh` takes only the server's word.
@@ -56,6 +56,13 @@ class Live {
     return r.link === 'live'
   })().finally(() => { this.syncing = null }))
 
+  // The same result again: only its time is new. Not an event of the history, so it has no id.
+  same({ node, check }: { node: string; check: string }) {
+    const cur = this.server[node], now = Date.now()
+    if (still || !cur) return
+    this.server = { ...this.server, [node]: { ...cur, lastChecked: now, checks: cur.checks.map((c) => (c.id === check ? { ...c, at: now } : c)) } }
+    this.set(this.state.link === 'live' ? { seen: now } : {})
+  }
   apply(type: string, e: { node: string; status: NodeState['status']; ms?: number; check?: string; detail?: string; since?: number }, id: number) {
     this.count++
     this.recent.push([type, e, id])
@@ -70,9 +77,9 @@ class Live {
     let next: NodeState
     if (type === 'node.status') next = { ...cur, status: e.status, since: e.since ?? now }
     else if (type === 'check.result') {
-      const ok = e.status === 'ok', hist = ok && e.ms == null ? cur.history : [...cur.history, ok ? e.ms! : 0].slice(-48) // an ok result without a time adds no point
+      const ok = e.status === 'ok', timed = !(e.check && this.state.words[e.check]), hist = !timed || (ok && e.ms == null) ? cur.history : [...cur.history, ok ? e.ms! : 0].slice(-48) // an ok result without a time adds no point, nor does a check that measures none
       const c = { id: e.check ?? '', status: e.status, detail: e.detail ?? null, at: now, ms: e.ms ?? null }
-      next = { ...cur, lastChecked: now, responseMs: ok ? e.ms ?? cur.responseMs : null, history: hist, checks: cur.checks.some((x) => x.id === c.id) ? cur.checks.map((x) => (x.id === c.id ? c : x)) : [...cur.checks, c] }
+      next = { ...cur, lastChecked: now, responseMs: ok || !timed ? e.ms ?? cur.responseMs : null, history: hist, checks: cur.checks.some((x) => x.id === c.id) ? cur.checks.map((x) => (x.id === c.id ? c : x)) : [...cur.checks, c] }
     } else return
     this.server = { ...this.server, [e.node]: next }
     this.set(this.state.link === 'live' ? { seen: now } : {}) // one event does not make the rest current

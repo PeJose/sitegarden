@@ -108,6 +108,7 @@ export function openDb(file: string, now = Date.now) {
   const insEvent = q('INSERT INTO events(at, type, data) VALUES(?, ?, ?)'), after = q<{ id: number; at: number; type: string; data: string }>('SELECT * FROM events WHERE id > ? ORDER BY id'), idBefore = q<{ m: number | null }>('SELECT MAX(id) AS m FROM events WHERE at < ?')
   const upsert = q('INSERT INTO snapshots(node, check_id, status, at, detail, ms) VALUES(?, ?, ?, ?, ?, ?) ON CONFLICT(node, check_id) DO UPDATE SET status=excluded.status, at=excluded.at, detail=excluded.detail, ms=excluded.ms')
   const hist = q('INSERT INTO snapshot_history(node, check_id, status, at, detail, ms) VALUES(?, ?, ?, ?, ?, ?)')
+  const touch = q('UPDATE snapshots SET at = ? WHERE node = ? AND check_id = ?')
   const recent = q<HistoryRow>('SELECT check_id, status, at, ms FROM snapshot_history WHERE node = ? ORDER BY rowid DESC LIMIT ?')
   const changes = db.prepare('SELECT check_id, prev, at FROM status_changes WHERE node = ? ORDER BY id DESC')
   const ofNode = q<Snapshot>('SELECT * FROM snapshots WHERE node = ? ORDER BY check_id'), putStatus = q('INSERT OR REPLACE INTO node_status(node, status) VALUES(?, ?)'), delStatus = q('DELETE FROM node_status WHERE node = ?')
@@ -175,6 +176,8 @@ export function openDb(file: string, now = Date.now) {
         db.exec('COMMIT')
       } catch (e) { db.exec('ROLLBACK'); throw e }
     },
+    // The same result again: only its time changes, no history row and no status change.
+    touchSnapshot: (node: string, checkId: string) => void touch.run(now(), node, checkId),
     history: (node: string, limit: number) => recent.all(node, limit).reverse(), // oldest first
     snapshots: () => q<Snapshot>('SELECT * FROM snapshots ORDER BY node, check_id').all(),
     nodeSnapshots: (node: string) => ofNode.all(node),
