@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useLoad } from '../lib/load'
+import { LoadFailed } from './LoadFailed'
 
 type State = 'requested' | 'updating' | 'done' | 'rolledback' | 'nopull' | 'failed'
 interface UpdateInfo { enabled: boolean; current: string; latest: string | null; available: boolean; auto: boolean; agent: boolean; last: { state: State; version: string } | null }
@@ -12,25 +14,24 @@ const PAST: Partial<Record<State, (version: string) => string>> = {
 const send = (method: 'POST' | 'PUT', body: unknown) => fetch('/api/update', { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 
 export function Updates() {
-  const [info, setInfo] = useState<UpdateInfo | null>(null)
+  const { data: info, problem, load } = useLoad<UpdateInfo>('/api/update')
   const [error, setError] = useState('')
   const started = useRef<string | null>(null)
-  const load = useCallback(async () => {
-    const res = await fetch('/api/update').catch(() => null)
-    if (!res?.ok) return
-    const next: UpdateInfo = await res.json()
-    started.current ??= next.current
-    if (next.current !== started.current) return location.reload()
-    setInfo(next)
-  }, [])
+  useEffect(() => {
+    if (!info) return
+    started.current ??= info.current
+    if (info.current !== started.current) location.reload()
+  }, [info])
   const busy = info?.last?.state === 'requested' || info?.last?.state === 'updating'
-  useEffect(() => { void load() }, [load])
   useEffect(() => {
     if (!busy) return
-    const timer = setInterval(() => void load(), POLL_MS)
-    return () => clearInterval(timer)
+    let stopped = false, timer: ReturnType<typeof setTimeout>
+    const next = () => { if (!stopped) timer = setTimeout(() => void load().then(next), POLL_MS) } // after the answer: a new load cancels a slow one
+    next()
+    return () => { stopped = true; clearTimeout(timer) }
   }, [busy, load])
 
+  if (!info && problem) return <div className="group"><div className="mono-label">UPDATES</div><LoadFailed what="the update status" again={load} /></div>
   if (!info?.enabled) return null
   const { current, latest, available, last, agent } = info
   const act = async (method: 'POST' | 'PUT', body: unknown) => {

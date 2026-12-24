@@ -35,14 +35,14 @@ class Live {
     try { const r = await fetch('/api/status'); return r.ok ? await r.json() : null } catch { return null }
   }
 
-  apply(type: string, e: { node: string; status: NodeState['status']; ms?: number; check?: string; detail?: string }, id: number) {
+  apply(type: string, e: { node: string; status: NodeState['status']; ms?: number; check?: string; detail?: string; since?: number }, id: number) {
     if (this.early) return void this.early.push([type, e, id])
     const cur = this.server[e.node]
     if (still || !cur || id <= this.lastId) return
     if (id > this.lastId) this.lastId = id
     const now = Date.now()
     let next: NodeState
-    if (type === 'node.status') next = { ...cur, status: e.status, since: now }
+    if (type === 'node.status') next = { ...cur, status: e.status, since: e.since ?? now }
     else if (type === 'check.result') {
       const ok = e.status === 'ok', hist = ok && e.ms == null ? cur.history : [...cur.history, ok ? e.ms! : 0].slice(-48) // an ok result without a time adds no point
       const c = { id: e.check ?? '', status: e.status, detail: e.detail ?? null, at: now, ms: e.ms ?? null }

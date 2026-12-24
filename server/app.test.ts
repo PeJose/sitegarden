@@ -280,6 +280,24 @@ test('status: a check the config no longer runs does not count', async () => {
   assert.equal((await status()).nodes.b.status, 'unknown')
 })
 
+test('status: since is the true start after thousands of unchanged results', async () => {
+  runs()
+  db.saveSnapshot('b', 'http', 'down', 'boom')
+  const { at } = db.history('b', 1)[0]
+  await nap()
+  for (let i = 0; i < 1500; i++) db.saveSnapshot('b', 'http', 'down', 'boom')
+  const { status: now, since, history } = (await status()).nodes.b
+  assert.deepEqual([now, since, history], ['down', at, Array(48).fill(0)])
+})
+
+test('status: untimed ok results of one check do not push out the history of another', async () => {
+  runs()
+  for (let i = 1; i <= 20; i++) db.saveSnapshot('b', 'http', 'ok', undefined, i)
+  for (let i = 0; i < 100; i++) db.saveSnapshot('b', 'other', 'ok')
+  const { history } = (await status()).nodes.b
+  assert.deepEqual([history.length, history.slice(-20)], [48, Array.from({ length: 20 }, (_, i) => i + 1)])
+})
+
 test('/api/settings: versions, config revision, plugins with id, version and status only (never a failure reason or a path)', async () => {
   const rec = { id: 'broken', dir: '/srv/secret-dir', version: '0.0.0', status: 'failed' as const, error: 'boom: /srv/secret-dir/x.js' }
   host.plugins().push(rec)

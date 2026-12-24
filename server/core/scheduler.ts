@@ -1,4 +1,4 @@
-import type { Db } from './db'
+import type { Db, NodeStatus, Snapshot } from './db'
 import type { CheckDef, CheckNode, CheckResult, Status } from './sdk'
 
 const UNITS: Record<string, number> = { s: 1e3, m: 6e4, h: 36e5, d: 864e5 }
@@ -10,7 +10,25 @@ export function parseEvery(v: string): number {
 
 // Worst first: a node shows the most urgent of its checks.
 export const WORST: Status[] = ['down', 'degraded', 'working', 'unknown', 'paused', 'ok']
-const worst = (s: Iterable<Status>) => [...s].sort((a, b) => WORST.indexOf(a) - WORST.indexOf(b))[0]
+const worst = (s: Iterable<string>) => [...s].sort((a, b) => WORST.indexOf(a as Status) - WORST.indexOf(b as Status))[0]
+
+// A node's status and when it began, from the latest results of the checks that count. `known` is the previous answer: it stands while
+// the status and the checks are the same. Otherwise changes are undone, newest first, until the status was a different one.
+export function nodeStatus(db: Db, node: string, own: Snapshot[], known?: NodeStatus): NodeStatus | undefined {
+  if (!own.length) return
+  const status = worst(own.map((s) => s.status)), ids = own.map((s) => s.check_id).sort(), checks = JSON.stringify(ids)
+  if (known?.status === status && known.checks === checks) return known
+  const by = new Map(own.map((s) => [s.check_id, s.status]))
+  let since = Math.min(...own.map((s) => s.at))
+  for (const c of db.statusChanges(node)) {
+    if (!ids.includes(c.check_id)) continue
+    since = c.at
+    if (c.prev === null) by.delete(c.check_id)
+    else by.set(c.check_id, c.prev)
+    if (worst(by.values()) !== status) break
+  }
+  return { status, since, checks }
+}
 
 export interface Timers { set(f: () => void, ms: number): () => void }
 const realTimers: Timers = { set: (f, ms) => { const t = setTimeout(f, ms); t.unref(); return () => clearTimeout(t) } }
@@ -25,7 +43,16 @@ export function createScheduler({ db, emit, limit = 4, redact = (s) => s, random
   const insts = new Map<string, Inst>(), queue: Inst[] = [], status = new Map<string, Status>() // status: instance key -> last result
   let active = 0, stopped = false
   for (const s of db.snapshots()) status.set(`${s.check_id}@${s.node}`, s.status as Status)
-  const nodeStatus = new Map<string, Status>()
+  const known = db.nodeStatuses() // stored, so a restart neither announces an unchanged status again nor moves its start
+
+  // Announces a node whose status is no longer the one last announced: after a result, and after the config changed which checks count.
+  function settle(node: string) {
+    const was = known.get(node), now = nodeStatus(db, node, db.nodeSnapshots(node).filter((s) => insts.has(`${s.check_id}@${node}`)), was)
+    if (now === was) return
+    if (now?.status !== was?.status) emit('node.status', { node, status: now?.status ?? 'unknown', from: was?.status, since: now?.since })
+    if (now) { known.set(node, now); db.saveNodeStatus(node, now) }
+    else { known.delete(node); db.removeNodeStatus(node) }
+  }
 
   const arm = (i: Inst, ms: number) => { i.cancel?.(); i.cancel = timers.set(() => { i.cancel = undefined; enqueue(i) }, ms) }
   const next = (i: Inst) => i.fails ? Math.min(i.every * 2 ** i.fails, 4 * i.every) : i.every * (1 + (random() * 2 - 1) * 0.1)
@@ -53,8 +80,7 @@ export function createScheduler({ db, emit, limit = 4, redact = (s) => s, random
     db.saveSnapshot(i.node.id, i.check.id, res.status, res.detail, res.ms)
     status.set(i.key, res.status)
     emit('check.result', { node: i.node.id, check: i.check.id, status: res.status, detail: res.detail, ms: res.ms })
-    const own = [...insts.values()].filter((x) => x.node.id === i.node.id && status.has(x.key)).map((x) => status.get(x.key)!), now = worst(own)
-    if (nodeStatus.get(i.node.id) !== now) { emit('node.status', { node: i.node.id, status: now, from: nodeStatus.get(i.node.id) }); nodeStatus.set(i.node.id, now) }
+    settle(i.node.id)
     arm(i, next(i))
   }
 
@@ -73,6 +99,7 @@ export function createScheduler({ db, emit, limit = 4, redact = (s) => s, random
       for (const [k, i] of insts) if (keep.get(k) !== i) { i.cancel?.(); status.delete(k) }
       insts.clear()
       keep.forEach((v, k) => insts.set(k, v))
+      nodes.forEach((n) => settle(n.id))
     },
     // Runs the matching checks now, backoff or not, still through the concurrency limit. Returns how many were queued.
     refresh(node?: string) {
@@ -82,6 +109,7 @@ export function createScheduler({ db, emit, limit = 4, redact = (s) => s, random
     },
     // Keys (`check@node`) of the checks the current config runs.
     active: () => new Set(insts.keys()),
+    known: (node: string) => known.get(node),
     stop() { stopped = true; insts.forEach((i) => i.cancel?.()); queue.length = 0 },
   }
 }

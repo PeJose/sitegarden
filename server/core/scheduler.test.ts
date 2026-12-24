@@ -98,7 +98,7 @@ test('a result is stored and a status change emits node.status', async () => {
   res = { status: 'down', detail: 'timeout' }
   await c.advance(6 * MIN)
   assert.deepEqual(events.map((e) => e.type), ['check.result', 'node.status', 'check.result', 'node.status'])
-  assert.deepEqual(events[3].data, { node: 'a', status: 'down', from: 'ok' })
+  assert.deepEqual(events[3].data, { node: 'a', status: 'down', from: 'ok', since: 5 * MIN * 0.9 })
   assert.deepEqual(db.snapshots().map((x) => [x.node, x.check_id, x.status, x.detail]), [['a', 'c', 'down', 'timeout']])
 })
 
@@ -167,5 +167,71 @@ test('ms of a result is stored and emitted in check.result', async () => {
   await c.advance(1)
   assert.deepEqual(events.filter((e) => e.type === 'check.result').map((e) => e.data.ms), [42, undefined])
   assert.deepEqual(db.snapshots().map((x) => [x.check_id, x.ms]), [['c', 42], ['d', null]])
+  s.stop()
+})
+
+// A scheduler over the same file again, as after a restart; every check returns what `res` says at that moment.
+const restartable = () => {
+  const c = clock(), events: { type: string; data: any }[] = [], res: Record<string, CheckResult['status']> = {}
+  const db = openDb(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sg-sch-')), 'sg.db'), c.now)
+  const start = (...ids: string[]) => {
+    const s = createScheduler({ db, emit: (type, data) => { if (type === 'node.status') events.push({ type, data }) }, random: () => 0.5, timers: c.timers })
+    const set = (...ids: string[]) => s.set([node('a')], ids.map((id) => ({ id, every: '1m', run: () => ({ status: res[id] }) })))
+    set(...ids)
+    return { ...s, set, state: () => s.known('a') && [s.known('a')!.status, s.known('a')!.since] }
+  }
+  return { c, db, events, res, start }
+}
+
+test('a restart keeps the start of an unchanged status and does not announce it again', async () => {
+  const { c, events, res, start } = restartable()
+  res.x = 'ok'
+  const first = start('x')
+  await c.advance(MIN)
+  res.x = 'down'
+  await c.advance(3 * MIN)
+  const since = events[1].data.since
+  assert.deepEqual([events.length, first.state()], [2, ['down', since]])
+  first.stop()
+  await c.advance(MIN)
+  const again = start('x')
+  await c.advance(60 * MIN)
+  assert.deepEqual([events.length, again.state()], [2, ['down', since]])
+  res.x = 'ok'
+  await c.advance(5 * MIN)
+  assert.deepEqual([events.length, events[2].data.from], [3, 'down'])
+  again.stop()
+})
+
+test('several checks: another check changing underneath does not move the start of the worst status', async () => {
+  const { c, events, res, start } = restartable()
+  Object.assign(res, { x: 'ok', y: 'ok' })
+  const s = start('x', 'y')
+  await c.advance(MIN)
+  res.x = 'down'
+  await c.advance(3 * MIN)
+  const since = events[1].data.since
+  for (const y of ['degraded', 'ok', 'down'] as const) { res.y = y; await c.advance(5 * MIN) }
+  res.x = 'ok' // y is down by now: the node stays down
+  await c.advance(10 * MIN)
+  assert.deepEqual([events.length, s.state()], [2, ['down', since]])
+  s.stop()
+})
+
+test('a check added or removed: the start follows the checks that count, never later than their history proves', async () => {
+  const { c, events, res, start } = restartable()
+  Object.assign(res, { x: 'ok', y: 'unknown' })
+  const s = start('x')
+  await c.advance(10 * MIN)
+  const ok = events[0].data.since
+  s.set('x', 'y')
+  assert.deepEqual(s.state(), ['ok', ok]) // y has no result yet
+  await c.advance(MIN)
+  assert.equal(s.state()![0], 'unknown') // unknown is worse than ok
+  assert.ok((s.state()![1] as number) > ok)
+  s.set('x') // y removed: announced at once, x was ok all along
+  assert.deepEqual([s.state(), events.at(-1)!.data], [['ok', ok], { node: 'a', status: 'ok', from: 'unknown', since: ok }])
+  s.set()
+  assert.deepEqual([s.state(), events.at(-1)!.data.status], [undefined, 'unknown'])
   s.stop()
 })

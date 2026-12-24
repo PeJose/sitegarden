@@ -17,8 +17,8 @@ import { log } from './core/log'
 import { ConfigError, diffGraphs, type Graph, type Issue } from './core/graph'
 import { DriftError } from './core/db'
 import { createHolder } from './core/holder'
-import { WORST, createScheduler } from './core/scheduler'
-import { SDK_VERSION, type Status } from './core/sdk'
+import { createScheduler, nodeStatus } from './core/scheduler'
+import { SDK_VERSION } from './core/sdk'
 import { makeEstate } from './mock'
 import { createUpdates } from './update'
 import { ART, DATA, RENDERER, currentRelease, has, hash, writeAtomic } from './store'
@@ -205,23 +205,19 @@ app.post('/api/refresh', async (c) => {
   return c.json({ ok: true, queued: scheduler.refresh(b?.node as string | undefined) })
 })
 // The map's statuses in one read; `lastEventId` comes first so an event emitted meanwhile is replayed by the client, never lost.
-const worstOf = (s: string[]) => s.sort((a, b) => WORST.indexOf(a as Status) - WORST.indexOf(b as Status))[0]
+const POINTS = 48
 app.get('/api/status', (c) => {
   const lastEventId = db.lastEventId(), live = scheduler.active(), snaps = db.snapshots().filter((s) => live.has(`${s.check_id}@${s.node}`)), nodes: Record<string, unknown> = {}
   for (const n of graph.get()?.nodes ?? []) {
-    const own = snaps.filter((s) => s.node === n.id), rows = db.history(n.id, 500).filter((r) => live.has(`${r.check_id}@${n.id}`)) // a check removed from the config no longer counts
-    const status = own.length ? worstOf(own.map((s) => s.status)) : 'unknown', by = new Map<string, string>()
-    let since: number | null = null, run = ''
-    for (const r of rows) { // replay: the node's status after each result, then the start of the run it ends in
-      by.set(r.check_id, r.status)
-      const now = worstOf([...by.values()])
-      if (now !== run) { run = now; since = r.at }
-    }
+    const own = snaps.filter((s) => s.node === n.id), state = nodeStatus(db, n.id, own, scheduler.known(n.id)) // a check removed from the config no longer counts
+    const points = (limit: number) => db.history(n.id, limit).filter((r) => live.has(`${r.check_id}@${n.id}`) && (r.ms !== null || r.status !== 'ok')).slice(-POINTS)
+    let history = points(POINTS)
+    if (history.length < POINTS) history = points(500) // some of the newest rows add no point: look further back
     const withMs = own.filter((s) => s.ms !== null).sort((a, b) => b.at - a.at)[0]
     nodes[n.id] = {
-      status, since: own.length ? since : null, lastChecked: own.length ? Math.max(...own.map((s) => s.at)) : null,
+      status: state?.status ?? 'unknown', since: state?.since ?? null, lastChecked: own.length ? Math.max(...own.map((s) => s.at)) : null,
       responseMs: withMs && withMs.status === 'ok' ? withMs.ms : null,
-      history: rows.filter((r) => r.ms !== null || r.status !== 'ok').slice(-48).map((r) => r.status === 'ok' ? r.ms! : 0),
+      history: history.map((r) => r.status === 'ok' ? r.ms! : 0),
       checks: own.map((s) => ({ id: s.check_id, status: s.status, detail: s.detail, at: s.at, ms: s.ms })),
     }
   }

@@ -29,6 +29,8 @@ test('events: node.status, check.result, old ids ignored, unknown node ignored, 
   live.apply('node.status', { node: 'fernhill-site', status: 'ok' }, 11)
   assert.equal(st().nodes['fernhill-site'].status, 'ok')
   assert.ok(st().nodes['fernhill-site'].since >= before)
+  live.apply('node.status', { node: 'fernhill-cms', status: 'ok', since: 500 }, 11.5) // the server knows when it began
+  assert.equal(st().nodes['fernhill-cms'].since, 500)
   live.apply('check.result', { node: 'fernhill-repo', status: 'ok', ms: 150 }, 12)
   assert.deepEqual([st().nodes['fernhill-repo'].responseMs, st().nodes['fernhill-repo'].history], [150, [100, 120, 150]])
   live.apply('check.result', { node: 'fernhill-repo', status: 'ok' }, 13) // no time: no new point, last time kept

@@ -133,3 +133,36 @@ test('api tokens: found by hash only, never listed with it, touched, revoked; a 
   assert.deepEqual([db.removeToken(id), db.removeToken(id), db.tokenByHash('h1')], [true, false, undefined])
   db.close()
 })
+
+test('status changes: only changes are stored, prune keeps them, and a v6 file is filled from its history and archive', () => {
+  let t = 0
+  const f = tmp(), db = openDb(f, () => t)
+  const add = (status: string, check = 'c', node = 'n') => { t += 1000; db.saveSnapshot(node, check, status) }
+  for (const s of ['ok', 'ok', 'down', 'down']) add(s)
+  add('ok', 'other'); add('ok', 'c', 'm')
+  db.prune(3500) // the first three results are in the archive now
+  for (let i = 0; i < 5; i++) add('down')
+  const read = (d: typeof db) => [...d.statusChanges('n')].map((c) => ({ ...c })), want = [{ check_id: 'other', prev: null, at: 5000 }, { check_id: 'c', prev: 'ok', at: 3000 }, { check_id: 'c', prev: null, at: 1000 }]
+  assert.deepEqual(read(db), want)
+  db.saveNodeStatus('n', { status: 'down', since: 3000, checks: '["c"]' })
+  db.close()
+  const old = new DatabaseSync(f)
+  old.exec("DROP TABLE status_changes; DROP TABLE node_status; INSERT INTO snapshots(node, check_id, status, at) VALUES('lone', 'c', 'ok', 7); PRAGMA user_version=6")
+  old.close()
+  const up = openDb(f)
+  assert.deepEqual([read(up), [...up.statusChanges('lone')].map((c) => c.at), up.nodeStatuses().size], [want, [7], 0])
+  up.saveNodeStatus('n', { status: 'down', since: 3000, checks: '["c"]' })
+  up.close()
+  const again = openDb(f) // a second open does not fill it again
+  assert.deepEqual([read(again), again.nodeStatuses().get('n')], [want, { status: 'down', since: 3000, checks: '["c"]' }])
+  again.close()
+})
+
+test('reading status changes only as far as needed leaves the statement free for the next read and write', () => {
+  const db = openDb(tmp())
+  for (const s of ['ok', 'down', 'ok']) db.saveSnapshot('n', 'c', s)
+  for (const c of db.statusChanges('n')) { assert.equal(c.prev, 'down'); break }
+  db.saveSnapshot('n', 'c', 'down')
+  assert.deepEqual([...db.statusChanges('n')].map((c) => c.prev), ['ok', 'down', 'ok', null])
+  db.close()
+})
