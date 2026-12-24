@@ -17,10 +17,9 @@ function worker(server: Record<string, Answer>, saved: Record<string, string> = 
     keys: async () => [...store.keys()].map((url) => ({ url })),
     delete: async (key: { url: string }) => store.delete(abs(key)),
   }
-  const net = { offline: false, asked: [] as string[] }
+  const net = { offline: false, broken: false }
   const fetch = async (r: string | { url: string }) => {
     const p = new URL(abs(r)).pathname
-    net.asked.push(p)
     if (net.offline) throw new TypeError('offline')
     const a = server[p] ?? { status: 404 }, { status = 200, body = '', redirected = false, after } = typeof a === 'string' ? { body: a } : a
     await after
@@ -28,7 +27,7 @@ function worker(server: Record<string, Answer>, saved: Record<string, string> = 
   }
   const on: Record<string, Handler> = {}
   const self = { addEventListener: (t: string, f: Handler) => { on[t] = f }, skipWaiting() {}, clients: { claim: async () => {} } }
-  new Function('self', 'caches', 'fetch', 'location', 'setTimeout', source)(self, { open: async () => cache }, fetch, { origin: ORIGIN }, (f: () => void) => setTimeout(f, 20)) // the 2 s limit is 20 ms here
+  new Function('self', 'caches', 'fetch', 'location', 'setTimeout', source)(self, { open: async () => { if (net.broken) throw new Error('storage'); return cache } }, fetch, { origin: ORIGIN }, (f: () => void) => setTimeout(f, 20)) // the 2 s limit is 20 ms here
   // Runs one event to the end, everything it put in waitUntil included. `answer` settles first.
   const fire = (type: string, request?: Record<string, unknown>) => {
     const waits: Promise<unknown>[] = []
@@ -148,4 +147,31 @@ test('upgrade from the first worker: its map stays, the extra pages it saved go'
   assert.deepEqual(w.paths(), [...Object.keys(app('1')), ...Object.keys(map('1'))].sort())
   assert.equal(await (await w.open('/settings'))!.text(), page('1'))
   assert.equal(await (await w.get('/api/release'))!.text(), release('1'))
+})
+
+test('saves land in the order the answers came, however long their files take', async () => {
+  const w = worker({ ...map('1'), ...map('2') })
+  let world!: () => void
+  w.server['/a/world-1.json'] = { body: 'w', after: new Promise((r) => { world = r }) }
+  w.server['/api/release'] = release('1')
+  const first = w.fire('fetch', { url: `${ORIGIN}/api/release`, method: 'GET', mode: 'cors' })
+  await first.answer
+  w.server['/api/release'] = release('2')
+  const second = w.fire('fetch', { url: `${ORIGIN}/api/release`, method: 'GET', mode: 'cors' })
+  await second.answer
+  await new Promise((r) => setTimeout(r, 10))
+  world()
+  await Promise.all([first.done, second.done])
+  assert.equal(await w.body('/api/release'), release('2'))
+  assert.ok(!w.paths().includes('/a/world-1.json'))
+})
+
+test('broken storage: the network still answers, also when it is slower than the limit', async () => {
+  const w = worker({ ...app('1'), '/api/status': { body: '{}', after: new Promise((r) => setTimeout(r, 60)) } })
+  w.net.broken = true
+  assert.equal(await (await w.open('/'))!.text(), page('1'))
+  assert.equal(await (await w.get('/assets/index-1.js'))!.text(), 'js 1')
+  assert.equal(await (await w.get('/api/status'))!.text(), '{}')
+  w.net.offline = true
+  assert.equal((await w.open('/'))!.type, 'error')
 })

@@ -10,11 +10,13 @@ const node = (id: string, type: string) => ({ id, type, name: `${id} name`, chec
 setConfig({ estates: [{ id: 'fernhill', label: 'fernhill', nodes: [node('fernhill-repo', 'repo'), node('fernhill-site', 'site'), node('fernhill-cms', 'cms')], edges: [{ from: 'fernhill-repo', to: 'fernhill-site', type: 'deploy' }] }] } as unknown as Config)
 const entry = (status: string, o = {}) => ({ status, since: 1000, lastChecked: 2000, responseMs: 120, history: [100, 120], checks: [{ id: 'http', status, detail: '200 in 120 ms', at: 2000, ms: 120 }], ...o })
 const snap = (o: Partial<Snapshot> = {}): Snapshot => ({ lastEventId: 10, demo: false, nodes: { 'fernhill-repo': entry('ok'), 'fernhill-site': entry('down', { responseMs: null }) } as Snapshot['nodes'], ...o })
+const load = (snap: Snapshot | null, link: 'live' | 'offline' = 'live', at = Date.now(), from = Infinity) => live.load({ snap, link, at, from })
+const answerOf = (lastEventId: number, status: string) => new Response(JSON.stringify(snap({ lastEventId, nodes: { 'fernhill-repo': entry(status), 'fernhill-site': entry(status) } as Snapshot['nodes'] })))
 const st = () => live.getState()
 const stubFetch = (queued: number, calls: { url: string; body: string }[] = []) => mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => (calls.push({ url, body: String(init?.body) }), { ok: true, json: async () => ({ ok: true, queued }) }) as Response)
 
 test('load: snapshot nodes, unknown for the rest, null times become 0', () => {
-  live.load(snap({ nodes: { 'fernhill-repo': entry('ok', { lastChecked: null, since: null, history: [] }) } as Snapshot['nodes'] }))
+  load(snap({ nodes: { 'fernhill-repo': entry('ok', { lastChecked: null, since: null, history: [] }) } as Snapshot['nodes'] }))
   assert.equal(st().nodes['fernhill-repo'].lastChecked, 0)
   assert.deepEqual(st().nodes['fernhill-repo'].history, [])
   assert.equal(st().nodes['fernhill-site'].status, 'unknown') // not in the snapshot
@@ -23,7 +25,7 @@ test('load: snapshot nodes, unknown for the rest, null times become 0', () => {
 })
 
 test('events: node.status, check.result, old ids ignored, unknown node ignored, history cap', () => {
-  live.load(snap())
+  load(snap())
   live.apply('node.status', { node: 'fernhill-site', status: 'ok' }, 10) // id <= lastEventId: already in the snapshot
   assert.equal(st().nodes['fernhill-site'].status, 'down')
   const before = Date.now()
@@ -45,7 +47,7 @@ test('events: node.status, check.result, old ids ignored, unknown node ignored, 
 })
 
 test('checks: kept from the snapshot, updated in place on check.result, a new check added', () => {
-  live.load(snap())
+  load(snap())
   assert.deepEqual(st().nodes['fernhill-repo'].checks, [{ id: 'http', status: 'ok', detail: '200 in 120 ms', at: 2000, ms: 120 }])
   assert.deepEqual(st().nodes['fernhill-site'].checks.map((c) => c.status), ['down'])
   assert.deepEqual(st().nodes['elsewhere'] ?? null, null)
@@ -81,10 +83,10 @@ test('refresh: POST /api/refresh, toast only when nothing is queued', async () =
 test('demo deploy: both ends working during the flow, the server status after; down stays down; no deploy without demo', () => {
   mock.timers.enable({ apis: ['setTimeout'] })
   stubFetch(1)
-  live.load(snap({ demo: false }))
+  load(snap({ demo: false }))
   deploy('fernhill-repo>fernhill-site')
   assert.deepEqual(st().flows, {})
-  live.load(snap({ demo: true }))
+  load(snap({ demo: true }))
   deploy('fernhill-repo>fernhill-site')
   assert.equal(st().flows['fernhill-repo>fernhill-site'], 'deploy')
   assert.equal(st().nodes['fernhill-repo'].status, 'working')
@@ -102,7 +104,7 @@ test('saved statuses count as old: marked offline with their time, no demo flows
   const f = mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify(snap({ demo: true })), { headers: { 'X-Saved-At': String(saved) } }))
   const r = await live.snapshot()
   assert.deepEqual([r.link, r.at, r.snap?.lastEventId], ['offline', saved, 10])
-  live.load(r.snap, r.link, r.at)
+  live.load(r)
   assert.deepEqual([st().link, st().seen, st().demo, st().nodes['fernhill-repo'].status], ['offline', saved, false, 'ok'])
   assert.equal(staleText(st(), Date.now()), 'Offline, last seen 3h ago')
   assert.equal(summarize(st(), Date.now()).headline, '2 of 3 were growing well')
@@ -110,7 +112,7 @@ test('saved statuses count as old: marked offline with their time, no demo flows
 })
 
 test('resync: a dead server keeps the old statuses, a 401 says signed out, an answer makes them current again', async () => {
-  live.load(snap({ demo: true }), 'live', 5000)
+  load(snap({ demo: true }), 'live', 5000)
   mock.method(globalThis, 'fetch', async () => { throw new TypeError('offline') })
   assert.equal(await live.resync(), false)
   assert.deepEqual([st().link, st().seen, st().demo, st().nodes['fernhill-site'].status], ['offline', 5000, false, 'down'])
@@ -126,15 +128,16 @@ test('resync: a dead server keeps the old statuses, a 401 says signed out, an an
   mock.restoreAll()
 })
 
-test('resync: events that arrive while it asks land on top of the answer, or on the old statuses when there is none', async () => {
-  live.load(snap())
+test('resync: events that arrive while it asks land on top of the answer, and stay when there is none', async () => {
+  load(snap())
   let answer!: (r: Response) => void
   mock.method(globalThis, 'fetch', () => new Promise<Response>((r) => { answer = r }))
+  live.apply('node.status', { node: 'fernhill-repo', status: 'degraded' }, 11) // before it asks: the answer has it
   const a = live.resync()
   live.apply('node.status', { node: 'fernhill-site', status: 'degraded' }, 15) // already in the answer
   live.apply('node.status', { node: 'fernhill-repo', status: 'down' }, 21)
   assert.equal(live.resync(), a) // one at a time
-  answer(new Response(JSON.stringify(snap({ lastEventId: 20, nodes: { 'fernhill-repo': entry('ok'), 'fernhill-site': entry('ok') } as Snapshot['nodes'] }))))
+  answer(answerOf(20, 'ok'))
   await a
   assert.deepEqual([st().nodes['fernhill-site'].status, st().nodes['fernhill-repo'].status], ['ok', 'down'])
   const b = live.resync()
@@ -143,4 +146,41 @@ test('resync: events that arrive while it asks land on top of the answer, or on 
   await b
   assert.deepEqual([st().link, st().nodes['fernhill-site'].status], ['offline', 'down'])
   mock.restoreAll()
+})
+
+test('resync: a new map that loads meanwhile never keeps its old statuses under "live", nor loses newer ones', async () => {
+  let answer!: (r: Response) => void
+  mock.method(globalThis, 'fetch', () => new Promise<Response>((r) => { answer = r }))
+  load(snap())
+  const a = live.resync()
+  live.apply('node.status', { node: 'fernhill-repo', status: 'degraded' }, 201)
+  load(snap({ lastEventId: 100, nodes: { 'fernhill-repo': entry('ok'), 'fernhill-site': entry('ok') } as Snapshot['nodes'] }), 'offline', 5000) // the saved copy
+  assert.deepEqual([st().link, st().seen], ['offline', 5000])
+  answer(answerOf(200, 'down'))
+  await a
+  assert.deepEqual([st().link, st().nodes['fernhill-site'].status, st().nodes['fernhill-repo'].status], ['live', 'down', 'degraded'])
+  const b = live.resync()
+  load(snap({ lastEventId: 300, nodes: { 'fernhill-repo': entry('ok'), 'fernhill-site': entry('ok') } as Snapshot['nodes'] }))
+  answer(answerOf(250, 'down')) // older than what the new map brought
+  await b
+  assert.deepEqual([st().link, st().nodes['fernhill-site'].status], ['live', 'ok'])
+  const c = live.resync()
+  load(snap({ lastEventId: 400 }), 'offline', 5000) // saved, with the same id as the answer
+  answer(answerOf(400, 'ok'))
+  await c
+  assert.deepEqual([st().link, st().nodes['fernhill-site'].status], ['live', 'ok'])
+  const d = live.resync()
+  load(snap({ lastEventId: 410 }))
+  answer(answerOf(420, 'ok')) // newer than what the new map brought
+  await d
+  assert.equal(st().nodes['fernhill-site'].status, 'ok')
+  mock.restoreAll()
+})
+
+test('load with no answer keeps known statuses; an event does not refresh the time of old ones', () => {
+  load(snap(), 'offline', 5000)
+  load(null, 'offline', 0)
+  assert.deepEqual([st().seen, st().nodes['fernhill-site'].status, st().nodes['fernhill-cms'].status], [5000, 'down', 'unknown'])
+  live.apply('node.status', { node: 'fernhill-site', status: 'ok' }, 11)
+  assert.deepEqual([st().seen, st().nodes['fernhill-site'].status], [5000, 'ok'])
 })

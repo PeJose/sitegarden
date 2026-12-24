@@ -63,3 +63,62 @@ test('files of an older map and an older version are dropped', async ({ page }) 
   await expect.poll(async () => (await saved(page)).filter((p) => p.includes('old'))).toEqual([])
   expect((await saved(page)).some((p) => p.endsWith('.webp'))).toBe(true)
 })
+
+test('a font host that never answers does not hold back the map', async ({ page }) => {
+  await page.route(/fonts\.googleapis/, () => {})
+  await page.goto('/', { waitUntil: 'commit' })
+  await expect(pins(page, /./)).toHaveCount(3, { timeout: 15_000 })
+})
+
+test.describe('without the worker', () => {
+  test.use({ serviceWorkers: 'block' })
+  const strip = (page: Page) => page.locator('.strip')
+  // As a phone does after an hour in a pocket.
+  const wake = (page: Page) => page.evaluate(() => {
+    const show = (hidden: boolean) => { Object.defineProperty(document, 'hidden', { value: hidden, configurable: true }); document.dispatchEvent(new Event('visibilitychange')) }
+    const now = Date.now
+    show(true)
+    Date.now = () => now() + 3_600_000
+    show(false)
+  })
+
+  test('waking up to a server that never answers says Offline, asks at a calm pace, and catches up', async ({ page }) => {
+    await page.goto('/')
+    await expect(strip(page)).toContainText('checked')
+    await page.evaluate(() => { document.title = 'same page' })
+    const asked = { events: 0, status: 0 }
+    await page.route('**/api/events', () => { asked.events++ })
+    await page.route('**/api/status', () => { asked.status++ })
+    await wake(page)
+    await expect(strip(page)).toContainText('Offline, last seen', { timeout: 13_000 })
+    await expect(page.getByRole('status').filter({ hasText: /^Offline$/ })).toHaveCount(1)
+    await page.waitForTimeout(20_000)
+    expect(asked.events).toBeGreaterThan(1)
+    expect(asked.events).toBeLessThan(5)
+    expect(asked.status).toBeLessThan(6)
+    await page.unrouteAll()
+    await expect(strip(page)).toContainText('checked just now', { timeout: 20_000 })
+    await expect(page).toHaveTitle('same page')
+  })
+
+  test('a page opened while nothing answers shows the map once the server does', async ({ page }) => {
+    await page.route('**/api/**', () => {})
+    await page.goto('/')
+    await expect(strip(page)).toContainText('Offline', { timeout: 25_000 })
+    await page.unrouteAll()
+    await expect(pins(page, /: (ok|degraded|down|working)$/)).toHaveCount(3, { timeout: 45_000 })
+    await expect(strip(page)).not.toContainText('Offline')
+  })
+
+  test('an open page recovers after a proxy answered 502 to its stream', async ({ page }) => {
+    await page.goto('/')
+    await expect(strip(page)).toContainText('checked')
+    await page.route(/\/api\/(events|status)$/, (route) => route.fulfill({ status: 502 }))
+    await page.evaluate(() => { dispatchEvent(new Event('online')) })
+    await expect(strip(page)).toContainText('Offline, last seen')
+    await page.unrouteAll()
+    const opened = page.waitForRequest('**/api/events', { timeout: 20_000 })
+    await opened
+    await expect(strip(page)).toContainText('checked just now', { timeout: 5_000 })
+  })
+})

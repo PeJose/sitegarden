@@ -10,7 +10,7 @@ import { heroInset } from './lib/view'
 import { Hero } from './ui/Hero'
 import { StatusStrip } from './ui/StatusStrip'
 import { CommandBar } from './ui/CommandBar'
-import { Stale } from './ui/Stale'
+import { Stale, StaleAlert } from './ui/Stale'
 import { Controls } from './ui/Controls'
 import { Popover } from './ui/Popover'
 import { extConfig, registry } from './ext/registry'
@@ -20,6 +20,10 @@ import { Boring } from './Boring'
 const params = new URLSearchParams(location.search) // ?select=copperleaf-site&still=1 are for screenshots
 
 export default function App() {
+  return <><StaleAlert /><View /></>
+}
+
+function View() {
   const prefs = usePrefs()
   const world = useWorld()
   const current = useEngine((s) => s.link === 'live')

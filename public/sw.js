@@ -7,7 +7,7 @@ const SAVED_AT = 'X-Saved-At' // on answers served from here: src/live/store.ts 
 const SLOW_MS = 2000
 
 const good = (res) => res.status === 200 && !res.redirected // a redirect ends on someone's sign-in page
-const find = async (key) => (await caches.open(CACHE)).match(key, { ignoreVary: true })
+const find = async (key) => { try { return await (await caches.open(CACHE)).match(key, { ignoreVary: true }) } catch { return undefined } } // broken storage must not break the app: it is the same as nothing saved
 const text = async (key) => (await find(key))?.text()
 // Saving runs one at a time, in the order the answers came: an older page or map never lands on top of a newer one.
 let job = Promise.resolve()
@@ -15,7 +15,7 @@ const save = (f) => (job = job.then(async () => f(await caches.open(CACHE))).cat
 async function fetchInto(c, paths) {
   for (const p of paths) {
     if (await c.match(p, { ignoreVary: true })) continue
-    const res = await fetch(p)
+    const res = await fetch(p, { signal: AbortSignal.timeout(60_000) }) // one that hangs would hold back all later saves
     if (!good(res)) throw new Error(`${p}: ${res.status}`)
     await c.put(p, res)
   }

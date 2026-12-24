@@ -68,6 +68,18 @@ test('a returning page gets only the newest release it missed', async () => {
   assert.deepEqual(got.map((e) => e.id), ['4', '5'])
 })
 
+test('a cursor from another database starts over like a fresh page', async () => {
+  const bus = createBus(openDb(':memory:')), app = new Hono().get('/api/events', eventsHandler(bus, () => 'r:1', 40))
+  bus.emit('check.result', { i: 1 })
+  for (const id of ['900', 'x']) {
+    const got = await read(await app.request('/api/events', { headers: { 'Last-Event-ID': id } }), 2)
+    assert.deepEqual(got.map((e) => [e.id, e.event]), [['1', 'check.result'], ['1', 'ready']], id) // `ready` puts the browser's cursor right
+  }
+  const res = await app.request('/api/events', { headers: { 'Last-Event-ID': '900' } })
+  setTimeout(() => bus.emit('node.status', {}), 20)
+  assert.deepEqual((await read(res, 3)).at(-1), { id: '2', event: 'node.status', data: '{}' })
+})
+
 test('an idle stream sends keep-alives', async () => {
   const { app } = setup()
   const res = await app.request('/api/events')

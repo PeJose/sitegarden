@@ -8,6 +8,8 @@ import { registerWorker } from './pwa'
 import './ext/garden'
 
 startPerf()
+// A stylesheet added by a script does not hold back the first paint: a font host that hangs only costs the fonts.
+document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: document.querySelector<HTMLLinkElement>('#fonts')!.href }))
 // Chrome throttles hidden tabs but not reliably for every animation: pause the CSS ones outright (the Lantern pauses its own).
 const syncHidden = () => document.documentElement.classList.toggle('tab-hidden', document.hidden)
 document.addEventListener('visibilitychange', syncHidden)

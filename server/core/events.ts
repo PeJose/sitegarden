@@ -27,8 +27,9 @@ export type Bus = ReturnType<typeof createBus>
 
 // Catch-up and live events share one sequence: the listener is attached before the stored rows are read, and anything at or below the last sent ID is skipped.
 export const eventsHandler = (bus: Bus, initial: () => string | null, keepAliveMs = 25_000) => (c: Context) => streamSSE(c, async (s) => {
-  const resumed = c.req.header('Last-Event-ID'), fresh = !resumed
-  let sent = fresh ? bus.db.lastEventIdBefore(Date.now() - OVERLAP_MS) : Number(resumed) || 0
+  // An id this database never gave out (it was reset or restored) says nothing about what the page missed: it starts over, like a fresh one.
+  const resumed = Number(c.req.header('Last-Event-ID') || NaN), fresh = !(resumed <= bus.db.lastEventId())
+  let sent = fresh ? bus.db.lastEventIdBefore(Date.now() - OVERLAP_MS) : resumed
   const send = (e: StoredEvent) => {
     if (e.id <= sent) return
     sent = e.id

@@ -23,7 +23,7 @@ export function StatusStrip({ onPick }: { onPick: (id: string) => void }) {
             {probs.map((n) => <Dot key={n.id} status={st.nodes[n.id].status} size={10} radius={3} />)}
           </button>
         ) : st.link === 'live' && <span className="when ok">all well ·</span>}
-        {st.link === 'live' ? <span className="when">{sum.checkedText}</span> : <Stale className="when" />}
+        <Stale className="when">{sum.checkedText}</Stale>
         <button className="round" aria-label="Refresh everything" onClick={() => live.checkAll()}>
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
         </button>

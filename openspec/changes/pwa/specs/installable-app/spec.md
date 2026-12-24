@@ -20,6 +20,14 @@ With no network the app SHALL open the last map from the device, with names and 
 - **WHEN** the server can be reached again
 - **THEN** the statuses are read again and stay live, and the notice goes away, without a reload
 
+#### Scenario: Nothing answers
+- **WHEN** requests neither succeed nor fail, or a phone wakes after more than a minute in the background with no way to reach the server
+- **THEN** the page says "Offline" within about 15 seconds, and keeps trying about every 15 seconds while it is visible
+
+#### Scenario: New map while catching up
+- **WHEN** a new map loads while the statuses are being read again
+- **THEN** an open page takes both from the server only, and saved statuses are never shown as current
+
 #### Scenario: Session ended
 - **WHEN** the server answers that nobody is signed in
 - **THEN** the page says so and offers to sign in, and keeps the old statuses marked as old

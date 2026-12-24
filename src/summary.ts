@@ -1,14 +1,15 @@
 import { groups, nodes } from './mock/data'
 import { ago } from './lib/time'
-import type { EngineState, NodeState, Status } from './mock/types'
+import type { Link, EngineState, NodeState, Status } from './mock/types'
 
 // Everything the hero panel and status strip say, derived from the engine state.
 export const isBad = (s: Status) => s === 'down' || s === 'degraded'
 export const minutesSince = (ts: number, now: number) => Math.floor((now - ts) / 60_000)
 
+export const staleWord = (link: Link) => ({ live: '', offline: 'Offline', signedout: 'Not signed in' })[link]
 // Why the statuses are not current and how old they are; null while they are.
 export const staleText = ({ link, seen }: Pick<EngineState, 'link' | 'seen'>, now: number) =>
-  link === 'live' ? null : `${link === 'offline' ? 'Offline' : 'Not signed in'}${seen ? `, last seen ${ago(seen, now)}` : ''}`
+  link === 'live' ? null : `${staleWord(link)}${seen ? `, last seen ${ago(seen, now)}` : ''}`
 // The time to describe a status at: old statuses say what was true when they were last seen.
 export const statusTime = ({ link, seen }: Pick<EngineState, 'link' | 'seen'>, now: number) => (link === 'live' ? now : seen || now)
 
