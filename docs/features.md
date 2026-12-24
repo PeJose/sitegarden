@@ -142,7 +142,6 @@ All actions: confirm, audit log, disabled in read-only mode.
 | Weather mood | Sun when all is well, fog when data is stale, rain during incidents | 2.5 | later | |
 | Building upgrades | Buildings grow with project age or commit count | 2 | later | |
 | Achievements | "100 deploys", "30 green days" | 2 | later | |
-| Night sounds | CC0 crickets via Web Audio, off by default | 1 | later | |
 | Paper-cut theme switch | Circular reveal when switching themes | 1 | later | |
 
 ## 10. Sharing

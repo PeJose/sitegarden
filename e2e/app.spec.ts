@@ -40,10 +40,10 @@ test('the hero menu opens the Checks tab from the essentials web plugin', async 
   await expect(sheet.getByRole('button', { name: /fernhill\.example mock/ })).toContainText(/ok|degraded|down/, { timeout: 10_000 })
 })
 
-test('Settings opens from the hero menu with the version and plugins, Esc returns to the map, and the map has no mock tab', async ({ page }) => {
+test('Settings opens from the button beside Refresh with the version and plugins, Esc returns to the map, and the map has no mock tab', async ({ page }) => {
   await page.goto('/')
   await expect(page.getByRole('button', { name: /^mock/ })).toHaveCount(0)
-  await page.getByRole('navigation', { name: 'Estates' }).getByRole('button', { name: 'Settings →' }).click()
+  await page.getByRole('button', { name: 'Settings' }).click()
   const s = page.getByRole('region', { name: 'Settings' })
   await expect(page).toHaveURL(/\/settings$/)
   await expect(s).toContainText(JSON.parse(readFileSync('package.json', 'utf8')).version)
@@ -52,6 +52,24 @@ test('Settings opens from the hero menu with the version and plugins, Esc return
   await page.keyboard.press('Escape')
   await expect(s).toHaveCount(0)
   await expect(page).toHaveURL(/\/$/)
+})
+
+test('the look is switched in Settings, which stays open, also from the plain view; the map has no sound button', async ({ page }) => {
+  await page.goto('/?theme=night')
+  await expect(page.getByRole('button', { name: 'Theme: dark' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /sound/i })).toHaveCount(0)
+  const s = page.getByRole('region', { name: 'Settings' }), gear = page.getByRole('button', { name: 'Settings' })
+  await gear.click()
+  await s.getByRole('button', { name: 'Boring' }).click()
+  await expect(s.getByRole('button', { name: 'Boring' })).toHaveAttribute('aria-pressed', 'true')
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.b-app')).toBeVisible()
+  await expect(gear).toBeFocused()
+  await gear.click()
+  await s.getByRole('button', { name: 'Fun' }).click()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.mapbox')).toBeVisible()
+  await expect(gear).toBeFocused()
 })
 
 // The engine pushes the centre pixel's alpha into window.__sgAlpha after every draw (paper, preview and tiles are opaque); a WebGL canvas cannot be read between frames.
@@ -228,6 +246,7 @@ test('Check for updates asks the server, shows what it found, and rests for 30 s
   const settings = page.getByRole('region', { name: 'Settings' }), check = settings.getByRole('button', { name: 'Check for updates' })
   await expect(settings).toContainText('This is the newest version.')
   await expect(settings).toContainText('Last checked')
+  await expect(settings.locator('.btn:not(.primary, .ghost)')).toHaveCount(0) // without a colour of its own a button is light on light at night
   await check.click()
   await expect(settings.getByRole('button', { name: 'Update to 1.3.0' })).toBeVisible()
   await expect(check).toHaveAttribute('aria-disabled', 'true')
