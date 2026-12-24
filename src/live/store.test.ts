@@ -29,6 +29,8 @@ test('events: node.status, check.result, old ids ignored, unknown node ignored, 
   live.apply('node.status', { node: 'fernhill-site', status: 'ok' }, 11)
   assert.equal(st().nodes['fernhill-site'].status, 'ok')
   assert.ok(st().nodes['fernhill-site'].since >= before)
+  live.apply('node.status', { node: 'fernhill-cms', status: 'ok', since: 500 }, 11.5) // the server knows when it began
+  assert.equal(st().nodes['fernhill-cms'].since, 500)
   live.apply('check.result', { node: 'fernhill-repo', status: 'ok', ms: 150 }, 12)
   assert.deepEqual([st().nodes['fernhill-repo'].responseMs, st().nodes['fernhill-repo'].history], [150, [100, 120, 150]])
   live.apply('check.result', { node: 'fernhill-repo', status: 'ok' }, 13) // no time: no new point, last time kept
@@ -94,4 +96,38 @@ test('demo deploy: both ends working during the flow, the server status after; d
   assert.deepEqual(st().flows, {})
   assert.equal(st().nodes['fernhill-repo'].status, 'degraded')
   mock.restoreAll()
+})
+
+test('no snapshot: the map gets unknown statuses at once, asks again with growing waits, and events around the answer count once', async () => {
+  mock.timers.reset() // left on by the test above
+  mock.timers.enable({ apis: ['setTimeout'] })
+  const settle = () => new Promise((r) => setImmediate(r))
+  let answer!: (r: Response) => void
+  const f = mock.method(globalThis, 'fetch', () => new Promise<Response>((r) => { answer = r })), calls = () => f.mock.callCount()
+  live.load(null)
+  live.load(null) // a second one replaces the first timer
+  assert.equal(st().nodes['fernhill-site'].status, 'unknown')
+  mock.timers.tick(1000)
+  assert.equal(calls(), 1)
+  live.apply('node.status', { node: 'fernhill-cms', status: 'ok' }, 9)
+  answer(new Response('{}', { status: 503 })); await settle()
+  assert.equal(st().nodes['fernhill-cms'].status, 'ok') // no answer: the event still counts
+  mock.timers.tick(1999)
+  assert.equal(calls(), 1)
+  mock.timers.tick(1)
+  assert.equal(calls(), 2)
+  live.apply('node.status', { node: 'fernhill-site', status: 'ok' }, 10) // already in the answer
+  live.apply('node.status', { node: 'fernhill-repo', status: 'degraded' }, 11)
+  answer(new Response(JSON.stringify(snap()))); await settle()
+  assert.deepEqual(['fernhill-site', 'fernhill-repo'].map((id) => st().nodes[id].status), ['down', 'degraded'])
+  mock.timers.tick(60_000)
+  assert.equal(calls(), 2) // it stops asking
+
+  live.load(null)
+  mock.timers.tick(1000)
+  live.load(snap()) // a new map brought its own snapshot: the late answer is dropped
+  answer(new Response(JSON.stringify(snap({ nodes: {} })))); await settle()
+  mock.timers.tick(60_000)
+  assert.deepEqual([st().nodes['fernhill-site'].status, calls()], ['down', 3])
+  mock.restoreAll(); mock.timers.reset()
 })

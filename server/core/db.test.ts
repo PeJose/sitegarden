@@ -133,3 +133,50 @@ test('api tokens: found by hash only, never listed with it, touched, revoked; a 
   assert.deepEqual([db.removeToken(id), db.removeToken(id), db.tokenByHash('h1')], [true, false, undefined])
   db.close()
 })
+
+test('status changes: only changes are stored, prune keeps them, and a v6 file is filled from its history and archive', () => {
+  let t = 0
+  const f = tmp(), db = openDb(f, () => t)
+  const add = (status: string, check = 'c', node = 'n') => { t += 1000; db.saveSnapshot(node, check, status) }
+  for (const s of ['ok', 'ok', 'down', 'down']) add(s)
+  add('ok', 'other'); add('ok', 'c', 'm')
+  db.prune(3500) // the first three results are in the archive now
+  for (let i = 0; i < 5; i++) add('down')
+  const read = (d: typeof db) => [...d.statusChanges('n')].map((c) => ({ ...c })), want = [{ check_id: 'other', prev: null, at: 5000 }, { check_id: 'c', prev: 'ok', at: 3000 }, { check_id: 'c', prev: null, at: 1000 }]
+  assert.deepEqual(read(db), want)
+  db.setAnnounced('n', 'down')
+  db.close()
+  const old = new DatabaseSync(f)
+  old.exec("DROP TRIGGER snapshot_first; DROP TRIGGER snapshot_changed; DROP TABLE status_changes; DROP TABLE node_status; INSERT INTO snapshots(node, check_id, status, at) VALUES('lone', 'c', 'ok', 7); PRAGMA user_version=6")
+  old.close()
+  const up = openDb(f)
+  assert.deepEqual([read(up), [...up.statusChanges('lone')].map((c) => c.at), up.announced().size], [want, [7], 0])
+  up.setAnnounced('n', 'down'); up.setAnnounced('m', 'ok'); up.setAnnounced('m')
+  up.close()
+  const again = openDb(f) // a second open does not fill it again
+  assert.deepEqual([read(again), [...again.announced()]], [want, [['n', 'down']]])
+  again.close()
+})
+
+test('reading status changes only as far as needed leaves the statement free for the next read and write', () => {
+  const db = openDb(tmp())
+  for (const s of ['ok', 'down', 'ok']) db.saveSnapshot('n', 'c', s)
+  for (const c of db.statusChanges('n')) { assert.equal(c.prev, 'down'); break }
+  db.saveSnapshot('n', 'c', 'down')
+  assert.deepEqual([...db.statusChanges('n')].map((c) => c.prev), ['ok', 'down', 'ok', null])
+  db.close()
+})
+
+test('an older version running on the file for a while still records status changes', () => {
+  let t = 1000
+  const f = tmp(), db = openDb(f, () => t)
+  db.saveSnapshot('n', 'c', 'down')
+  db.close()
+  const old = new DatabaseSync(f) // what 1.2.2 runs for each result
+  const save = old.prepare('INSERT INTO snapshots(node, check_id, status, at, detail, ms) VALUES(?, ?, ?, ?, NULL, NULL) ON CONFLICT(node, check_id) DO UPDATE SET status=excluded.status, at=excluded.at, detail=excluded.detail, ms=excluded.ms')
+  ;['down', 'ok', 'ok', 'down', 'down'].forEach((s, i) => save.run('n', 'c', s, 2000 + i * 1000)) // ends as it began: comparing the latest status would miss this
+  old.close()
+  const again = openDb(f)
+  assert.deepEqual([...again.statusChanges('n')].map((c) => [c.prev, c.at]), [['ok', 5000], ['down', 3000], [null, 1000]])
+  again.close()
+})

@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import { edges } from '../mock/data'
 import { flyTo } from '../map/MapView'
 import { viewport } from '../map/viewport'
 import { live } from '../live/store'
 import { deploy, webhook } from '../live/demo'
 import { WEB_SDK_VERSION } from '../ext/sdk'
+import { useLoad } from '../lib/load'
 import { ago } from '../lib/time'
+import { LoadFailed } from './LoadFailed'
 import { Updates } from './Updates'
 import { estateOf, plantEstate, removeLastEstate } from '../world'
 
@@ -16,15 +18,13 @@ const day = (t: number) => new Date(t).toLocaleDateString()
 
 // A plain page over the map (which stays mounted underneath): what is running, API tokens, and the demo controls that used to be the map's `mock` tab.
 export function Settings({ onClose }: { onClose: () => void }) {
-  const [info, setInfo] = useState<Info | null>(null)
-  const [tokens, setTokens] = useState<Tok[] | 'denied' | null>(null)
+  const { data: info, problem: infoProblem, load: loadInfo } = useLoad<Info>('/api/settings')
+  const { data: tokens, problem: tokensProblem, load: loadTokens } = useLoad<Tok[]>('/api/tokens')
   const [name, setName] = useState('')
   const [made, setMade] = useState<{ name: string; token: string } | null>(null) // the one time the value is shown
   const [sure, setSure] = useState<number | null>(null) // inline "Revoke? yes / no"
   const [copied, setCopied] = useState(false) // the app's toast sits under this page, so the button says it
   const [err, setErr] = useState('')
-  const loadTokens = useCallback(() => fetch('/api/tokens').then(async (r) => setTokens(r.status === 403 ? 'denied' : r.ok ? await r.json() : null)).catch(() => setTokens(null)), [])
-  useEffect(() => { fetch('/api/settings').then((r) => r.json()).then(setInfo).catch(() => {}); void loadTokens() }, [loadTokens])
 
   const generate = async (e: Event) => {
     e.preventDefault()
@@ -55,7 +55,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
               <dt>Config</dt><dd>{info.config ? `rev ${info.config.rev} · ${ago(info.config.at)} · ${info.config.source}` : 'none yet'}</dd>
               <dt>Demo mode</dt><dd>{info.demo ? 'on' : 'off'}</dd>
             </dl>
-          ) : <p className="muted">Loading…</p>}
+          ) : infoProblem ? <LoadFailed what="this section" again={loadInfo} /> : <p className="muted">Loading…</p>}
         </div>
 
         <Updates />
@@ -69,7 +69,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
 
         <div className="group">
           <div className="mono-label">API TOKENS</div>
-          {tokens === 'denied' ? <p className="muted">Sign in to manage tokens.</p> : (
+          {tokensProblem === 'denied' ? <p className="muted">Sign in to manage tokens.</p> : (
             <>
               <form className="tokform" onSubmit={generate}>
                 <input value={name} onInput={(e) => setName(e.currentTarget.value)} placeholder="Token name, e.g. ci" aria-label="Token name" maxLength={64} />
@@ -83,7 +83,8 @@ export function Settings({ onClose }: { onClose: () => void }) {
                   <button className="btn ghost" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>
                 </div>
               )}
-              {Array.isArray(tokens) && tokens.map((t) => (
+              {tokensProblem === 'failed' && <LoadFailed what="the list of tokens" again={loadTokens} />}
+              {tokens?.map((t) => (
                 <div key={t.id} className="irow">
                   <b>{t.name}</b>
                   <span className="muted">created {day(t.created)} · last used {t.last_used ? ago(t.last_used) : 'never'}</span>

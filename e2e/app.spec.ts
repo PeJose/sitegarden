@@ -217,3 +217,44 @@ test('Settings offers an update, asks for it, follows it, and tells about a roll
   await reloaded
   await expect(settings).toContainText('This is the newest version.')
 })
+
+test('Settings recovers from failed and hung requests, and offers to try again when they keep failing', async ({ page }) => {
+  let mode: 'once' | 'down' | 'up' = 'once'
+  const calls: Record<string, number> = {}
+  const update = { enabled: true, current: '1.2.0', latest: '1.2.0', available: false, auto: false, agent: true, last: null }
+  await page.route(/\/api\/(settings|tokens|update)$/, async (route) => {
+    const name = route.request().url().split('/').pop()!, n = (calls[name] = (calls[name] ?? 0) + 1)
+    if (mode === 'down') return route.fulfill({ status: 502, body: 'bad gateway' })
+    if (mode === 'once' && n === 1) return name === 'settings' ? undefined : route.abort() // the settings request is never answered
+    return name === 'update' ? route.fulfill({ json: update }) : name === 'tokens' ? route.fulfill({ json: [{ id: 1, name: 'ci', created: 1000, last_used: null }] }) : route.continue()
+  })
+  await page.goto('/settings')
+  const settings = page.getByRole('region', { name: 'Settings' }), again = settings.getByRole('button', { name: 'Try again' })
+  const all = async () => {
+    await expect(settings).toContainText('Demo mode')
+    await expect(settings).toContainText('This is the newest version.')
+    await expect(settings.locator('.irow', { hasText: 'ci' })).toContainText('last used never')
+    await expect(again).toHaveCount(0)
+  }
+  await all()
+  expect(calls).toEqual({ settings: 2, tokens: 2, update: 2 })
+
+  mode = 'down'
+  await page.reload()
+  await expect(again).toHaveCount(3)
+  await expect(settings).toContainText('Could not load the list of tokens.')
+  await expect(settings).not.toContainText('Loading…')
+  mode = 'up'
+  for (let left = 3; left > 0; left--) { await again.first().click(); await expect(again).toHaveCount(left - 1) }
+  await all()
+})
+
+test('a page that gets no statuses at first draws the map and fills them in without a reload', async ({ page }) => {
+  let refused = 0
+  await page.route('**/api/events', (route) => route.abort()) // only the snapshot can bring a status
+  await page.route('**/api/status', (route) => refused++ < 2 ? route.fulfill({ status: 503, json: { pending: true } }) : route.continue())
+  await page.goto('/')
+  await expect(page.getByRole('img', { name: /^fernhill\.example: unknown$/ })).toBeVisible()
+  await expect(page.getByRole('img', { name: /^fernhill\.example: (ok|degraded|down|working)$/ })).toBeVisible({ timeout: 10_000 })
+  expect(refused).toBe(3)
+})
