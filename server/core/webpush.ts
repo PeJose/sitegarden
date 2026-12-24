@@ -23,9 +23,10 @@ export function encrypt(text: string, to: PushKeys, salt = randomBytes(16), own?
 }
 
 export interface Vapid { publicKey: string; key: KeyObject }
-export function generateVapid() {
+// `own` only in tests.
+export function generateVapid(own?: string) {
   const e = createECDH(CURVE)
-  e.generateKeys()
+  if (own) e.setPrivateKey(bytes(own)); else e.generateKeys()
   return { publicKey: e.getPublicKey('base64url'), privateKey: Buffer.concat([Buffer.alloc(32), e.getPrivateKey()]).subarray(-32).toString('base64url') } // a leading zero byte is left out by getPrivateKey
 }
 // null when the two are not a pair of P-256 keys.

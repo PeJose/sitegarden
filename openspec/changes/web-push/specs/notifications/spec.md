@@ -29,6 +29,10 @@ The server SHALL notify every subscribed device when a node is confirmed down an
 - **WHEN** five or more nodes go down within five minutes
 - **THEN** they share one notification, updated in silence, and share the one that says they are back
 
+#### Scenario: Phone off during a shared outage
+- **WHEN** the phone, or the server, was offline for part of an outage and the nodes are back
+- **THEN** no "is down" notification stays on the phone
+
 ### Requirement: Delivery never disturbs checks
 Sending SHALL run apart from the checks, with time limits, a few retries that honour `Retry-After`, and at most three requests at once.
 

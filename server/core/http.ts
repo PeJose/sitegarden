@@ -8,11 +8,13 @@ export class HttpError extends Error {}
 const MB = 1048576, MAX_HOPS = 5
 
 const deny = new net.BlockList()
-for (const [a, n] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16], ['224.0.0.0', 4]] as const) deny.addSubnet(a, n, 'ipv4')
-for (const [a, n] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]] as const) deny.addSubnet(a, n, 'ipv6') // fc00::/7 covers fd00:ec2::254
+for (const [a, n] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 4], ['240.0.0.0', 4]] as const) deny.addSubnet(a, n, 'ipv4')
+for (const [a, n] of [['::', 96], ['64:ff9b::', 96], ['2002::', 16], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8]] as const) deny.addSubnet(a, n, 'ipv6') // the first three carry an IPv4 address (::/96 covers :: and ::1 too), fc00::/7 covers fd00:ec2::254
 const METADATA = 'metadata.google.internal'
 const meta = new net.BlockList() // cloud metadata: refused even with allowPrivate, it hands out credentials
 meta.addAddress('169.254.169.254', 'ipv4'); meta.addAddress('fd00:ec2::254', 'ipv6')
+for (const a of ['::a9fe:a9fe', '64:ff9b::a9fe:a9fe']) meta.addAddress(a, 'ipv6')
+meta.addSubnet('2002:a9fe:a9fe::', 48, 'ipv6') // the same address through a translator or a 6to4 tunnel
 
 // `::ffff:a.b.c.d` and `::ffff:7f00:1` are the same host as the IPv4 address, so they are checked as it.
 const unmap = (a: string) => {

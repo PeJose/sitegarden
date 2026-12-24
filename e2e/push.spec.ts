@@ -79,6 +79,26 @@ test('Settings says in plain words why notifications cannot be turned on', async
   }
 })
 
+test('when the server cannot confirm this device, Settings says so and offers to try again', async ({ page, request }) => {
+  await stub(page, 'granted')
+  await page.goto('/settings')
+  await toggle(page).click()
+  await expect(toggle(page)).toBeChecked()
+  let down = true
+  await page.route('**/api/push', (route) => down && route.request().method() === 'POST' ? route.fulfill({ status: 502, body: 'bad gateway' }) : route.continue())
+  await page.reload()
+  const s = section(page)
+  await expect(s).toContainText('could not confirm that they still are')
+  await expect(toggle(page)).toHaveCount(0)
+  await expect(s.locator('.irow')).toHaveCount(0) // not listed as another device
+  down = false
+  await s.getByRole('button', { name: 'Try again' }).click()
+  await expect(toggle(page)).toBeChecked()
+  await toggle(page).click()
+  await expect(toggle(page)).not.toBeChecked()
+  expect((await (await request.get('/api/push')).json()).devices).toHaveLength(0)
+})
+
 test('the section fits a phone 320 px wide with targets of 44 px', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 700 })
   await stub(page, 'granted')

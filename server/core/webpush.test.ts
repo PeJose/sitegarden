@@ -43,6 +43,14 @@ test('the VAPID header is an ES256 token for the origin of the push service, sig
   assert.ok(verify('sha256', Buffer.from(`${m[1]}.${m[2]}`), { key, dsaEncoding: 'ieee-p1363' }, b(m[3])))
 })
 
+test('a private key that starts with a zero byte keeps its 32 bytes', () => {
+  const own = Buffer.alloc(32, 9)
+  own[0] = 0
+  const v = generateVapid(own.toString('base64url'))
+  assert.equal(v.privateKey, own.toString('base64url'))
+  assert.ok(loadVapid(v.publicKey, v.privateKey))
+})
+
 test('VAPID keys that are not a pair are refused', () => {
   const a = generateVapid(), c = generateVapid()
   for (const [pub, priv] of [[a.publicKey, c.privateKey], ['', ''], [a.publicKey, ''], [a.publicKey, 'nonsense'], ['nonsense', a.privateKey]]) assert.equal(loadVapid(pub, priv), null)

@@ -16,7 +16,8 @@ The map only helps while someone looks at it. A site that goes down at night sho
 
 - **Encryption on `node:crypto`, no package.** RFC 8291 and RFC 8292 are about 50 lines with the ECDH, HKDF and AES-GCM built into Node, and the example of RFC 8291 checks them byte for byte. `web-push` would add its own HTTP client, which goes around the SSRF guard, and more dependencies. The price: a future change of the standard is ours to follow.
 - **The confirming check runs 30 s after the first failure**, only for that check, only while somebody gets notifications, and without lengthening its backoff. Waiting for the next regular run would take two intervals, 10 minutes by default.
-- **Five within five minutes, not one.** Nodes are checked every 5 minutes at different moments, so a server that loses its network sees them fail over about that long.
+- **Five within five minutes, not one.** Nodes are checked every 5 minutes at different moments, so a server that loses its network sees them fail over about that long. A group stays open for five minutes after its last member joined.
+- **Every group message names all it stands for.** Push services keep only the newest undelivered message per topic, in no promised order. So each group message lists the notifications it replaces, the server drops their retries, and messages are numbered so that the worker does not let an old one hide a newer one.
 - **State before sending.** An outage is marked as sent when it is handed to delivery: a crash at that moment can lose a message but never repeats one.
 - **Only what changed while watching counts.** An outage opens when a node goes from another known status to down within the last 10 minutes. Old results that come back after a config change, sites that were already down, and new nodes that never worked are not sent.
 

@@ -5,7 +5,7 @@ import type { HttpInit, HttpResponse } from './core/http'
 import { log } from './core/log'
 import { realTimers, type Timers } from './core/scheduler'
 import type { Secrets } from './core/secrets'
-import { encrypt, generateVapid, keysValid, loadVapid, vapidHeader, type Vapid } from './core/webpush'
+import { encrypt, generateVapid, keysValid, loadVapid, MAX_TEXT, vapidHeader, type Vapid } from './core/webpush'
 
 export const PROJECT = 'https://github.com/PeJose/sitegarden'
 const PUBLIC = 'SITEGARDEN_VAPID_PUBLIC_KEY', PRIVATE = 'SITEGARDEN_VAPID_PRIVATE_KEY'
@@ -24,7 +24,7 @@ export interface Message {
   ttl?: number // seconds the push service keeps it for a device that is off
 }
 export type Outcome = 'ok' | 'gone' | 'refused' | 'unreachable'
-interface Job { device: number; msg: Message; tries: number; running: boolean; queued: boolean; notBefore: number; next?: Message; cancel?: () => void }
+interface Job { device: number; msg: Message; tries: number; running: boolean; queued: boolean; notBefore: number; next?: Message; closed?: boolean; cancel?: () => void }
 export type SubscribeResult = { id: number } | { removed: true } | { error: string; status: 400 | 409 }
 
 // null for an address the server may send to. Names are resolved and checked again for every request, by the guarded client (core/http.ts).
@@ -33,6 +33,20 @@ export function endpointIssue(v: unknown): string | null {
   const { protocol, hostname, port, username, password } = new URL(v)
   if (protocol !== 'https:') return 'endpoint must be https'
   return port || username || password || !hostname.includes('.') || net.isIP(hostname) || hostname.startsWith('[') ? 'endpoint must be the address of a push service' : null
+}
+
+// What the device gets. Too long, it loses tags to close (the last ones matter least), then text, but it is never dropped.
+export function payload({ urgent: _, ttl: __, ...m }: Message & { at?: number }): string {
+  for (;;) {
+    const s = JSON.stringify(m)
+    if (Buffer.byteLength(s) <= MAX_TEXT) return s
+    const n = m.close?.length ?? 0
+    if (n > 20) m.close = m.close!.slice(0, Math.max(20, Math.floor(n * 0.9)))
+    else if (m.node && m.node.length > 200) m.node = undefined // the tap opens the map
+    else if (m.body.length > 100) m.body = `${m.body.slice(0, m.body.length >> 1)}…`
+    else if (n) m.close = undefined
+    else return JSON.stringify({ ...m, title: m.title.slice(0, 100), body: '', node: undefined })
+  }
 }
 
 // "Chrome on Android", from the browser's own description of itself.
@@ -75,14 +89,17 @@ export function createPush({ db, secrets, request, allowed = () => true, subject
   const hash = (endpoint: string) => createHash('sha256').update(endpoint).digest('hex')
   const name = (d: PushDevice) => `device ${d.id} (${d.label}) at ${new URL(d.endpoint).host}`
 
-  async function attempt(d: PushDevice, m: Message): Promise<{ outcome: Outcome; retry?: boolean; wait?: number; why?: string }> {
-    const { urgent, ttl = 86_400, ...shown } = m, v = vapid()
+  // Grows with every message, over restarts and a clock set back, so the worker can tell which of two is newer.
+  const stamp = () => { const at = Math.max(now(), Number(kv.get('last') ?? 0) + 1); kv.set('last', at); return at }
+
+  async function attempt(d: PushDevice, m: Message & { at?: number }): Promise<{ outcome: Outcome; retry?: boolean; wait?: number; why?: string }> {
+    const { urgent, ttl = 86_400 } = m, v = vapid()
     if (!v) return { outcome: 'refused', why: 'no valid keys' }
     let res: Awaited<ReturnType<Deps['request']>>
     try {
       res = await request(d.endpoint, {
         method: 'POST', timeoutMs: 10_000, maxBytes: 65_536,
-        body: encrypt(JSON.stringify(shown), d),
+        body: encrypt(payload(m), d),
         headers: {
           Authorization: vapidHeader(v, d.endpoint, sub, now()), 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream',
           TTL: String(ttl), Urgency: urgent ? 'high' : 'normal', Topic: createHash('sha256').update(m.tag).digest('base64url').slice(0, 32),
@@ -126,13 +143,23 @@ export function createPush({ db, secrets, request, allowed = () => true, subject
     const wait = r.wait ?? 0
     if (r.outcome === 'gone' || wait > LONGEST_WAIT) jobs.delete(key)
     else if (j.next) { // whatever became of the old message, the new one is due
-      j.msg = j.next; j.next = undefined; j.tries = 0; j.notBefore = now() + wait
+      j.msg = j.next; j.next = undefined; j.closed = false; j.tries = 0; j.notBefore = now() + wait
       arm(j, wait)
-    } else if (r.retry && j.tries < WAITS.length) {
+    } else if (r.retry && !j.closed && j.tries < WAITS.length) {
       j.notBefore = now() + wait
       arm(j, Math.max(WAITS[j.tries++], wait))
     } else jobs.delete(key)
-    if (d && r.why && r.outcome !== 'gone' && !jobs.has(key)) log.warn(`[push] could not notify ${name(d)}: ${r.why}`)
+    if (d && r.why && r.outcome !== 'gone' && !j.closed && !jobs.has(key)) log.warn(`[push] could not notify ${name(d)}: ${r.why}`)
+  }
+
+  // Another message took the place of this one: it must not arrive after it.
+  function close(key: string) {
+    const j = jobs.get(key)
+    if (!j) return
+    if (j.running) { j.next = undefined; j.closed = true; return }
+    j.cancel?.()
+    if (j.queued) ready.splice(ready.indexOf(j), 1)
+    jobs.delete(key)
   }
 
   const testedAt = new Map<number, number>()
@@ -165,13 +192,15 @@ export function createPush({ db, secrets, request, allowed = () => true, subject
     async test(d: PushDevice): Promise<Outcome | null> {
       if (now() - (testedAt.get(d.id) ?? -Infinity) < TEST_EVERY) return null
       testedAt.set(d.id, now())
-      const r = await attempt(d, { title: 'Notifications work', body: 'This is how sitegarden tells you when something goes down.', tag: 'test', urgent: true, ttl: 60 })
+      const r = await attempt(d, { title: 'Notifications work', body: 'This is how sitegarden tells you when something goes down.', tag: 'test', urgent: true, ttl: 60, at: stamp() })
       if (r.why) log.warn(`[push] the test for ${name(d)} failed: ${r.why}`)
       return r.outcome
     },
     // Returns at once; delivery runs on its own and nothing waits for it.
-    send(msg: Message) {
+    send(m: Message) {
+      const msg = { ...m, at: stamp() }
       for (const { id: device } of audience()) {
+        m.close?.forEach((t) => close(`${device}:${t}`))
         const key = `${device}:${msg.tag}`, j = jobs.get(key)
         if (j?.running) j.next = msg
         else if (j) { j.msg = msg; j.tries = 0; if (!j.queued) arm(j, Math.max(0, j.notBefore - now())) }

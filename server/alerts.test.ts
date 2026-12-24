@@ -4,10 +4,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { createAlerts, plain } from './alerts'
-import { openDb } from './core/db'
+import { openDb, type Alert } from './core/db'
 import { createScheduler } from './core/scheduler'
 import type { CheckResult } from './core/sdk'
-import type { Message } from './push'
+import { payload, type Message } from './push'
 import { clock } from './test-clock'
 
 const SEC = 1000, MIN = 60 * SEC, START = 1_800_000_000_000
@@ -18,11 +18,13 @@ function setup(o: { every?: string; checks?: string[]; random?: () => number } =
   const c = clock(START), sent: (Message & { at: number })[] = [], ran: { node: string; at: number }[] = [], res: Record<string, CheckResult | CheckResult['status']> = {}
   const db = openDb(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sg-alerts-')), 'sg.db'), c.now)
   const env = { listening: true }
+  let latest!: ReturnType<typeof createAlerts>
   const start = (nodes: string[], checks = o.checks ?? ['c']) => {
     const bus: { f?: ReturnType<typeof createAlerts>['on'] } = {}
     const s = createScheduler({ db, emit: (type, data) => bus.f?.({ type, data }), random: o.random ?? (() => 0.5), timers: c.timers })
     const alerts = createAlerts({ db, push: { any: () => env.listening, send: (m) => void sent.push({ ...m, at: c.now() - START }) }, scheduler: s, about: () => 'fernhill', redact: (t) => t.replaceAll('hunter22', '[secret:PW]'), now: c.now, timers: c.timers })
     bus.f = alerts.on
+    latest = alerts
     const set = (nodes: string[], checks: string[]) => {
       s.set(nodes.map((id) => ({ id, type: 'site' })), checks.map((id) => ({ id, every: o.every ?? '5m', run: (n) => { ran.push({ node: n.id, at: c.now() - START }); const r = res[`${n.id}/${id}`] ?? res[n.id] ?? 'ok'; return typeof r === 'string' ? { status: r } : { ...r } } })))
       alerts.keep(nodes)
@@ -31,7 +33,7 @@ function setup(o: { every?: string; checks?: string[]; random?: () => number } =
     return { s, alerts, set, stop: () => { s.stop(); alerts.stop() } }
   }
   const titles = () => sent.map((m) => m.title)
-  return { c, db, sent, res, ran, env, start, titles }
+  return { c, db, sent, res, ran, env, start, titles, s: () => ({ alerts: latest }) }
 }
 
 test('down is sent after a second failure 30 s after the first, recovered once it is ok again, each once', async () => {
@@ -43,12 +45,12 @@ test('down is sent after a second failure 30 s after the first, recovered once i
   assert.deepEqual(t.titles(), ['a is down'])
   const [first, second] = t.ran.filter((r) => r.at > 10 * MIN)
   assert.equal(second.at - first.at, 30 * SEC)
-  assert.deepEqual([t.sent[0].at, t.sent[0].body, t.sent[0].tag, t.sent[0].node, t.sent[0].urgent], [second.at, 'fernhill · expected 200, got 503 (95 ms)', 'node:a', 'a', true])
+  assert.deepEqual([t.sent[0].at, t.sent[0].body, t.sent[0].node, t.sent[0].urgent], [second.at, 'fernhill · expected 200, got 503 (95 ms)', 'a', true])
   t.res.a = 'ok'
   await t.c.advance(60 * MIN)
   assert.deepEqual(t.titles(), ['a is down', 'a is back up'])
   assert.match(t.sent[1].body, /^fernhill · down for 1 h( \d+ min)?$/)
-  assert.equal(t.sent[1].tag, 'node:a')
+  assert.equal(t.sent[1].tag, t.sent[0].tag)
   assert.deepEqual(t.db.alerts(), [])
 })
 
@@ -190,12 +192,14 @@ test('many, but seen one by one over five minutes: four alone, then one message 
   assert.ok(single.length <= 4 && shared.length >= 1 && shared.length <= 6, t.titles().join(', '))
   assert.equal(new Set(shared.map((m) => m.tag)).size, 1)
   assert.equal(shared.at(-1)!.title, '12 nodes are down')
-  assert.deepEqual(shared[0].close!.sort(), single.map((m) => m.tag).sort())
+  assert.deepEqual(shared[0].close!.slice(0, single.length).sort(), single.map((m) => m.tag).sort()) // those on the phone come first
+  assert.equal(shared.at(-1)!.close!.length, 12)
   assert.deepEqual(shared.map((m) => m.quiet), shared.map((_, k) => k > 0))
   t.sent.length = 0
   nodes.forEach((n) => { t.res[n] = 'ok' })
   await t.c.advance(60 * MIN)
   assert.deepEqual(t.titles(), ['12 nodes are back up'])
+  assert.deepEqual([...t.sent[0].close!].sort(), [...shared.at(-1)!.close!].sort())
 })
 
 test('part of a group comes back: said once after five minutes, with what is still down', async () => {
@@ -274,4 +278,117 @@ test('the reason is fit for a lock screen: redacted, no address beyond the host,
   t.res.a = { status: 'down', detail: 'login hunter22 refused by https://a.example/?p=1' }
   await t.c.advance(10 * MIN)
   assert.equal(t.sent[0].body, 'fernhill · login [secret:PW] refused by a.example')
+})
+
+test('a check that stays degraded does not hold back the recovery, so the next outage is sent too', async () => {
+  const t = setup({ checks: ['x', 'y'] })
+  t.start(['a'])
+  await t.c.advance(10 * MIN)
+  t.res['a/y'] = 'degraded'
+  for (const s of ['down', 'ok', 'down', 'ok'] as const) { t.res['a/x'] = s; await t.c.advance(60 * MIN) }
+  assert.deepEqual(t.titles(), ['a is down', 'a is back up', 'a is down', 'a is back up'])
+})
+
+test('one failure that turns into degraded is over: it neither counts towards a group nor dates a later outage', async () => {
+  const t = setup(), nodes = ids(5)
+  t.start(nodes)
+  await t.c.advance(10 * MIN)
+  nodes.forEach((n) => { t.res[n] = 'down' })
+  while (t.db.alerts().length < 5) await t.c.advance(SEC)
+  nodes.forEach((n) => { t.res[n] = 'degraded' })
+  await t.c.advance(24 * 60 * MIN)
+  assert.deepEqual([t.titles(), t.db.alerts()], [[], []])
+  t.res.n1 = 'down'
+  await t.c.advance(20 * MIN)
+  t.res.n1 = 'ok'
+  await t.c.advance(30 * MIN)
+  assert.deepEqual(t.titles(), ['n1 is down', 'n1 is back up'])
+  assert.match(t.sent[1].body, /down for \d+ min$/)
+})
+
+test('the second failure has to be of the same check, also after a restart', async () => {
+  const t = setup({ checks: ['x', 'y'], every: '1h' })
+  let app = t.start(['a'])
+  const result = (check: string, status: string) => { t.db.saveSnapshot('a', check, status); app.alerts.on({ type: 'check.result', data: { node: 'a', check, status } }) }
+  await t.c.advance(MIN)
+  result('x', 'down')
+  app.alerts.on({ type: 'node.status', data: { node: 'a', status: 'down', from: 'ok', since: t.c.now() } })
+  result('y', 'down')
+  assert.equal(t.db.alert('a')?.state, 'pending')
+  app.stop(); app = t.start(['a'])
+  result('x', 'down')
+  assert.deepEqual([t.db.alert('a')?.state, t.sent.length], ['pending', 0]) // the count starts again
+  result('x', 'down')
+  assert.deepEqual(t.titles(), ['a is down'])
+})
+
+test('a status that began more than ten minutes ago opens no outage, a younger one does', () => {
+  const t = setup(), app = t.start(['a'])
+  const say = (age: number) => { app.alerts.on({ type: 'node.status', data: { node: 'a', status: 'down', from: 'ok', since: t.c.now() - age } }); return t.db.alert('a')?.state }
+  assert.equal(say(10 * MIN + 1), undefined)
+  assert.equal(say(10 * MIN), 'pending')
+})
+
+test('a member that fails again before the group was told it is back stays down', async () => {
+  const t = setup(), nodes = ids(6)
+  t.start(nodes)
+  await t.c.advance(10 * MIN)
+  nodes.forEach((n) => { t.res[n] = 'down' })
+  await t.c.advance(10 * MIN)
+  t.res.n1 = t.res.n2 = 'ok'
+  while (t.db.alert('n1')?.state !== 'up') await t.c.advance(SEC)
+  t.res.n1 = 'down'
+  t.db.saveSnapshot('n1', 'c', 'down')
+  t.s().alerts.on({ type: 'node.status', data: { node: 'n1', status: 'down', from: 'ok', since: t.c.now() } })
+  assert.equal(t.db.alert('n1')?.state, 'sent')
+  await t.c.advance(6 * MIN)
+  assert.deepEqual(t.titles(), ['6 nodes are down', 'n2 is back up'])
+  assert.equal(t.sent[1].body, 'Still down: n1, n3, n4, n5, n6.')
+})
+
+test('a large or slow outage stays one group while nodes keep joining', async () => {
+  for (const [n, every, gap] of [[60, '5m', 0], [30, '1m', 45 * SEC]] as const) { // all at once, seen over minutes; and one after another for 22 minutes
+    let i = 0
+    const t = setup({ every, random: () => ((i++ * 37) % 101) / 101 }), nodes = ids(n)
+    t.start(nodes)
+    await t.c.advance(20 * MIN)
+    for (const x of nodes) { t.res[x] = 'down'; await t.c.advance(gap) }
+    await t.c.advance(60 * MIN)
+    const shared = t.sent.filter((m) => m.tag.startsWith('group:'))
+    assert.deepEqual([new Set(shared.map((m) => m.tag)).size, shared.at(-1)!.title], [1, `${n} nodes are down`])
+  }
+})
+
+test('a new outage of a node is not closed by the group it was in before', async () => {
+  const t = setup(), nodes = ids(6)
+  t.start(nodes)
+  await t.c.advance(10 * MIN)
+  nodes.forEach((n) => { t.res[n] = 'down' })
+  await t.c.advance(10 * MIN)
+  t.res.n1 = 'ok'
+  await t.c.advance(60 * MIN) // told with "still down"
+  t.res.n1 = 'down'
+  await t.c.advance(20 * MIN)
+  const own = t.sent.at(-1)!
+  assert.equal(own.title, 'n1 is down')
+  nodes.slice(1).forEach((n) => { t.res[n] = 'ok' })
+  await t.c.advance(60 * MIN)
+  assert.equal(t.sent.at(-1)!.title, '5 nodes are back up')
+  assert.deepEqual([t.sent.at(-1)!.close!.includes(own.tag), t.sent.at(-1)!.close!.length], [false, 5])
+})
+
+test('whatever the ids, a message fits the 3993 bytes a push can carry and keeps the tags that matter', async () => {
+  const t = setup(), nodes = Array.from({ length: 300 }, (_, i) => `\u0001ż"${i}`.padEnd(i % 2 ? 5000 : 40, '\u0002')), app = t.start(nodes)
+  nodes.forEach((node, i) => t.db.setAlert({ node, state: i < 4 ? 'sent' : 'confirmed', at: t.c.now(), grp: null } satisfies Alert))
+  app.alerts.keep(nodes)
+  await t.c.advance(0)
+  nodes.forEach((n) => t.db.setAlert({ ...t.db.alert(n)!, state: 'up' }))
+  app.alerts.keep(nodes)
+  assert.deepEqual(t.titles(), ['300 nodes are down', '300 nodes are back up'])
+  for (const m of t.sent) {
+    const s = payload(m), read = JSON.parse(s) as Message
+    assert.ok(Buffer.byteLength(s) <= 3993 && read.close!.length >= 20 && read.body)
+    assert.deepEqual(read.close!.slice(0, 4), m.close!.slice(0, 4))
+  }
+  for (const id of ['\u0001'.repeat(9000), 'ż'.repeat(9000)]) assert.ok(Buffer.byteLength(payload({ title: id, body: id, tag: 'x', node: id, close: Array(300).fill('node:123456789012') })) <= 3993)
 })

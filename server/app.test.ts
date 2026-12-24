@@ -30,8 +30,10 @@ fs.writeFileSync(path.join(dir, 'web/assets/app-1a2b.js'), 'console.log(1)')
 fs.writeFileSync(path.join(dir, 'web/favicon.svg'), '<svg/>')
 for (const f of ['manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'badge-96.png', 'apple-touch-icon.png']) fs.copyFileSync(path.join(root, 'public', f), path.join(dir, 'web', f))
 fs.writeFileSync(process.env.SITEGARDEN_CONFIG, base)
-const { app, scheduler } = await import('./app')
-const { bootstrap, bus, db, host } = await import('./config')
+const { bootstrap, bus, db, host, http } = await import('./config')
+const clients: { id: string; hops?: number }[] = [], forPlugin = http.forPlugin
+http.forPlugin = (m, hops) => { clients.push({ id: m.id, hops }); return forPlugin(m, hops) }
+const { alerts, app, scheduler } = await import('./app')
 const { SDK_VERSION } = await import('./core/sdk')
 const { listenIssue, start } = await import('./app')
 bootstrap()
@@ -428,6 +430,11 @@ test('/api/push with auth on: a signed-in user sees and removes only their own d
   for (const d of push.devices(null)) push.remove(null, d.id)
 })
 
+test('the push client follows no redirect, and a test takes JSON only', async () => {
+  assert.deepEqual(clients.filter((c) => c.id === 'push'), [{ id: 'push', hops: 0 }])
+  assert.equal((await app.request('/api/push/1/test', { method: 'POST', body: '{}', headers: { 'Content-Type': 'text/plain' } })).status, 415)
+})
+
 test('results on the event bus reach the alerts, and what was sent is stored', async () => {
   const [, { id }] = await json(post('/api/push', subscription('https://push.invalid/x'))), down = () => bus.emit('check.result', { node: 'b', check: 'http', status: 'down' })
   down()
@@ -454,4 +461,15 @@ test('the token value and the env token never reach the log', async () => {
   try { t = await (await post('/api/tokens', { name: 'quiet' })).json() as typeof t; await app.request(`/api/tokens/${t.id}`, { method: 'DELETE' }) } finally { console.log = info }
   assert.ok(lines.some((l) => l.includes('token "quiet" created')))
   assert.ok(lines.every((l) => !l.includes(t.token) && !l.includes('api-tok-123456')))
+})
+
+test('a reload forgets the outages of nodes that are gone, and closing the server stops alerts and push', async () => {
+  for (const node of ['b', 'gone']) db.setAlert({ node, state: 'sent', at: Date.now(), grp: null })
+  await apply(withNode('kept'))
+  assert.deepEqual(db.alerts().map((a) => a.node), ['b'])
+  db.removeAlert('b')
+  const stopped: string[] = []
+  for (const [name, x] of [['alerts', alerts], ['push', push]] as const) { const stop = x.stop; x.stop = () => { stopped.push(name); stop() } }
+  ;(await start(0)).close()
+  assert.deepEqual(stopped, ['alerts', 'push'])
 })

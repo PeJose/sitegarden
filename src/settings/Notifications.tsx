@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useLoad } from '../lib/load'
 import { ago } from '../lib/time'
-import { obstacle, removeDevice, sendTest, syncPush, turnOff, turnOn, type Obstacle, type PushInfo } from '../push'
+import { lastId, obstacle, removeDevice, sendTest, syncPush, turnOff, turnOn, type Obstacle, type PushInfo } from '../push'
 import { LoadFailed } from './LoadFailed'
 
 const WHY: Record<Obstacle, string> = {
@@ -22,6 +22,7 @@ export function Notifications() {
   const { data: info, problem, load } = useLoad<PushInfo>('/api/push')
   const [why, setWhy] = useState(obstacle)
   const [mine, setMine] = useState<number | null>(null) // this device's id while notifications are on here
+  const [unsure, setUnsure] = useState(false) // they were on, but the server did not confirm it
   const [busy, setBusy] = useState(true) // until it is known whether they are
   const [said, setSaid] = useState('')
   const [sure, setSure] = useState<number | null>(null)
@@ -31,14 +32,16 @@ export function Notifications() {
     return () => document.removeEventListener('visibilitychange', look)
   }, [])
   const ready = !!info
+  const check = async (stopped = () => false) => {
+    const id = await syncPush(info!)
+    if (stopped()) return
+    setUnsure(id === 'unsure'); setMine(id === 'unsure' ? null : id); setBusy(false)
+    if (typeof id === 'number' && !info!.devices.some((d) => d.id === id)) void load()
+  }
   useEffect(() => {
     if (!ready) return
     let stopped = false
-    syncPush(info).catch(() => null).then((id) => {
-      if (stopped) return
-      setMine(id); setBusy(false)
-      if (id !== null && !info.devices.some((d) => d.id === id)) void load()
-    })
+    void check(() => stopped)
     return () => { stopped = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, why])
@@ -58,7 +61,7 @@ export function Notifications() {
     setMine(r.id)
     return ''
   })
-  const others = info?.devices.filter((d) => d.id !== mine) ?? []
+  const self = mine ?? (unsure ? lastId() : null), others = info?.devices.filter((d) => d.id !== self) ?? []
 
   return (
     <div className="group push">
@@ -68,14 +71,20 @@ export function Notifications() {
         : !info ? <p className="muted">Loading…</p> : (
           <>
             {why ? <p className="note">{WHY[why]}</p>
-              : !info.key ? <p className="note">Notifications are off: the keys set on the server do not work. Its log says why.</p> : (
+              : !info.key ? <p className="note">Notifications are off: the keys set on the server do not work. Its log says why.</p>
+              : unsure ? (
+                <div className="update">
+                  <p role="alert">Notifications were on for this device, but the server could not confirm that they still are.</p>
+                  <button className="btn ghost" disabled={busy} onClick={() => { setBusy(true); void check() }}>Try again</button>
+                </div>
+              ) : (
                 <>
                   <label className="switch"><input type="checkbox" checked={mine !== null} disabled={busy} onChange={toggle} />Tell this device when something goes down and when it is back up</label>
                   {mine !== null && <button className="btn ghost" disabled={busy} onClick={() => act(async () => TESTED[await sendTest(mine)])}>Send a test</button>}
                 </>
               )}
             {said && <p className="muted note" role="status">{said}</p>}
-            {others.length > 0 && <p className="muted note">Other devices that get notifications:</p>}
+            {others.length > 0 && <p className="muted note">{unsure && self === null ? 'Devices that get notifications, maybe this one too:' : 'Other devices that get notifications:'}</p>}
             {others.map((d) => (
               <div key={d.id} className="irow">
                 <span className="device"><b>{d.label}</b><span className="muted">added {new Date(d.created).toLocaleDateString()} · last reached {d.last_ok ? ago(d.last_ok) : 'never'}</span></span>

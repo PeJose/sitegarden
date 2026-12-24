@@ -131,7 +131,7 @@ The Hono route reads `await c.req.text()` first, verifies, and only then parses 
 Checks hit URLs from your own config, but a guard still matters: plugins and imported configs can add URLs, and DNS can change.
 
 - Resolve first, then check **every resolved IP**, then connect to that validated IP (keeping the hostname for SNI and the Host header). This blocks DNS rebinding. In Node: a custom `lookup` on an undici `Agent({ connect: { lookup } })` using the built-in `net.BlockList` (**verify** the undici `connect` option).
-- Denied by default: loopback, `0.0.0.0/8`, RFC 1918, `169.254.0.0/16`, `100.64.0.0/10` (tailnet / CGNAT), `fe80::/10`, `fc00::/7`, multicast, IPv4-mapped forms of all of these, `fd00:ec2::254`, `metadata.google.internal`.
+- Denied by default: loopback, `0.0.0.0/8`, RFC 1918, `169.254.0.0/16`, `100.64.0.0/10` (tailnet / CGNAT), `fe80::/10`, `fec0::/10`, `fc00::/7`, `192.0.0.0/24`, `198.18.0.0/15`, `240.0.0.0/4`, multicast, IPv6 ranges that carry an IPv4 address (`::/96`, `64:ff9b::/96`, `2002::/16`), IPv4-mapped forms of all of these, `fd00:ec2::254`, `metadata.google.internal`.
 - Redirects are not followed automatically; each hop is re-validated.
 - Opt-in per check: `allow_private: true` for internal services or tailnet nodes.
 - The same guard wraps SSL-expiry checks, RDAP lookups and every plugin's `ctx.http`.

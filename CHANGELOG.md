@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Changed
 - While a device gets notifications, a check that fails runs once more after 30 seconds.
 - Settings says at once that you need to sign in when the session has ended, instead of trying again first.
+- Checks and plugins can no longer reach a private address written in IPv6 form (NAT64 `64:ff9b::/96`, 6to4, IPv4-compatible), nor the reserved ranges 192.0.0.0/24, 198.18.0.0/15, 240.0.0.0/4 and fec0::/10. On a server that has only IPv6 and reaches IPv4 sites through NAT64, their checks need `allow_private: true`.
 
 ## [1.3.0] - 2026-12-24
 
