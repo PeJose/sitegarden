@@ -205,7 +205,12 @@ app.put('/api/plugins/:id', manage, guard, jsonOnly, async (c) => {
   if (typeof b?.on !== 'boolean') return c.json({ error: 'on must be true or false' }, 400)
   if (!o) return c.json({ error: 'no such plugin' }, 404)
   if (o.on === b.on) return c.json({ rev: base })
-  const rev = await commit(setPlugin(latestYaml(), o.dir, b.on), 'gui', base)
+  let rev: number
+  try { rev = await commit(setPlugin(latestYaml(), o.dir, b.on), 'gui', base) } catch (e) {
+    const before = await validate(latestYaml()).then(() => null, (x: unknown) => x) // was it wrong already?
+    if (e instanceof DriftError || !(before instanceof ConfigError)) throw e
+    return c.json({ error: 'stored config is invalid', issues: rejected(before.message, before.issues) }, 422)
+  }
   log.info(`[plugins] ${o.id} turned ${b.on ? 'on' : 'off'} by ${who(c)}`)
   return c.json({ rev })
 })

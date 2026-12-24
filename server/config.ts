@@ -96,7 +96,15 @@ function edit<T extends object | null>(text: string, f: (doc: YAML.Document) => 
   const out = f(doc)
   return { yaml: doc.toString({ lineWidth: 0 }), out }
 }
-const seq = (doc: YAML.Document, key: string) => (doc.get(key, true) ?? (doc.set(key, new YAML.YAMLSeq()), doc.get(key, true))) as YAML.YAMLSeq
+// The list under `key`, made when it is missing or has nothing under it.
+function seq(doc: YAML.Document, key: string) {
+  const old = doc.get(key, true) as YAML.Node | undefined
+  if (old && !(YAML.isScalar(old) && old.value === null)) return old as YAML.YAMLSeq
+  const list = new YAML.YAMLSeq()
+  if (old) Object.assign(list, { commentBefore: [old.commentBefore, old.comment].filter(Boolean).join('\n') || undefined })
+  doc.set(key, list)
+  return list
+}
 const MOCK = ['checks', 'baseMs', 'initialStatus']
 export const addEstate = (text: string, e: ConfigEstate) => edit(text, (doc) => {
   const add = (key: string, item: unknown) => seq(doc, key).add(doc.createNode(item))

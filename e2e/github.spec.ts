@@ -92,6 +92,14 @@ test('GitHub down: the last data stays with its age; the card catches up when it
   await expect(c.locator('.feed-note.warn')).toHaveCount(0)
 })
 
+test('Settings says when the config on the server is what stands in the way', async ({ page }) => {
+  await page.route('**/api/plugins/github', (r) => r.fulfill({ status: 422, json: { error: 'stored config is invalid', issues: [{ line: 9, message: 'x' }] } }))
+  await page.goto('/settings')
+  await page.getByRole('checkbox', { name: /GitHub/ }).click()
+  await expect(page.getByRole('alert')).toContainText('has a mistake in line 9')
+  await expect(page.getByRole('checkbox', { name: /GitHub/ })).toBeChecked()
+})
+
 test('turned off again: no section, no status from it', async ({ page }) => {
   await page.goto('/settings')
   await page.getByRole('checkbox', { name: /GitHub/ }).click()

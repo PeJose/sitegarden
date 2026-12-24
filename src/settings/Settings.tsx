@@ -26,8 +26,9 @@ function PluginSwitch({ id, offer, on, secrets }: Offer) {
     setBusy(true); setErr('')
     const r = await fetch(`/api/plugins/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: next }) }).catch(() => null)
     if (r?.ok) return location.reload()
+    const { error, issues } = (await r?.json().catch(() => null)) as { error?: string; issues?: { line?: number }[] } ?? {}, line = issues?.[0]?.line
     setBusy(false)
-    setErr(r?.status === 401 || r?.status === 403 ? 'Sign in to change this.' : r?.status === 422 ? 'The config does not allow it: something in it still uses this plugin.' : 'That did not work. Try again in a while.')
+    setErr(r?.status === 401 || r?.status === 403 ? 'Sign in to change this.' : error === 'stored config is invalid' ? `The config on the server has a mistake${line ? ` in line ${line}` : ''}, so it cannot be changed here. Correct it with sg pull and sg apply first.` : r?.status === 422 ? 'The config does not allow it: something in it still uses this plugin.' : 'That did not work. Try again in a while.')
   }
   return (
     <>

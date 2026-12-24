@@ -472,6 +472,27 @@ test('/api/plugins/:id turns a bundled plugin on and off in the config, keeps th
   assert.ok(!JSON.stringify(await json(app.request('/api/settings'))).includes(root))
 })
 
+test('/api/plugins/:id: an empty `plugins:` is filled, keeping its comment; a stored config that is already invalid is named as the reason', async () => {
+  const put = (on: boolean) => json(app.request('/api/plugins/github', { method: 'PUT', body: JSON.stringify({ on }), headers: { 'Content-Type': 'application/json' } }))
+  const { setPlugin } = await import('./config'), dir = path.join(root, 'plugins/github')
+  for (const empty of ['plugins:\n', 'plugins: # mine\n', 'plugins:\n  # mine\n', 'plugins: []\n', '']) for (const on of [true, false]) {
+    const out = setPlugin(`${empty}nodes: []\n`, dir, on)
+    assert.equal(out.includes('/plugins/github') || out.includes('./plugins'), on, out)
+    assert.equal(out.includes('# mine'), empty.includes('# mine'), out)
+  }
+  const kept = db.getRev(db.latestRev())!.yaml
+  try {
+    for (const bad of [kept.replace('to: b', 'to: nope'), kept.replace(/^plugins:.*$/m, 'plugins: nope'), 'plugins: [\n']) {
+      db.storeRev(db.latestRev(), bad, 'test')
+      const at = db.latestRev(), [s, b] = await put(true)
+      // a config nobody can read has auth on with nobody allowed
+      if (bad === 'plugins: [\n') assert.equal(s, 401)
+      else assert.deepEqual([s, b.error, b.issues.length > 0], [422, 'stored config is invalid', true], bad)
+      assert.equal(db.latestRev(), at)
+    }
+  } finally { db.storeRev(db.latestRev(), kept, 'test') }
+})
+
 test('with auth on, details need a sign-in and plugins one who may manage: not a generated token', async () => {
   const who = { 'Tailscale-User-Login': 'owner@example.com' }, rev = db.latestRev(), kept = db.getRev(rev)!.yaml
   db.storeRev(rev, base + 'auth: { enabled: true, mode: tailscale, users: [Owner@example.com] }\n', 'test')
