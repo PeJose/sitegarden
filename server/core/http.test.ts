@@ -132,6 +132,8 @@ test('cloud metadata stays blocked with allowPrivate, as a literal, mapped, by n
   for (const u of ['http://169.254.169.254/latest', 'http://[fd00:ec2::254]/', 'http://[::ffff:a9fe:a9fe]/', 'http://metadata.google.internal/']) await assert.rejects(client('127.0.0.1')(u, open), /blocked/, u)
   await assert.rejects(client('169.254.169.254')(`http://x.test:${port}/`, open), /blocked address 169\.254\.169\.254/)
   await assert.rejects(client('93.184.216.34', '::ffff:a9fe:a9fe')(`http://x.test:${port}/`, open), /blocked address/)
+  for (const a of ['64:ff9b::808:808', '64:ff9b::8.8.8.8', '64:ff9b::ac0f:1']) assert.ok(!blocked(a), a) // NAT64 to a public address
+  for (const a of ['64:ff9b::ac10:1', '64:ff9b::c0a8:101', '64:ff9b::a9fe:a9fe', '64:ff9b::6440:1', '64:ff9b::']) assert.ok(blocked(a), a)
   for (const a of ['64:ff9b::a9fe:a9fe', '2002:a9fe:a9fe::1', '::a9fe:a9fe']) assert.ok(isMetadata(a), a)
   assert.ok(!isMetadata('64:ff9b::a00:1') && !isMetadata('::1'))
   assert.ok(isMetadata('169.254.169.254') && !isMetadata('169.254.1.1'))
