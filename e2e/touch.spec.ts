@@ -233,9 +233,10 @@ test('turning the phone keeps the place, the open node and the menu', async ({ p
 })
 
 // What answers a finger 21 px beside the middle of each thing that can be tapped; pseudo-elements that enlarge a target count.
+// Not the watchtower: like the pins it is picked by the pane, which looks for the nearest one within 22 px (lanterns.spec.ts taps beside it).
 const small = (page: Page) => page.evaluate(async () => {
   const bad: string[] = []
-  for (const e of document.querySelectorAll<HTMLElement>('button, a, input:not([type=checkbox]), label.switch')) {
+  for (const e of document.querySelectorAll<HTMLElement>('button:not(.tower), a, input:not([type=checkbox]), label.switch')) {
     if (!e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || e.closest('[inert]')) continue
     e.scrollIntoView({ block: 'center', behavior: 'instant' })
     const b = e.getBoundingClientRect(), x = b.x + b.width / 2, y = b.y + b.height / 2, hits = (dx: number, dy: number) => { const t = document.elementFromPoint(x + dx, y + dy); return !!t && (e.contains(t)) }
