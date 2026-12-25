@@ -374,6 +374,31 @@ for (const phone of [true, false]) test.describe(phone ? 'the map, on a phone' :
   })
 })
 
+test('going back that failed: it says which map is still shown, and can be tried again or left', async ({ page }) => {
+  let now: object = { around: false, undo: false, drawing: true, back: true, stopped: true, progress: null, readOnly: false, may: true }, full = true
+  const asked: string[] = []
+  await page.route('**/api/arrange', (r) => {
+    if (r.request().method() === 'GET') return r.fulfill({ json: now })
+    asked.push((r.request().postDataJSON() as { to: string }).to)
+    if (full) return r.fulfill({ status: 409, json: { error: 'There is not enough room on the server\'s disk: drawing this map needs about 124 MB, and 60 MB are free. The present map stays.' } })
+    now = asked.at(-1) === 'before' ? { ...now, stopped: false, progress: { done: 3, total: 376 } } : { ...now, around: true, undo: true, drawing: false, back: false }
+    return r.fulfill({ json: { ok: true } })
+  })
+  await page.goto('/settings/advanced')
+  const map = sheet(page).locator('.group', { has: page.getByRole('heading', { name: 'The map', exact: true }) }), again = map.getByRole('button', { name: 'Go back to the earlier map' }), yes = map.getByRole('button', { name: 'Yes, go on' })
+  await expect(map).toContainText('The map around the watchtower is still shown.')
+  await expect(map.getByRole('button', { name: /^Arrange the map/ })).toHaveCount(0)
+  await again.click(); await yes.click()
+  await expect(map.getByRole('alert')).toContainText('needs about 124 MB')
+  full = false
+  await again.click(); await yes.click()
+  await expect(map).toContainText('The earlier map is being drawn, 3 of 376 pieces are ready')
+  await expect(again).toHaveCount(0)
+  await map.getByRole('button', { name: 'Stop, and keep the present map' }).click(); await yes.click()
+  await expect(map).toContainText('The estates stand around the watchtower')
+  expect(asked).toEqual(['before', 'before', 'tower'])
+})
+
 test('the map of a new garden is arranged already', async ({ page }) => {
   await page.goto('/settings/advanced')
   await expect(sheet(page)).toContainText('The estates stand around the watchtower')

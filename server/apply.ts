@@ -1,7 +1,8 @@
+import fs from 'node:fs'
 import os from 'node:os'
 import sharp, { type OutputInfo, type OverlayOptions } from 'sharp'
 import { PAD } from '../src/gen/render'
-import { drawn, holding } from './arrange'
+import { drawn, holding, room } from './arrange'
 import { loadConfig, loadPositions, savePositions } from './config'
 import { cores, computePlan, estimateMs, firstWave, missing, order, SCALE, T, THEMES, type Job, type Plan, type TileSpec } from './plan'
 import { art, collect, currentRelease, has, publish, writeAtomic, type Manifest } from './store'
@@ -103,6 +104,14 @@ export async function renderTiles(plan: Plan, tiles: TileSpec[], progress: (done
 }
 
 const kept = (p: Plan) => new Set([p.worldName, p.configName, ...p.jobs.map((j) => j.name), ...p.tiles.map((t) => t.name), ...Object.values(p.previews)])
+// A map that was held back and could not be finished leaves nothing behind: what stays is the published one, with the layers it is made of.
+function tidy() {
+  const m = currentRelease()
+  if (!m) return
+  const read = (n: string) => JSON.parse(fs.readFileSync(art(n), 'utf8')), keep = new Set([m.world, m.config, ...Object.values(m.previews), ...Object.values(m.textures).flat(), ...Object.values(m.tiles.names).flat(2).filter((n): n is string => !!n)])
+  for (const n of kept(computePlan(read(m.config), read(m.world).positions))) keep.add(n)
+  collect(keep)
+}
 export interface Summary { rendered: Record<string, number>; tiles: number; ms: number; first: number | null; aborted: boolean }
 
 // Tiles a client is waiting for ("theme/z/x/y"): they jump the queue of the apply that is running.
@@ -113,12 +122,19 @@ const keyOf = (t: TileSpec) => `${t.theme}/${t.z}/${t.x}/${t.y}`
 // Renders what is missing tile by tile in `order` (the preview, the initial view, its neighbours, the rest), `cores` renders at a time,
 // and publishes a release whenever tiles have appeared so the map fills in as soon as the first ones are done. Tiles a client asked for
 // come first. Stops early when `stale` says the config changed again.
-export async function apply(log: (m: string) => void = () => {}, stale: () => boolean = () => false, progress: (done: number, total: number) => void = () => {}): Promise<Summary> {
+export async function apply(...args: Parameters<typeof draw>): Promise<Summary> {
+  try { return await draw(...args) } catch (e) {
+    if (holding()) try { tidy() } catch { /* the next one that ends does it */ }
+    throw e
+  }
+}
+async function draw(log: (m: string) => void = () => {}, stale: () => boolean = () => false, progress: (done: number, total: number) => void = () => {}): Promise<Summary> {
   const t0 = Date.now()
   const plan = computePlan(await loadConfig(), loadPositions())
+  const todo = missing(plan)
+  if (holding() && todo.tiles.length) room(todo.tiles.length / plan.tiles.length) // again after a restart: else it would fill the disk each time
   savePositions(plan.world.positions)
   for (const [n, d] of [[plan.worldName, plan.worldJson], [plan.configName, plan.configJson]]) if (!has(n)) writeAtomic(art(n), d)
-  const todo = missing(plan)
   const cur = currentRelease()
   if (cur?.id === plan.id && cur.complete && !todo.jobs.length && !todo.tiles.length) {
     if (holding()) { drawn(); collect(kept(plan)) } // undone before the other map was complete: nothing had changed but files that nobody needs now
@@ -136,17 +152,17 @@ export async function apply(log: (m: string) => void = () => {}, stale: () => bo
     while (queue.length) { const t = queue.shift()!; if (pending.delete(keyOf(t))) return [t, 0] }
     return null
   }
-  let done = 0
+  let done = 0, failed = false
   const total = queue.length
   const first = new Set(firstWave(plan).filter((t) => pending.has(keyOf(t))).map(keyOf))
   for (const theme of THEMES) if (!left0[theme] && !has(plan.previews[theme])) await preview(plan, theme)
   let lastPublish = 0, timer: ReturnType<typeof setTimeout> | undefined
   const kick = () => { // at most one release per 250 ms, and none while the map of before has to stay until this one is complete
     if (timer || holding()) return
-    timer = setTimeout(() => { timer = undefined; lastPublish = Date.now(); publish(manifest(plan, false)) }, Math.max(0, 250 - (Date.now() - lastPublish)))
+    timer = setTimeout(() => { timer = undefined; if (holding()) return; lastPublish = Date.now(); publish(manifest(plan, false)) }, Math.max(0, 250 - (Date.now() - lastPublish)))
   }
   const worker = async () => {
-    for (let n = next(); n && !stale(); n = next()) {
+    for (let n = next(); n && !stale() && !failed; n = next()) {
       const [t, prio] = n
       await renderTile(plan, t, prio)
       progress(++done, total)
@@ -155,10 +171,16 @@ export async function apply(log: (m: string) => void = () => {}, stale: () => bo
       kick()
     }
   }
-  try { await Promise.all(Array.from({ length: cores * 2 }, worker)) } finally { started.clear(); quads.clear() } // the raw quadrants are 10+ MB each: do not keep them until the next apply
+  try {
+    const ends = await Promise.allSettled(Array.from({ length: cores * 2 }, () => worker().catch((e) => { failed = true; throw e })))
+    await Promise.allSettled(started.values()) // nothing is written any more once this has ended
+    const bad = ends.find((e) => e.status === 'rejected')
+    if (bad) throw bad.reason
+  } catch (e) { clearTimeout(timer); throw e } finally { started.clear(); quads.clear() } // the raw quadrants are 10+ MB each: do not keep them until the next apply
   if (timer) clearTimeout(timer)
   if (stale()) sum.aborted = true
   for (const theme of THEMES) if (!has(plan.previews[theme]) && !sum.aborted) await preview(plan, theme)
+  if (stale()) sum.aborted = true // asked for something else while the previews were made: this one is not what `drawn` would be about
   if (!sum.aborted) {
     publish(manifest(plan, true))
     drawn()

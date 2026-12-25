@@ -1,5 +1,5 @@
-import { findSeat, SIGHT, TOWER } from '../gen/tower'
-import type { Box, Pt, World } from '../gen/types'
+import { findSeat, TOWER } from '../gen/tower'
+import type { Pt, World } from '../gen/types'
 
 // The watchtower on the screen; where it stands comes with the map (src/gen/tower.ts). TOWER stands in for a node id when it is picked.
 export { TOWER }
@@ -25,4 +25,3 @@ export function towerAt(w: Land): Pt {
   found.set(w.estates, at)
   return at
 }
-export const towerBox = (w: Land): Box => { const [x, y] = towerAt(w); return [x + SIGHT[0], y + SIGHT[1], x + SIGHT[2], y + SIGHT[3]] }

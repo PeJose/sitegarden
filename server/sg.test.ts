@@ -120,13 +120,14 @@ test('sg arrange says what will happen, asks for a yes, follows the drawing, and
   assert.equal(no.code, 1)
   assert.match(no.out, /move to new places[^]*draws the whole map again[^]*aborted/)
   assert.deepEqual(loadPositions(), { g1 })
+  assert.match((await sg('arrange', '--undo', '--yes')).out, /no earlier arrangement/)
   const yes = await sg('arrange', '--yes', '--no-wait')
   assert.deepEqual([yes.code, yes.out.trim().split('\n').at(-1)], [0, 'drawing on the server'])
   assert.deepEqual(loadPositions(), { 'sitegarden:watchtower': { x: 0, y: 0, centre: true } }) // the stub places no estates
   assert.match((await sg('arrange', '--yes')).out, /being drawn already/)
   assert.equal((await sg('arrange', '--undo', '--yes', '--no-wait')).code, 0)
   assert.deepEqual(loadPositions(), { g1 })
-  assert.match((await sg('arrange', '--undo', '--yes')).out, /no earlier arrangement/)
+  assert.match((await sg('arrange', '--undo', '--yes')).out, /the earlier map is being drawn already/)
 })
 
 test('against a locked server sg needs SITEGARDEN_TOKEN: without or with a wrong one it exits 4, with the right one plan and apply work', async () => {

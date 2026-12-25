@@ -135,20 +135,21 @@ if (cmd === 'plan') {
   if (!pw) die(1, 'empty password')
   console.log(await (await import('./auth')).hashPassword(pw))
 } else if (cmd === 'arrange') { // the map around the watchtower, or with --undo back as it was; with auth on it wants the server's own token, not a generated one
-  type Now = { around: boolean; undo: boolean; drawing: boolean; stopped: boolean; progress: { done: number; total: number } | null }
+  type Now = { around: boolean; undo: boolean; drawing: boolean; stopped: boolean; back: boolean; progress: { done: number; total: number } | null }
   const undo = flag('undo'), now = async () => (await call('/api/arrange')) as Now, was = await now()
-  if (undo ? !was.undo : was.around && !(was.drawing && was.stopped)) die(1, undo ? 'there is no earlier arrangement to go back to' : was.drawing ? 'the map is being drawn already' : 'the map is already arranged around the watchtower')
-  console.log(`${undo ? 'The estates go back to their earlier places' : 'The estates move to new places around the watchtower'} and the server draws the whole map again, which takes some minutes. The present map stays until the new one is ready.${undo ? '' : ' sg arrange --undo takes it back.'}`)
+  if (undo ? !was.undo && !(was.back && was.stopped) : was.around && !(was.drawing && was.stopped)) die(1, undo ? was.back ? 'the earlier map is being drawn already' : 'there is no earlier arrangement to go back to' : was.drawing ? 'the map is being drawn already' : 'the map is already arranged around the watchtower')
+  if (was.drawing && was.back !== undo) console.log(`${undo ? 'The estates stay where they were' : 'The estates stay around the watchtower'}: the other map was not complete yet, so nothing is drawn again.`)
+  else console.log(`${undo ? 'The estates go back to their earlier places' : 'The estates move to new places around the watchtower'} and the server draws the whole map again, which takes some minutes. The present map stays until the new one is ready.${undo ? '' : ' sg arrange --undo takes it back.'}`)
   await sure(undo ? 'Go back?' : 'Arrange?')
   await call('/api/arrange', { to: undo ? 'before' : 'tower' })
   for (let last = ''; !flag('no-wait');) {
     const n = await now(), line = n.progress ? `[apply] ${n.progress.done}/${n.progress.total} tiles` : ''
     if (line && line !== last) console.log((last = line))
     if (!n.drawing) break
-    if (n.stopped) die(1, 'the drawing stopped, see the log of the server; the earlier map is still shown')
+    if (n.stopped) die(1, `the drawing stopped, see the log of the server; the ${undo ? 'map around the watchtower' : 'earlier map'} is still shown`)
     await new Promise((r) => setTimeout(r, 2000))
   }
-  console.log(flag('no-wait') ? 'drawing on the server' : 'the new map is there')
+  console.log(flag('no-wait') ? 'drawing on the server' : undo ? 'the earlier map is there' : 'the new map is there')
 } else if (cmd === 'schema') {
   const { schemaJson } = await import('./config')
   const file = path.join(path.dirname(CONFIG_FILE), 'schema.json')

@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: An update keeps the map
-A map with stored places SHALL keep them, and SHALL NOT be drawn again because of the watchtower.
+A map with stored places SHALL keep them, and SHALL NOT be drawn again because of the watchtower. When the stored places cannot be read, those of the published map SHALL be used.
 
 #### Scenario: From 1.11
 - **WHEN** a server with a drawn map is updated
@@ -19,3 +19,11 @@ Settings, Advanced, and `sg arrange` SHALL offer to lay the map out around the w
 #### Scenario: Taken back
 - **WHEN** the owner goes back to the earlier map
 - **THEN** the estates stand where they stood, and nothing has to be drawn if the new map was not complete yet
+
+#### Scenario: No room on the disk
+- **WHEN** a second map does not fit on the disk
+- **THEN** nothing is begun, and the answer says how much room is needed
+
+#### Scenario: The drawing fails
+- **WHEN** the drawing fails on its way, in either direction
+- **THEN** what it made is removed, the page says which map is still shown, and it can be asked for again or called off

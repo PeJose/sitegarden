@@ -24,10 +24,11 @@ nodes:
 edges: []
 `)
 const { bootstrap, db, loadConfig, loadPositions, savePositions } = await import('./config')
-const { app, audit, engine, mode } = await import('./app')
+const { app, audit, engine, graph, mode } = await import('./app')
 const { apply } = await import('./apply')
 const { computePlan } = await import('./plan')
-const { art, ART, currentRelease, has } = await import('./store')
+const { art, ART, currentRelease, has, writeAtomic } = await import('./store')
+const { arrange, drawn, NoRoom, room } = await import('./arrange')
 const { TOWER } = await import('../src/gen/tower')
 bootstrap()
 
@@ -129,4 +130,101 @@ test('taken back while it is being drawn, nothing has to be drawn and nothing is
 test('a map whose estates are all new is arranged around the watchtower by itself', async () => {
   savePositions({ gone: { x: 5, y: 5 }, [TOWER]: { x: 700, y: 10 } })
   assert.deepEqual((await plan()).world.tower, { x: 0, y: 0, centre: true })
+})
+
+const FILE = path.join(dir, 'positions.json'), STATE = path.join(dir, 'arrange.json')
+const files = () => fs.readdirSync(ART).sort()
+const until = async (ok: () => Promise<boolean>) => { for (let i = 0; i < 100 && !await ok(); i++) await new Promise((r) => setTimeout(r, 10)) }
+// An apply that ends badly, as the server runs it: `stopped` is the server's own.
+async function failing(f: () => Promise<unknown>) {
+  const was = engine.apply
+  engine.apply = async () => { throw new Error('ENOSPC: no space left on device') }
+  try { await f(); await until(async () => !!(await state()).stopped) } finally { engine.apply = was }
+}
+
+test('a lost, cut off or empty file of places is no new map: they are taken from the published one, and nothing is drawn', async () => {
+  fs.rmSync(STATE, { force: true })
+  savePositions(OLD)
+  await draw()
+  const was = currentRelease()!, places = loadPositions()
+  for (const text of [null, '{"g1":{"x":', '[]', 'null', '{}', '']) {
+    if (text === null) fs.rmSync(FILE); else fs.writeFileSync(FILE, text)
+    assert.deepEqual(loadPositions(), places, String(text))
+    assert.equal((await apply()).tiles, 0)
+    assert.equal(currentRelease()!.id, was.id)
+    assert.deepEqual(JSON.parse(fs.readFileSync(FILE, 'utf8')), places) // written again
+  }
+  const current = path.join(dir, 'current'), name = fs.readFileSync(current)
+  fs.rmSync(FILE); fs.rmSync(current)
+  assert.deepEqual(loadPositions(), {}) // nothing was ever drawn: that is a new one
+  fs.writeFileSync(current, name)
+})
+
+test('going back whose drawing failed can be asked for again, or called off, and the page is told which map is still there', async () => {
+  savePositions(OLD)
+  await draw()
+  await ask('tower')
+  await draw()
+  const around = loadPositions(), id = currentRelease()!.id
+  await failing(() => ask('before'))
+  assert.deepEqual(await state().then((s) => [s.around, s.undo, s.drawing, s.back, s.stopped]), [false, false, true, true, true])
+  assert.equal(currentRelease()!.id, id)
+  const n = asked
+  assert.deepEqual(await ask('before'), [200, ''])
+  assert.equal(asked, n + 1)
+  assert.equal((await state()).stopped, false)
+  assert.deepEqual(await ask('before'), [409, 'The earlier map is being drawn already.'])
+  assert.deepEqual(await ask('tower'), [200, '']) // called off: the places of the published map are back, so there is nothing to draw
+  assert.deepEqual(loadPositions(), around)
+  assert.equal((await draw()).tiles, 0)
+  assert.deepEqual(await state().then((s) => [s.around, s.undo, s.drawing]), [true, true, false])
+  await ask('before')
+  await draw()
+  assert.deepEqual(await state().then((s) => [s.around, s.undo, s.drawing]), [false, false, false])
+})
+
+test('without room for a second map nothing is begun, and it says how much is needed', async () => {
+  const small = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-room-')), d = fs.statfsSync(small), free = d.bavail * d.bsize
+  room(1, dir, small) // an empty map fits
+  fs.truncateSync((fs.writeFileSync(path.join(small, 'x'), ''), path.join(small, 'x')), Math.ceil(free / 1.2)) // takes no room itself
+  assert.throws(() => room(1, small, small), (e: Error) => e instanceof NoRoom && /needs about \d+ MB, and \d+ MB are free/.test(e.message))
+  room(0.1, small, small) // most of it is there already
+  const places = loadPositions(), full = () => { throw new NoRoom('full') }
+  assert.throws(() => arrange(false, {}, full), NoRoom)
+  assert.deepEqual(loadPositions(), places)
+  assert.equal((await state()).drawing, false)
+  const big = path.join(ART, 'big')
+  fs.writeFileSync(big, ''); fs.truncateSync(big, Math.ceil(free / 1.2))
+  try { const [code, why] = await ask('tower'); assert.equal(code, 409); assert.match(why, /not enough room/) } finally { fs.rmSync(big) }
+})
+
+test('a held-back map that could not be finished leaves no files behind, and the layers of the published one stay', async () => {
+  const before = files(), id = currentRelease()!.id
+  await ask('tower')
+  let n = 0
+  await assert.rejects(draw(undefined, () => { if (++n === 3) throw new Error('disk full') }), /disk full/)
+  assert.deepEqual(files(), before)
+  assert.equal(currentRelease()!.id, id)
+  assert.equal((await state()).drawing, true) // it may be tried again
+  await ask('before')
+  assert.equal((await draw()).tiles, 0)
+  assert.throws(() => writeAtomic(path.join(ART), 'x')) // a file that cannot take its place leaves no copy
+  assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith('.tmp')), [])
+})
+
+test('places that could not be stored after the request: nothing is being drawn, and the way back is kept', async () => {
+  fs.writeFileSync(STATE, JSON.stringify({ before: OLD, drawing: 'tower' })) // stopped between the two files
+  assert.deepEqual(await state().then((s) => [s.around, s.undo, s.drawing]), [false, false, false])
+  await ask('tower')
+  drawn()
+  const around = loadPositions()
+  fs.writeFileSync(STATE, JSON.stringify({ before: OLD, drawing: 'before', around }))
+  assert.deepEqual(await state().then((s) => [s.around, s.undo, s.drawing]), [true, true, false])
+})
+
+test('no way back to a map of which no estate is in the config any more', async () => {
+  await graph.reload()
+  fs.writeFileSync(STATE, JSON.stringify({ before: { gone: { x: 1, y: 1 } }, drawing: null }))
+  assert.equal((await state()).undo, false)
+  assert.equal((await ask('before'))[0], 409)
 })

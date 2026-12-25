@@ -11,7 +11,7 @@ import { rngFor } from '../src/gen/rng'
 import { TOWER } from '../src/gen/tower'
 import { createAlerts } from './alerts'
 import { apply, want } from './apply'
-import { arrange, arrangement } from './arrange'
+import { arrange, arrangement, NoRoom } from './arrange'
 import { computePlan, estimateMs, missing } from './plan'
 import { createAuth } from './auth'
 import { addEstate, authConfig, bootstrap, canEditConfig, bus, db, flows, forgetPosition, host, http, latestYaml, loadGraph, loadPositions, offered, paths, removeLastEstate, savePositions, schemaJson, secretWarnings, secrets, setNode, setPlugin, TokenError, tokenPins, tokenSections, toRenderConfig, validate } from './config'
@@ -317,12 +317,18 @@ app.get('/api/deploys', (c) => {
 app.get('/api/audit', manage, (c) => c.json({ readOnly: mode.readOnly, entries: audit.list() }, 200, { 'Cache-Control': 'no-store' }))
 
 // Whether the map is laid out around the watchtower, and the one action that does it for a map from before that, or takes it back. It moves every estate and draws the whole map again, so only a person or the server's own token may ask.
-app.get('/api/arrange', (c) => c.json({ ...arrangement(), progress: running ? drawing : null, stopped, readOnly: mode.readOnly, may: trusted(c) }, 200, { 'Cache-Control': 'no-store' }))
+const estateIds = () => graph.get()?.groups.map((g) => g.id)
+app.get('/api/arrange', (c) => c.json({ ...arrangement(estateIds()), progress: running ? drawing : null, stopped, readOnly: mode.readOnly, may: trusted(c) }, 200, { 'Cache-Control': 'no-store' }))
 app.post('/api/arrange', manage, guard, jsonOnly, async (c) => {
   const b = (await c.req.json().catch(() => null)) as { to?: unknown } | null
   if (b?.to !== 'tower' && b?.to !== 'before') return c.json({ error: 'to must be "tower" or "before"' }, 400)
   c.set('audit', { target: b.to === 'tower' ? 'around the watchtower' : 'as it was before' })
-  const retry = b.to === 'tower' && stopped && arrangement().drawing && arrangement().around, no = retry ? null : arrange(b.to === 'before')
+  let no: string | null
+  try { no = arrange(b.to === 'before', { stopped, ids: estateIds() }) } catch (e) {
+    if (e instanceof NoRoom) no = e.message
+    else if ((e as NodeJS.ErrnoException).code === 'ENOSPC') no = 'The server\'s disk is full, so nothing was changed.'
+    else throw e
+  }
   if (no) return c.json({ error: no }, 409)
   log.info(`[map] ${b.to === 'tower' ? 'arranged around the watchtower' : 'put back as it was'} by ${who(c)}`)
   drawing = null
@@ -352,7 +358,7 @@ app.delete('/api/estates/last', async (c) => {
 // Typed events with stored IDs (see core/events.ts). `release` is emitted whenever `current` moves (this process, or `pnpm sg apply` in another).
 const key = (r: ReturnType<typeof currentRelease>) => r && `${r.id}:${r.rev}`
 app.get('/api/events', eventsHandler(bus, () => key(currentRelease())))
-const graph = createHolder(() => loadGraph(latestYaml()), bus.emit)
+export const graph = createHolder(() => loadGraph(latestYaml()), bus.emit)
 export const scheduler = createScheduler({ db, emit: bus.emit, tell: bus.tell, redact: secrets.redact })
 export const alerts = createAlerts({ db, push, scheduler, held: flows.arriving, redact: secrets.redact, about: (id) => { const g = graph.get(), n = g?.nodes.find((x) => x.id === id); return g?.groups.find((x) => x.id === n?.group)?.label } })
 bus.on(alerts.on)

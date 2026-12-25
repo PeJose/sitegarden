@@ -6,7 +6,7 @@ import { cover } from './motion'
 import { HeroSmear } from './ui/HeroSmear'
 import { estateOf, pinAt, useWorld, type WorldData } from './world'
 import { MapView, flyTo, focusPin, walk } from './map/MapView'
-import { TOWER } from './map/tower'
+import { ROOF, TOWER, towerAt, towerScale } from './map/tower'
 import { shortcut, topmost } from './keys'
 import { viewport } from './map/viewport'
 import { heroInset } from './lib/view'
@@ -202,14 +202,18 @@ function Fun({ scheme, toggleScheme, setStyle, page, world, current, showKeys }:
 function Anchored({ picked, boxW }: { picked: Picked; boxW: number }) {
   const wrap = useRef<HTMLDivElement>(null), { id } = picked
   useEffect(() => { if (picked.keys) wrap.current?.querySelector<HTMLElement>('.pop')?.focus({ preventScroll: true }) }, [picked]) // opened by keyboard: its links and buttons are next
-  const [px, py] = pinAt(id)
-  const at = ({ x, y, zoom }: { x: number; y: number; zoom: number }) => ({ x: px * zoom + x, y: py * zoom + y })
+  const [px, py] = pinAt(id), world = useWorld()!
+  const at = ({ x, y, zoom }: { x: number; y: number; zoom: number }) => {
+    if (id !== TOWER) return { x: px * zoom + x, y: py * zoom + y, below: py * zoom + y < 430 }
+    const foot = towerAt(world)[1] * zoom + y, roof = foot + ROOF * zoom * towerScale(zoom), below = roof < 430 // the tower is tall: the card stands on its roof or hangs under its foot
+    return { x: px * zoom + x, y: below ? Math.max(roof, Math.min(foot, innerHeight - 342)) : roof, below }
+  }
   const [pos, setPos] = useState(() => at(viewport.get()))
   useLayoutEffect(() => {
-    let below = pos.y < 430
+    let { below } = pos
     const apply = (t: { x: number; y: number; zoom: number }) => {
       const p = at(t)
-      if (p.y < 430 !== below) { below = !below; setPos(p) }
+      if (p.below !== below) { below = p.below; setPos(p) }
       wrap.current?.querySelector<HTMLElement>('.pop')?.style.setProperty('--x', String(Math.min(Math.max(p.x, 147), Math.max(147, boxW - 147))))
       wrap.current?.querySelector<HTMLElement>('.pop')?.style.setProperty('--y', String(p.y))
       const arrow = wrap.current?.querySelector<HTMLElement>('.pop-arrow')
@@ -219,5 +223,5 @@ function Anchored({ picked, boxW }: { picked: Picked; boxW: number }) {
     return viewport.subscribe(apply)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [boxW, px, py])
-  return <div ref={wrap} style={{ display: 'contents' }}><Popover nodeId={id} x={pos.x} y={pos.y} boxW={boxW} /></div>
+  return <div ref={wrap} style={{ display: 'contents' }}><Popover nodeId={id} x={pos.x} y={pos.y} below={pos.below} boxW={boxW} /></div>
 }

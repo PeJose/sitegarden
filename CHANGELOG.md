@@ -16,13 +16,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 - A small new estate could be planted inside a big one.
+- When the file with the places of the estates is lost or damaged, they are taken from the published map, instead of laying everything out anew.
 - A Reload that was pressed did nothing when the page was touched or scrolled while the new version was on its way.
 - After an update that was refused or never began, a later new version could load by itself over what you were doing.
 - The memory of an ordinary server with much of it and a small data disk was never shown, also with the two mounts of the new `docker-compose.yml`. With them it is now.
 
 ### Upgrade notes
 - The update moves no estate and draws no part of the map again. Nothing changes in the database.
-- Arranging the map moves every estate and draws the whole map again. The sample map (6 estates, 23 nodes) took 3 to 4 minutes on one core and up to 380 MB of memory; expect longer on a small server. Until it is done both maps are on the disk, some 80 MB each. Going back afterwards draws the earlier map again and takes as long.
+- Arranging the map moves every estate and draws the whole map again. The sample map (6 estates, 23 nodes) took 3 to 4 minutes on one core and up to 380 MB of memory; expect longer on a small server. Until it is done both maps are on the disk, some 80 MB each. Without room for the second one it is refused, and it says how much is needed. Going back afterwards draws the earlier map again and takes as long.
 - An update that is taken back to 1.11 keeps the places of the estates. A map that was arranged then loses its clearing, so the pieces around the watchtower are drawn again.
 
 ## [1.11.0] - 2026-12-25
