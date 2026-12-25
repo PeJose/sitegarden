@@ -55,3 +55,47 @@ test('a pulse is told along its edges and never stored, at most one a second for
   flows.pulse({ kind: 'webhook', node: 'r' }); flows.pulse({ kind: 'webhook', node: 'cms', to: 'x' }) // deploy edges only, and no such edge
   assert.deepEqual([told.length, events, flows.active(), make(db).flows.active()], [2, [], [], []])
 })
+
+test('a failed deploy marks its edges until one gets through; a cancelled or lost one changes nothing; a restart keeps it', () => {
+  const { c, db, events, flows } = make(), told = () => events.splice(0).filter(([t]) => t === 'flow.health').map(([, d]) => [d.edgeId, d.failed])
+  const go = (id: string, r: FlowResult) => { flows.start({ ...F, id }); flows.finish(id, 'r', r, ++c.t) }
+  go('run:1', 'ok')
+  assert.deepEqual([told(), flows.failed()], [[], []])
+  go('run:2', 'failed')
+  const at = c.t, bad = [{ edgeId: 'r>s', at }, { edgeId: 'r>s2', at }]
+  assert.deepEqual([told(), flows.failed()], [[['r>s', at], ['r>s2', at]], bad])
+  go('run:3', 'cancelled'); go('run:4', 'unknown')
+  flows.start({ ...F, id: 'run:5' })
+  assert.deepEqual([told(), make(db).flows.failed().map((f) => f.edgeId)], [[], ['r>s', 'r>s2']])
+  flows.finish('run:5', 'r', 'ok')
+  assert.deepEqual([told(), flows.failed(), make(db).flows.failed()], [[['r>s', null], ['r>s2', null]], [], []])
+})
+
+test('a deploy that nobody saw start: the check says how it went, and it is told once', () => {
+  const { c, db, events, flows } = make(), of = { kind: 'deploy' as const, node: 'r', check: 'deploy' }
+  for (let i = 0; i < 3; i++) { flows.last({ ...of, ok: false, at: 5000 }); c.t++ } // the other side's clock is ahead
+  assert.deepEqual(events.map(([, d]) => d.failed), [1000, 1000])
+  assert.deepEqual(flows.failed().map((f) => f.at), [c.t, c.t])
+  flows.last({ ...of, ok: true, at: 1100 }); flows.last({ ...of, ok: null, at: 0 })
+  assert.deepEqual([events.length, flows.failed()], [4, []])
+  flows.last({ ...of, ok: false, at: 900 })
+  assert.deepEqual(make(db, [EDGES[0]]).flows.failed(), [{ edgeId: 'r>s', at: 900 }]) // the edges are those of the config
+  flows.keep(new Set(['deploy@r']))
+  assert.equal(flows.failed().length, 2)
+  flows.keep(new Set())
+  assert.deepEqual([flows.failed(), events.at(-1)![1].failed], [[], null])
+})
+
+test('a failure is not kept for a check that the config has lost while it ran; taking one back always works', () => {
+  let there = true
+  const db = openDb(':memory:'), told: unknown[] = [], flows = createFlows({ db, emit: (_t, d) => told.push(d), edges: () => EDGES, followed: () => there }), of = { kind: 'deploy' as const, node: 'r', check: 'deploy' }
+  there = false
+  flows.last({ ...of, ok: false, at: 5 })
+  assert.deepEqual([told, flows.failed()], [[], []])
+  there = true
+  flows.last({ ...of, ok: false, at: 5 })
+  assert.equal(flows.failed().length, 2)
+  there = false
+  flows.last({ ...of, ok: null, at: 0 })
+  assert.deepEqual(flows.failed(), [])
+})

@@ -120,6 +120,8 @@ test('a failed deploy is shown plainly and its failed jobs run again; an answer 
   await page.request.post('/api/refresh', { data: { node: 'fernhill-repo' } })
   const { deploy } = await show(page, REPO)
   await expect(deploy).toContainText('Deploy failed')
+  await expect(page.locator('.path-note')).toContainText('The last deploy to fernhill.example failed')
+  await expect(page.locator('.broken[data-edge="fernhill-repo>fernhill-site"]')).toHaveCount(1) // the server knows it, not the page: this one was just opened
   await shot(page, 'failed-390')
   await page.waitForTimeout(25_000)
   await deploy.getByRole('button', { name: 'Run failed jobs again…' }).tap()
@@ -182,6 +184,23 @@ for (const [width, height, night] of [[320, 568, false], [390, 844, true], [844,
     await log.scrollIntoViewIfNeeded()
     if (night) await shot(page, 'log-night')
   })
+})
+
+test('Deploy… in the command bar opens the question in the details and starts nothing', async ({ page }) => {
+  const before = (await writes()).length, input = page.getByRole('combobox', { name: 'Command' }), ask = page.getByRole('alertdialog')
+  for (const plain of [false, true]) {
+    await page.goto(plain ? '/?style=boring' : '/')
+    if (!plain) await page.getByRole('button', { name: 'Show the menu' }).tap()
+    await input.fill('deploy fern')
+    const option = page.getByRole('option', { name: /^Deploy acme\/fernhill/ })
+    await expect(page.getByRole('option', { name: /^Deploy / })).toHaveCount(1) // only what the plugin can deploy
+    await page.waitForTimeout(400)
+    await option.tap()
+    await expect(ask).toContainText('Start workflow deploy.yml')
+    await page.getByRole('button', { name: 'Not now' }).tap()
+    await expect(ask).toHaveCount(0)
+  }
+  expect((await writes()).length).toBe(before)
 })
 
 test('read-only mode says so instead of offering anything; the plain view has the section too', async ({ page }) => {

@@ -308,3 +308,47 @@ test('the server says its version and start; one that does not leaves nothing ol
   load(snap())
   assert.equal(st().server, null)
 })
+
+test('failed paths: from the snapshot, from events, until one gets through; played ones stay over a new snapshot and only in the demo', () => {
+  const E = 'fernhill-repo>fernhill-site', failed = () => st().failed
+  load(snap())
+  assert.deepEqual(failed(), {})
+  load(snap({ failed: [{ edgeId: E, at: 500 }] }))
+  assert.deepEqual(failed(), { [E]: 500 })
+  live.apply('flow.health', { node: 'fernhill-repo', edgeId: E, failed: null }, 10) // already in the snapshot
+  assert.deepEqual(failed(), { [E]: 500 })
+  live.apply('flow.health', { node: 'fernhill-repo', edgeId: E, failed: null }, 11)
+  assert.deepEqual(failed(), {})
+  live.apply('flow.health', { node: 'fernhill-repo', edgeId: E, failed: 700 }, 12)
+  load(null, 'offline')
+  assert.deepEqual(failed(), { [E]: 700 }) // last known
+  load(snap({ demo: true, lastEventId: 20 }))
+  const play = (r: 'ok' | 'failed' | 'cancelled') => { live.begin({ id: 'p', node: 'fernhill-repo', to: 'fernhill-site', edgeId: E, t0: 1, played: true }); live.end('p', r) }
+  play('failed'); play('cancelled')
+  load(snap({ demo: true, lastEventId: 21 }))
+  assert.deepEqual(Object.keys(failed()), [E])
+  load(snap({ lastEventId: 22 }))
+  assert.deepEqual(failed(), {})
+  load(snap({ demo: true, lastEventId: 23 })); play('ok')
+  assert.deepEqual(failed(), {})
+})
+
+test('an event about a failed path moves on what is known: the same one, or an older one, sent again changes nothing', () => {
+  const E = 'fernhill-repo>fernhill-site'
+  load(snap())
+  live.apply('flow.health', { node: 'fernhill-repo', edgeId: E, failed: 700 }, 30)
+  live.apply('flow.health', { node: 'fernhill-repo', edgeId: E, failed: null }, 30)
+  live.apply('node.status', { node: 'fernhill-site', status: 'paused' }, 29)
+  assert.deepEqual(st().failed, { [E]: 700 })
+  assert.notEqual(st().nodes['fernhill-site'].status, 'paused')
+})
+
+test('a deploy the demo plays does not make the failures of the server its own', () => {
+  const E = 'fernhill-repo>fernhill-site', X = 'copperleaf-repo>copperleaf-site'
+  load(snap({ demo: true, failed: [{ edgeId: X, at: 5 }], lastEventId: 40 }))
+  live.begin({ id: 'q', node: 'fernhill-repo', to: 'fernhill-site', edgeId: E, t0: 1, played: true }); live.end('q', 'failed')
+  assert.deepEqual(Object.keys(st().failed).sort(), [X, E].sort())
+  load(snap({ demo: true, lastEventId: 41 })) // the server's got through meanwhile
+  assert.deepEqual(Object.keys(st().failed), [E])
+  live.begin({ id: 'q', node: 'fernhill-repo', to: 'fernhill-site', edgeId: E, t0: 1, played: true }); live.end('q', 'ok')
+})

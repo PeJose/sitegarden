@@ -12,8 +12,8 @@ Estimates come from the research agents and are rough. Sources for ideas are in 
 | Map v0 | Nodes and edges from YAML, plain theme, pan/zoom, fit-to-project | 1 | M1 | |
 | Side panel | Links, notes/runbook, status, copy buttons; tabs from plugins | 1 | M1 | |
 | Seeded layout | Plots placed on a spiral, stable positions, drag saves a position | 2.5 | M4 | visual.md |
-| Focus mode | Click a node, everything unrelated fades | 0.5 | M3 | |
-| Command palette (⌘K) | Jump to a node, open a link, run an action | 1.5 | M3 | |
+| Focus mode | Click a node, everything unrelated fades | 0.5 | M3 (done in 1.9.0) | |
+| Command palette (⌘K) | Jump to a node, open a link, run an action | 1.5 | M3 (done in 1.9.0) | |
 | Watchtower node | sitegarden itself on the map; check pings start there | 0.5 | M3 (done in 1.8.0) | |
 | Old-map minimap | Downscaled world bitmap, sepia, viewport rectangle, click to pan | 2 | later | |
 | Per-project views | Zoom into one plot as its own page | 1.5 | later | Homelable multi-canvas |
@@ -26,8 +26,8 @@ Estimates come from the research agents and are rough. Sources for ideas are in 
 | ★ Deploy lantern | A lantern travels the road while the GitHub run is `in_progress`; glows green or red at the end | 2 | M3 (done in 1.8.0) | Kiali, Vizceral |
 | Webhook pulse | Short flash along the edge when a hook fires | 0.5 | M3 (done in 1.8.0, demo only until M6) | Kiali |
 | Check pings | Tiny dot from the watchtower to the node and back on each check | 0.5 | M3 (done in 1.8.0) | |
-| Edge health | Path turns dashed red when a webhook or deploy failed | 1 | M3 | Kiali edge colours |
-| Heartbeat | Healthy nodes breathe slowly; down nodes go still and dark | 0.5 | M3 | |
+| Edge health | Path turns dashed red when a webhook or deploy failed | 1 | M3 (deploys done in 1.9.0, webhooks in M6) | Kiali edge colours |
+| Heartbeat | Healthy nodes take one breath when their check comes back; down nodes are still and dark | 0.5 | M3 (done in 1.9.0) | |
 | Red bloom | Watercolour bloom around anything down; windows go dark | 1 | M4 | |
 | ★ Time scrubber | Drag back through 24 h / 7 d and replay outages and deploys on the map | 4 | M8 | Gource |
 | "What changed" walk | On open, the camera visits what changed since your last visit | 2 | later | |
@@ -168,7 +168,7 @@ All actions: confirm, audit log, disabled in read-only mode.
 |---|---|---|---|---|
 | Status = colour + shape + text | Colour-blind safe from day one | (in M1) | M1 | |
 | Reduced motion and calm mode | Static flows, fps caps, pause when tab hidden | 0.5 | M4 | |
-| Keyboard navigation | Move between nodes, open panels, run actions | 1 | M3 | |
+| Keyboard navigation | Move between nodes, open panels, run actions | 1 | M3 (done in 1.9.0) | |
 | Self-monitoring | Scheduler lag, failed sources, storage size on the watchtower | 0.5 | M3 | |
 | Backups | SQLite snapshot download; Litestream recipe | 0.5 | M5 | |
 

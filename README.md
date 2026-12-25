@@ -12,6 +12,7 @@ Homelab mappers think in servers and racks, link dashboards are tiles, and uptim
 
 - **Garden map.** Projects are laid out as plots with streets, buildings and paths, generated from a seed so the layout is stable. Light and night themes, plus a plain list view ("Boring") with the same data.
 - **Status at a glance.** Every status has a colour, a shape and a label; nothing relies on colour alone.
+- **Find and do from the keyboard.** `Ctrl+K`, `⌘K` or `/` opens a command bar that finds nodes, links and actions, arrow keys walk over the map, and `?` lists the keys. On a phone the command bar is in the menu.
 - **GitHub status.** A repo shows whether its CI passes, its recent runs, the latest commits and the pull requests waiting to ship. Read only, off until you turn it on.
 - **Deploy from the map.** Start a repo's deploy workflow, run its failed jobs again or cancel it, and follow that run to its end. Every action is written down.
 - **Rendered on the server.** The map is rendered once into content-addressed image tiles; the browser only downloads them. Unchanged config renders nothing.

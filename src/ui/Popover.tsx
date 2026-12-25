@@ -7,6 +7,7 @@ import { ago, useNow } from '../lib/time'
 import { extConfig, registry } from '../ext/registry'
 import { TOWER } from '../map/tower'
 import { Dot, COLOR } from './Dots'
+import { failedAt } from './failed'
 import { useTowerCard } from './TowerCard'
 
 const TYPE = { cms: 'STUDIO', repo: 'REPO', site: 'SITE', job: 'JOB', db: 'DATABASE' } as const
@@ -68,7 +69,7 @@ export function useNodeCard(nodeId: string) {
   const st = useEngine((s) => s.nodes[nodeId])
   const demo = useEngine((s) => s.demo)
   const link = useEngine((s) => s.link), seen = useEngine((s) => s.seen)
-  const words = useEngine((s) => s.words)
+  const words = useEngine((s) => s.words), failed = useEngine((s) => s.failed)
   const now = useNow(15000)
   const edge = edges.find((e) => e.type === 'deploy' && (e.from === nodeId || e.to === nodeId)) ?? edges.find((e) => e.type === 'deploy' && nodeById(e.from)?.group === n.group)
   const d = describe(st, statusTime({ link, seen }, now), words)
@@ -91,19 +92,20 @@ export function useNodeCard(nodeId: string) {
           <span style={{ color: BLOCK[d.tone].fg, fontSize: 15, fontWeight: 600 }}>{d.title}</span>
           <span className="side">{link === 'live' ? d.side : seen ? `seen ${ago(seen, now)}` : ''}</span>
         </div>
+        {failedAt(nodeId, failed, now).map((why) => <p key={why} className="path-note">{why}</p>)}
         {st.history.length > 0 && ( // real nodes have no mock.checks; any node with results gets the sparkline
-          <div>
+          <div key="history">
             <Spark values={st.history} down={st.status === 'down'} />
             <div className="cap">Response time, last 24 h</div>
           </div>
         )}
         {nodeDetails(nodeId)}
-        <div className="links">
+        <div key="links" className="links">
           {links.map((l) => <a key={l.label} href={l.url} target="_blank" rel="noreferrer">{l.label} ↗</a>)}
         </div>
-        <div className="row">
-          {demo && <button className="btn primary" disabled={st.status === 'working' || !edge} onClick={() => edge && deploy(edge.id)}>Redeploy</button>}
-          <button className="btn ghost" onClick={() => live.check(nodeId)}>Check now</button>
+        <div key="row" className="row">
+          {demo && <button key="redeploy" className="btn primary" disabled={st.status === 'working' || !edge} onClick={() => edge && deploy(edge.id)}>Redeploy</button>}
+          <button key="check" className="btn ghost" onClick={() => live.check(nodeId)}>Check now</button>
         </div>
       </>
     ),
@@ -123,7 +125,7 @@ export function Popover({ nodeId, x, y, boxW }: { nodeId: string; x: number; y: 
   return (
     <>
       <div className={`pop-arrow ${below ? 'below' : ''}`} style={arrow} />
-      <aside className={`pop ${below ? 'below' : ''}`} style={style} aria-label={`${name} details`}>
+      <aside className={`pop ${below ? 'below' : ''}`} style={style} tabIndex={-1} aria-label={`${name} details`}>
         {bar}
         <div className="body">{head}{facts}</div>
       </aside>

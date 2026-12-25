@@ -3,6 +3,27 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.9.0] - 2026-12-25
+
+### Added
+- A path whose last deploy failed is dashed red until a later one gets through, wherever it was started and also after a restart. The details of both ends say when it failed. A cancelled deploy changes nothing. While GitHub refuses to answer, or has been out of reach for a day, no path is red, because nobody knows.
+- Focus: choose a node and everything but its estate fades. Whatever is down or slow elsewhere, and a path whose last deploy failed, stays as bright as before. Tap an empty spot, close the card, or press Esc once more to leave. On a phone a tap on a pin does not fade anything; the map does it when it takes you to a node from the command bar, a list or a notification.
+- The command bar finds things while you type: nodes, estates, links and actions such as "check everything", Settings, the theme or a deploy, which only opens the question. Accents, word order and half words do not matter, and what you used last comes first. Ctrl+K, ⌘K or / opens it; on a phone it is in the menu as before. The plain view has it too.
+- The map by keyboard: arrows go from node to node, Enter opens the details, Esc closes one thing at a time, ? lists the keys. The map follows, and all pins together are one stop of the Tab key.
+- Plugin API 1.7: `ctx.flows.last`. Web SDK 1.3: `takes` and `useWish`. See `docs/plugins.md`.
+
+### Changed
+- A healthy node takes one slow breath when its check has come back, instead of a ring that never stopped. At rest nothing on the map moves or is drawn.
+- A node that is down is dark with a red rim and keeps still, so it cannot be taken for a paused or an unknown one.
+
+### Fixed
+- A click on Settings could be lost, and the keyboard focus could jump from Settings to Refresh, at the moment the first problem appeared in the status strip.
+- Enter on a node did nothing; only the watchtower opened.
+- The focus could jump to another button in the details of a node when its first results arrived.
+
+### Upgrade notes
+- Nothing to do: no database change and no part of the map is drawn again. A deploy that failed before the update shows on its path once GitHub has been asked again.
+
 ## [1.8.0] - 2026-12-25
 
 ### Added

@@ -14,10 +14,10 @@ function setup(o: Partial<FakeRepo> = {}, tokens: Partial<Record<string, SecretS
   let t = T0
   const now = () => t, gh = fakeGithub({ 'acme/fernhill': repo({ workflows: FLOWS, runs: [old()], ...o }), 'acme/other': repo({ workflows: FLOWS, runs: [run(77, { ...DEPLOY, status: 'in_progress', conclusion: null })] }) }, now)
   gh.limit = gh.left = 5000
-  const kv = new Map<string, string>(), flows: unknown[][] = [], open = new Set<string>(), secret = (n: string) => tokens[n] ?? 'set' as SecretState, disk = { full: false }
+  const kv = new Map<string, string>(), flows: unknown[][] = [], open = new Set<string>(), secret = (n: string) => tokens[n] ?? 'set' as SecretState, disk = { full: false }, said: { ok: boolean | null; at: number }[] = []
   const make = () => {
     const ctx = {
-      http: gh.http, secret, flows: { start: (f: FlowStart) => { if (!open.has(f.id)) { open.add(f.id); flows.push(['start', f.id, f.t0]) } }, finish: (id: string, _n: string, r: FlowResult) => { if (open.delete(id)) flows.push(['finish', id, r]) }, open: () => [...open], pulse() {} },
+      http: gh.http, secret, flows: { start: (f: FlowStart) => { if (!open.has(f.id)) { open.add(f.id); flows.push(['start', f.id, f.t0]) } }, finish: (id: string, _n: string, r: FlowResult) => { if (open.delete(id)) flows.push(['finish', id, r]) }, open: () => [...open], pulse() {}, last: ({ ok, at }: { ok: boolean | null; at: number }) => void said.push({ ok, at }) },
       store: { cache: { get: () => undefined, set() {} }, kv: { get: (k: string) => (kv.has(k) ? JSON.parse(kv.get(k)!) : undefined), set: (k: string, v: unknown) => { if (disk.full) throw new Error('disk full'); kv.set(k, JSON.stringify(v)) }, delete: (k: string) => void kv.delete(k) } },
     }
     return createDeploys(ctx, createGithub(ctx, now).shared, now)
@@ -25,7 +25,7 @@ function setup(o: Partial<FakeRepo> = {}, tokens: Partial<Record<string, SecretS
   let d = make()
   const writes = () => gh.log.filter((l) => l.method)
   return {
-    gh, kv, flows, open, disk, writes, clock: (ms: number) => { t += ms }, r: gh.repos['acme/fernhill'], restart: () => { d = make() }, get d() { return d },
+    gh, kv, flows, said, open, disk, writes, clock: (ms: number) => { t += ms }, r: gh.repos['acme/fernhill'], restart: () => { d = make() }, get d() { return d },
     pass: async (ms: number, step = 15 * SEC, n: typeof NODE = NODE) => { for (let left = ms; left > 0; left -= step) { t += Math.min(step, left); await d.check(n, false) } },
     look: () => d.check(NODE, true), start: (by = 'wren') => d.start(NODE, by, SHOWN), details: () => d.details(NODE),
     end: (id: number, conclusion = 'success') => Object.assign(gh.repos['acme/fernhill'].runs.find((x) => x.id === id), { status: 'completed', conclusion, updated_at: new Date(t).toISOString() }),
@@ -410,4 +410,66 @@ test('a generated API token does not learn who started a deploy', async () => {
   await s.pass(30 * SEC)
   assert.equal(s.details().mine?.by, 'wren@example.com')
   assert.ok(!JSON.stringify(s.d.details(NODE, true)).includes('wren@'))
+})
+
+test('how the last deploy went is said also when it was over before anybody looked; running the failed one again does not hide the failure', async () => {
+  const s = setup(), last = () => s.said.at(-1)?.ok
+  await s.look()
+  assert.equal(last(), true)
+  s.r.runs.unshift(run(30, { ...DEPLOY, conclusion: 'failure' }))
+  await s.pass(20 * MIN)
+  assert.deepEqual([last(), s.flows], [false, []])
+  const was = s.said.length
+  Object.assign(s.r.runs[0], { status: 'in_progress', conclusion: null, run_attempt: 2 })
+  await s.pass(20 * MIN)
+  s.end(30, 'cancelled')
+  await s.pass(20 * MIN)
+  assert.equal(s.said.length > was, true)
+  assert.equal(last(), false)
+  s.r.runs.unshift(run(31, DEPLOY))
+  await s.pass(20 * MIN)
+  assert.equal(last(), true)
+  await s.d.check(DEV, true) // another branch, with no deploys
+  assert.equal(last(), null)
+})
+
+test('a failed path is taken back when GitHub refuses or has been away for a day, not for a short outage, and is back with its answer', async () => {
+  const s = setup({ runs: [old({ conclusion: 'failure' })] }), last = () => s.said.at(-1)?.ok
+  await s.look()
+  assert.equal(last(), false)
+  s.gh.down = true
+  await s.pass(23 * HOUR, 5 * MIN)
+  assert.ok(s.said.every((x) => x.ok === false))
+  await s.pass(2 * HOUR, 5 * MIN)
+  assert.equal(last(), null)
+  s.gh.down = false
+  await s.pass(HOUR, 5 * MIN)
+  assert.equal(last(), false)
+  for (const [broken, mended] of [[() => { s.gh.valid = false }, () => { s.gh.valid = true }], [() => { s.r.deny = ['deploys'] }, () => { s.r.deny = [] }]]) {
+    broken()
+    await s.pass(HOUR, 5 * MIN); await s.look()
+    assert.equal(last(), null)
+    mended()
+    await s.pass(HOUR, 5 * MIN); await s.look()
+    assert.equal(last(), false)
+  }
+})
+
+test('a run that passed before anybody looked and was cancelled when it went again counts as passed; GitHub is asked once', async () => {
+  const s = setup({ runs: [old({ conclusion: 'failure' })] }), last = () => s.said.at(-1)?.ok, asked = () => s.gh.log.filter((l) => l.path.includes('/attempts/')).length
+  await s.look()
+  assert.equal(last(), false)
+  s.r.runs.unshift(run(21, { ...DEPLOY, run_attempt: 3, conclusion: 'cancelled' }))
+  s.r.attempts = [run(21, { ...DEPLOY, run_attempt: 2, conclusion: 'cancelled' }), run(21, { ...DEPLOY, run_attempt: 1 })]
+  s.gh.answer = (p) => p.includes('/attempts/') ? { status: 500 } : undefined // not this time: what is known stands
+  await s.pass(20 * MIN)
+  assert.equal(last(), false)
+  assert.equal(s.details().problem, null)
+  s.gh.answer = undefined
+  s.gh.log.length = 0
+  await s.pass(HOUR)
+  assert.deepEqual([last(), asked()], [true, 2])
+  s.restart()
+  await s.look()
+  assert.deepEqual([last(), asked()], [true, 2])
 })

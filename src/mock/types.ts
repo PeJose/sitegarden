@@ -55,6 +55,7 @@ export interface EngineState {
   seen: number // when the server was last heard, 0 = never
   nodes: Record<string, NodeState>
   deploys: Deploy[] // under way, as the server says, and those the demo plays
+  failed: Record<string, number> // edges whose last deploy failed, and when
   server: { version: string; startedAt: number } | null // by this device's clock; null: it does not say (older than 1.8.0)
   readOnly: boolean
   demo: boolean // the server runs the mock plugin: the client may play deploys

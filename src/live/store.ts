@@ -3,7 +3,7 @@ import { nodeById, nodes } from '../mock/data'
 import type { Deploy, EngineState, FlowResult, Link, NodeState, Words } from '../mock/types'
 
 export const still = typeof location !== 'undefined' && new URLSearchParams(location.search).has('still') // screenshots: snapshot only, no events
-export interface Snapshot { lastEventId: number; demo: boolean; readOnly?: boolean; flows?: Deploy[]; server?: { version: string; startedAt: number; now: number }; words?: Words; nodes: Record<string, Omit<NodeState, 'lastChecked' | 'since'> & { lastChecked: number | null; since: number | null }> }
+export interface Snapshot { lastEventId: number; demo: boolean; readOnly?: boolean; flows?: Deploy[]; failed?: { edgeId: string; at: number }[]; server?: { version: string; startedAt: number; now: number }; words?: Words; nodes: Record<string, Omit<NodeState, 'lastChecked' | 'since'> & { lastChecked: number | null; since: number | null }> }
 export interface Reading { snap: Snapshot | null; link: Link; at: number; from: number } // `at`: when the server gave this answer; `from`: how many events had arrived when it was asked
 
 // What happens in a moment and leaves nothing in the state. asked: somebody pressed "Check now" on this page.
@@ -12,8 +12,9 @@ export type Signal = { is: 'ping'; node: string; asked: boolean } | { is: 'pulse
 const REPLAY_MS = 1500 // the server sends what was missed right after the stream opens
 // Every status comes from the server: /api/status once, then the SSE events. The deploys the demo plays are the only thing the client adds.
 class Live {
-  private state: EngineState = { link: 'live', seen: 0, nodes: {}, deploys: [], server: null, readOnly: false, demo: false, words: {}, updatedAt: Date.now() }
+  private state: EngineState = { link: 'live', seen: 0, nodes: {}, deploys: [], failed: {}, server: null, readOnly: false, demo: false, words: {}, updatedAt: Date.now() }
   private server: Record<string, NodeState> = {}
+  private lost: Record<string, number> = {} // the played deploys that failed; the server's are in the state only
   private lastId = 0
   private recent: Parameters<Live['apply']>[] = [] // the newest events, for a snapshot that was on its way when they came
   private count = 0 // events so far, the last of them in `recent`
@@ -25,7 +26,7 @@ class Live {
   private asked = new Set<string>()
   private replayed = 0 // until then events may be old ones, sent again after a break: those are news, but nothing that happens now
   unsure = false // back after a long time away and not answered yet: what was on its way may long be over
-  say?: (m: string) => void // the toast; set by the fun view (shortcut: the plain view shows none, when it gets a toast)
+  say?: (m: string) => void // the toast, set by the view (src/ui/useToast.ts)
 
   getState = () => this.state
   subscribe = (fn: () => void) => (this.subs.add(fn), () => void this.subs.delete(fn))
@@ -53,7 +54,7 @@ class Live {
     }))
     const demo = link === 'live' && !!snap?.demo, played = demo || !snap ? this.state.deploys.filter((d) => d.played) : []
     this.set({ link, words: snap?.words ?? this.state.words, readOnly: snap ? !!snap.readOnly : this.state.readOnly, deploys: snap ? [...snap.flows ?? [], ...played] : this.state.deploys, server: !snap ? this.state.server : snap.server ? { version: snap.server.version, startedAt: at - (snap.server.now - snap.server.startedAt) } : null, // the two clocks may differ
-      seen: snap ? at : this.state.seen, demo })
+      failed: snap ? { ...Object.fromEntries((snap.failed ?? []).map((f) => [f.edgeId, f.at])), ...(demo ? this.lost : {}) } : this.state.failed, seen: snap ? at : this.state.seen, demo })
     if (snap && from < this.count) this.recent.slice(from - this.count).forEach((x) => this.update(...x))
   }
   // The service worker answers with the saved statuses when the server does not, and says when they were saved; `fresh` takes only the server's word.
@@ -83,7 +84,7 @@ class Live {
     this.set(this.state.link === 'live' ? { seen: now } : {})
     this.ping(node)
   }
-  apply(type: string, e: { id?: string; to?: string | null; edgeId?: string | null; t0?: number; node: string; status?: NodeState['status']; result?: FlowResult; ms?: number; check?: string; detail?: string; since?: number }, id: number) {
+  apply(type: string, e: { id?: string; to?: string | null; edgeId?: string | null; t0?: number; node: string; status?: NodeState['status']; result?: FlowResult; ms?: number; check?: string; detail?: string; since?: number; failed?: number | null }, id: number) {
     this.count++
     this.recent.push([type, e, id])
     if (this.recent.length > 1000) this.recent.splice(0, 500)
@@ -96,6 +97,7 @@ class Live {
       this.lastId = id
       return type === 'flow.finished' ? this.end(e.id!, e.result) : this.begin({ id: e.id!, node: e.node, to: e.to ?? null, edgeId: e.edgeId ?? null, t0: e.t0 ?? Date.now() })
     }
+    if (type === 'flow.health') { this.lastId = id; return this.health(e.edgeId!, e.failed ?? null) }
     if (!cur || !e.status) return
     if (id > this.lastId) this.lastId = id
     const now = Date.now()
@@ -110,9 +112,19 @@ class Live {
     this.set(this.state.link === 'live' ? { seen: now } : {}) // one event does not make the rest current
     if (type === 'check.result') this.ping(e.node)
   }
+  private health(edgeId: string, failed: number | null) {
+    const { [edgeId]: _was, ...rest } = this.state.failed
+    this.set({ failed: failed === null ? rest : { ...rest, [edgeId]: failed } })
+  }
   begin(d: Deploy) { this.set({ deploys: [...this.state.deploys.filter((x) => x.id !== d.id), d] }) }
   end(id: string, result: FlowResult = 'unknown') {
     this.tell({ is: 'end', id, result })
+    const d = this.state.deploys.find((x) => x.id === id)
+    if (d?.played && d.edgeId && (result === 'ok' || result === 'failed')) {
+      const { [d.edgeId]: _was, ...rest } = this.lost, at = Date.now()
+      this.lost = result === 'ok' ? rest : { ...rest, [d.edgeId]: at }
+      this.health(d.edgeId, result === 'ok' ? null : at)
+    }
     this.set({ deploys: this.state.deploys.filter((d) => d.id !== id) })
   }
 

@@ -1,18 +1,23 @@
 import { useCallback, type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { live, useEngine } from './live/store'
+import { useEngine } from './live/store'
 import { nodeById } from './mock/data'
 import { usePrefs } from './prefs'
 import { cover } from './motion'
 import { HeroSmear } from './ui/HeroSmear'
-import { pinAt, useWorld, type WorldData } from './world'
-import { MapView, flyTo } from './map/MapView'
+import { estateOf, pinAt, useWorld, type WorldData } from './world'
+import { MapView, flyTo, focusPin, walk } from './map/MapView'
+import { TOWER } from './map/tower'
+import { shortcut, topmost } from './keys'
 import { viewport } from './map/viewport'
 import { heroInset } from './lib/view'
-import { onPhone, usePhone } from './lib/usePhone'
+import { usePhone } from './lib/usePhone'
 import { onAsk } from './select'
 import { Hero } from './ui/Hero'
 import { StatusStrip } from './ui/StatusStrip'
-import { CommandBar } from './ui/CommandBar'
+import { CommandBar, openPalette } from './ui/CommandBar'
+import type { Go } from './ui/commands'
+import { Shortcuts } from './ui/Shortcuts'
+import { useToast } from './ui/useToast'
 import { Stale, StaleAlert } from './ui/Stale'
 import { Controls } from './ui/Controls'
 import { known, Popover } from './ui/Popover'
@@ -31,11 +36,26 @@ function View() {
   const prefs = usePrefs(), page = useSettingsPage()
   const world = useWorld()
   const current = useEngine((s) => s.link === 'live')
-  useEffect(() => cover(page.open), [page.open])
+  const [keys, setKeys] = useState(false), keysNow = useRef(keys)
+  keysNow.current = keys && !page.open
+  useEffect(() => { cover(page.open); if (page.open) setKeys(false) }, [page.open])
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const s = shortcut(e)
+      if (s === 'escape' && keysNow.current) { e.preventDefault(); e.stopPropagation(); return setKeys(false) } // one press, one thing: not the command bar under it as well
+      if (location.pathname === '/settings') return
+      if (s === 'keys') { e.preventDefault(); setKeys((k) => !k) }
+      if (s === 'palette') setKeys(false) // the view under it does the rest
+    }
+    addEventListener('keydown', onKey, true) // before the view: what is closed here closes nothing below
+    return () => removeEventListener('keydown', onKey, true)
+  }, [])
+  const showKeys = useCallback(() => setKeys(true), [])
   if (!world) return <div className="app">{!current && <div className="strip-wrap"><div className="strip bare"><Stale className="when" /></div></div>}</div>
   return (
     <>
-      <div style={{ display: 'contents' }} inert={page.open}>{prefs.style === 'boring' ? <Boring page={page} /> : <Fun {...prefs} page={page} world={world} current={current} />}</div>
+      <div style={{ display: 'contents' }} inert={page.open}>{prefs.style === 'boring' ? <Boring page={page} setStyle={prefs.setStyle} showKeys={showKeys} /> : <Fun {...prefs} page={page} world={world} current={current} showKeys={showKeys} />}</div>
+      {keys && !page.open && <Shortcuts map={prefs.style !== 'boring'} onClose={() => setKeys(false)} />}
       {page.open && <Settings onClose={page.hide} style={prefs.style} setStyle={prefs.setStyle} />}
     </>
   )
@@ -63,30 +83,28 @@ function useSettingsPage() {
   return { open, show, hide, leave }
 }
 
-function Fun({ scheme, toggleScheme, page, world, current }: ReturnType<typeof usePrefs> & { page: SettingsPage; world: WorldData; current: boolean }) {
+function Fun({ scheme, toggleScheme, setStyle, page, world, current, showKeys }: ReturnType<typeof usePrefs> & { page: SettingsPage; world: WorldData; current: boolean; showKeys: () => void }) {
   const [picked, setPicked] = useState<Picked | null>(world.estates.some((e) => params.get('select') && e.pins[params.get('select')!]) ? { id: params.get('select')! } : null)
   const selected = picked?.id
   const [panel, setPanel] = useState<string | null>(params.get('panel') && `tab:essentials:${params.get('panel')}`) // a tab id
-  const [toast, setToast] = useState('')
+  const [toast, say] = useToast()
   const [size, setSize] = useState<{ w: number; h: number } | null>(null) // measured, so the first frame matches the design exactly
   const box = useRef<HTMLDivElement>(null)
   const app = useRef<HTMLDivElement>(null)
   const [hidden, setHidden] = useState(() => { try { return localStorage.getItem('sitegarden-hero') === 'hidden' } catch { return false } })
   const phone = usePhone()
+  // The node whose estate stands out while the rest of the map is faded. On a phone a tap on a pin does not start it: the finger knows where it is, and with a sheet over
+  // half of the map every tap would only flash the other half. It starts there when the map flew to a node from a list, the command bar or a notification, and then follows the taps.
+  const [focus, setFocus] = useState<string | null>(phone ? null : picked?.id ?? null)
   const collapsed = hidden && !phone // the menu sheet of a phone has its own state
   const [menu, setMenu] = useState(false)
   const toggle = () => setHidden((h) => { try { localStorage.setItem('sitegarden-hero', h ? 'open' : 'hidden') } catch { /* private mode */ } return !h })
-  const toggleRef = useRef(toggle)
-  toggleRef.current = toggle
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
-  const say = useCallback((m: string) => {
-    setToast(m)
-    clearTimeout(toastTimer.current)
-    toastTimer.current = setTimeout(() => setToast(''), 4500)
-  }, [])
-  useEffect(() => { live.say = say; return () => { live.say = undefined } }, [say])
-
+  const pick = (p: Picked | null) => {
+    setPicked(p)
+    setPanel(null)
+    setFocus((f) => (!p || p.id === TOWER ? null : !phone || p.zoom || f ? p.id : null))
+  }
   useLayoutEffect(() => {
     const r = box.current!.getBoundingClientRect()
     setSize({ w: Math.round(r.width), h: Math.round(r.height) })
@@ -95,49 +113,76 @@ function Fun({ scheme, toggleScheme, page, world, current }: ReturnType<typeof u
     return () => ro.disconnect()
   }, [])
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === '[' && !e.metaKey && !e.ctrlKey && !e.altKey && !(e.target instanceof HTMLElement && e.target.closest('input,textarea,[contenteditable]'))) return onPhone() ? undefined : toggleRef.current()
-      if (e.key !== 'Escape' || e.defaultPrevented || location.pathname === '/settings') return // Settings closes first
-      if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur()
-      setMenu(false)
-      setPanel((p) => { if (!p) setPicked(null); return null })
+  const press = (e: KeyboardEvent) => {
+    const s = shortcut(e)
+    if (!s || s === 'keys' || location.pathname === '/settings') return // a page over the map has its own Esc
+    if (s === 'menu') return phone ? undefined : toggle()
+    if (s === 'palette') {
+      e.preventDefault()
+      if (!phone) return openPalette()
+      openMenu(true) // the bar is in there
+      return void requestAnimationFrame(openPalette)
     }
+    if (s !== 'escape') { // an arrow, on the map or before anything has the focus
+      const at = document.activeElement
+      if ((phone && menu) || (at && at !== document.body && !at.closest('.pane'))) return
+      e.preventDefault()
+      walk(s, picked?.id)
+      if (picked) pick(null) // the card would lie over what comes next
+      return
+    }
+    if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur()
+    const top = topmost({ panel, card: picked, menu, focus })
+    if (top === 'panel') setPanel(null)
+    else if (top === 'card') { // the estate stays in focus for one more press, now without the card over it
+      if (document.activeElement?.closest('.pop') && !phone) focusPin(picked!.id)
+      setPicked(null)
+      if (phone) setFocus(null)
+    } else if (top === 'menu') setMenu(false)
+    else if (top === 'focus') setFocus(null)
+  }
+  const pressRef = useRef(press)
+  pressRef.current = press
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => pressRef.current(e)
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
   }, [])
 
-  const pickFromPanel = (id: string) => {
-    setPanel(null)
-    setPicked({ id, zoom: 1.4 })
+  const pickFromPanel = (id: string, keys = false) => {
+    pick({ id, zoom: 1.4, keys })
     if (phone) return // the sheet moves the map, once it knows its own size
     const [x, y] = pinAt(id)
     flyTo(x, y, 1.4)
   }
   const askedRef = useRef(pickFromPanel)
-  askedRef.current = (id) => {
-    if (!nodeById(id)) return
-    setMenu(false)
-    page.leave()
-    pickFromPanel(id)
-  }
+  const jump = (id: string) => { if (nodeById(id)) { setMenu(false); pickFromPanel(id, true) } }
+  askedRef.current = (id) => { if (nodeById(id)) page.leave(); jump(id) }
   useEffect(() => onAsk((id) => askedRef.current(id)), [])
 
-  const openMenu = (open: boolean) => { if (open) { setPicked(null); setPanel(null) } setMenu(open) } // what would lie over it
+  const openMenu = (open: boolean) => { if (open) pick(null); setMenu(open) } // what would lie over it
+  const go: Go = {
+    node: jump,
+    estate: (id) => { const e = estateOf(id); setMenu(false); if (e) flyTo(e.cx, e.cy, Math.max(viewport.get().zoom, 1.3)) },
+    settings: () => { setMenu(false); page.show() },
+    theme: { to: scheme === 'night' ? 'Light' : 'Dark', run: toggleScheme },
+    look: { to: 'Boring', run: () => setStyle('boring') },
+    keys: phone ? undefined : showKeys,
+  }
   const said = toast && <div className="toast" role="status">{toast}</div>
 
   return (
     <div className={`app${collapsed ? ' collapsed' : ''}${current ? '' : ' stale'}`} ref={app} style={{ '--inset': `${heroInset(size?.w ?? 1440, collapsed, phone)}px` } as CSSProperties}>
       <HeroSmear scheme={scheme} seed={world.seed} appRef={app} />
-      <Hero onPanel={(id) => { setMenu(false); setPanel(id) }} say={say} collapsed={collapsed} onToggle={toggle} phone={phone} menu={menu} setMenu={openMenu} />
+      <Hero onPanel={(id) => { setMenu(false); setPanel(id) }} say={say} collapsed={collapsed} onToggle={toggle} phone={phone} go={go} menu={menu} setMenu={openMenu} />
       <div className="mapbox" ref={box} inert={phone && menu}>
-        {size && <MapView world={world} scheme={scheme} size={size} collapsed={collapsed} phone={phone} onSelect={(id) => { setPicked(id ? { id } : null); setPanel(null) }} />}
+        {size && <MapView world={world} scheme={scheme} size={size} collapsed={collapsed} phone={phone} focus={focus} onSelect={(id, keys) => pick(id ? { id, keys } : null)} />}
         <StatusStrip onPick={pickFromPanel} onSettings={page.show} />
-        {phone ? size && <NodeSheet picked={picked && known(picked.id) ? picked : null} size={size} onClose={() => setPicked(null)} />
-          : selected && known(selected) && <Anchored key={selected} id={selected} boxW={size?.w ?? 1440} />}
+        {phone ? size && <NodeSheet picked={picked && known(picked.id) ? picked : null} size={size} onClose={() => pick(null)} />
+          : selected && known(selected) && <Anchored key={selected} picked={picked} boxW={size?.w ?? 1440} />}
         {panel && registry.resolve('sidepanel', 'tabs', extConfig.extensions).find((t) => t.id === panel)?.render({ onClose: () => setPanel(null), onPick: pickFromPanel })}
         {!phone && said}
-        {!phone && <CommandBar say={say} />}
+        {!phone && <CommandBar say={say} go={go} />}
         <Controls scheme={scheme} toggleScheme={toggleScheme} />
       </div>
       {phone && said /* outside the box, which is inert while a command is typed in the menu */}
@@ -146,8 +191,9 @@ function Fun({ scheme, toggleScheme, page, world, current }: ReturnType<typeof u
 }
 
 // Follows the pin without a React render per frame: the viewport subscription writes --x/--y on the card; React only sees the card flip above/below the pin.
-function Anchored({ id, boxW }: { id: string; boxW: number }) {
-  const wrap = useRef<HTMLDivElement>(null)
+function Anchored({ picked, boxW }: { picked: Picked; boxW: number }) {
+  const wrap = useRef<HTMLDivElement>(null), { id } = picked
+  useEffect(() => { if (picked.keys) wrap.current?.querySelector<HTMLElement>('.pop')?.focus({ preventScroll: true }) }, [picked]) // opened by keyboard: its links and buttons are next
   const [px, py] = pinAt(id)
   const at = ({ x, y, zoom }: { x: number; y: number; zoom: number }) => ({ x: px * zoom + x, y: py * zoom + y })
   const [pos, setPos] = useState(() => at(viewport.get()))

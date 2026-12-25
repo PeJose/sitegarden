@@ -20,7 +20,8 @@ export function StatusStrip({ onPick, onSettings }: { onPick: (id: string) => vo
     <div className="strip-wrap" onPointerEnter={(e) => { if (e.pointerType === 'mouse') setOpen(true) }} onPointerLeave={(e) => { if (e.pointerType === 'mouse') setOpen(false) }} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOpen(false) }}>
       <div className="strip">
         {probs.length ? (
-          <button className="dots" aria-expanded={open} aria-label={`${probs.length} need attention`} onClick={() => setOpen(!open)}>
+          // Without its key it takes over the element of the button after it, and that one the next: a press or the focus on Settings would then be on Refresh.
+          <button key="dots" className="dots" aria-expanded={open} aria-label={`${probs.length} need attention`} onClick={() => setOpen(!open)}>
             {probs.map((n) => <Dot key={n.id} status={st.nodes[n.id].status} size={10} radius={3} />)}
           </button>
         ) : st.link === 'live' && <span className="when ok">all well ·</span>}

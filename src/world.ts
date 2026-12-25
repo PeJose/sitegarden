@@ -90,7 +90,7 @@ function connect() {
   es.addEventListener('release', () => void loadRelease())
   es.addEventListener('check.same', (m) => live.same(JSON.parse((m as MessageEvent).data)))
   es.addEventListener('flow.pulse', (m) => live.pulse(JSON.parse((m as MessageEvent).data).edgeId))
-  for (const t of ['node.status', 'check.result', 'flow.started', 'flow.finished']) es.addEventListener(t, (m) => live.apply(t, JSON.parse((m as MessageEvent).data), +(m as MessageEvent).lastEventId))
+  for (const t of ['node.status', 'check.result', 'flow.started', 'flow.finished', 'flow.health']) es.addEventListener(t, (m) => live.apply(t, JSON.parse((m as MessageEvent).data), +(m as MessageEvent).lastEventId))
   es.onopen = () => {
     clearTimeout(blip); blip = undefined
     live.opened()

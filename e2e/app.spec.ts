@@ -72,6 +72,43 @@ test('the look is switched in Settings, which stays open, also from the plain vi
   await expect(gear).toBeFocused()
 })
 
+test('a site that goes down while Settings is pressed or has the focus does not turn that button into another one', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.EventSource = class extends EventTarget {
+      static OPEN = 1; static CLOSED = 2
+      readyState = 1; onopen?: () => void
+      constructor() { super(); Object.assign(window, { __stream: this }); setTimeout(() => this.onopen?.()) }
+      close() { this.readyState = 2 }
+    } as never
+  })
+  await page.route('**/api/status', async (route) => {
+    const r = await route.fetch(), j = await r.json()
+    for (const n of Object.values(j.nodes) as { status: string }[]) n.status = 'ok'
+    await route.fulfill({ json: { ...j, demo: false } })
+  })
+  let id = 1e9
+  const gear = page.getByRole('button', { name: 'Settings', exact: true }), settings = page.getByRole('region', { name: 'Settings' }), dots = page.locator('.strip .dots')
+  const down = async () => {
+    await page.evaluate((lastEventId) => { (window as unknown as { __stream: EventTarget }).__stream.dispatchEvent(new MessageEvent('node.status', { data: '{"node":"fernhill-site","status":"down"}', lastEventId })) }, String(++id))
+    await expect(dots).toBeVisible()
+  }
+  await page.goto('/')
+  await expect(page.locator('.strip')).toContainText('all well')
+  await gear.focus()
+  await down()
+  await expect(gear).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(settings).toBeVisible()
+
+  await page.goto('/')
+  await expect(page.locator('.strip')).toContainText('all well')
+  await gear.hover()
+  await page.mouse.down()
+  await down()
+  await page.mouse.up()
+  await expect(settings).toBeVisible()
+})
+
 // The engine pushes the centre pixel's alpha into window.__sgAlpha after every draw (paper, preview and tiles are opaque); a WebGL canvas cannot be read between frames.
 
 test('the tile canvas draws tiles, and zooming in and out never leaves the pane blank, with the DOM layers in the canvas\'s view every frame', async ({ page }) => {
