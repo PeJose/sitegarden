@@ -19,6 +19,7 @@ function load(): { scheme: Scheme; style: Style } {
   return { scheme: scheme === 'night' ? 'night' : 'light', style: style === 'boring' ? 'boring' : 'fun' }
 }
 
+export type Prefs = ReturnType<typeof usePrefs>
 export function usePrefs() {
   const [prefs, setPrefs] = useState(load)
   useEffect(() => {
@@ -34,6 +35,7 @@ export function usePrefs() {
   return {
     ...prefs,
     toggleScheme: () => setPrefs((p) => ({ ...p, scheme: p.scheme === 'night' ? 'light' : 'night' })),
+    setScheme: (scheme: Scheme) => setPrefs((p) => ({ ...p, scheme })),
     setStyle: (style: Style) => setPrefs((p) => ({ ...p, style })),
   }
 }

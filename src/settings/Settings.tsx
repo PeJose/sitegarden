@@ -1,152 +1,110 @@
-import { useState } from 'react'
-import { edges } from '../mock/data'
-import { flyTo } from '../map/MapView'
-import { viewport } from '../map/viewport'
-import { live } from '../live/store'
-import { deploy, webhook } from '../live/demo'
-import type { Style } from '../prefs'
-import { WEB_SDK_VERSION } from '../ext/sdk'
+import { useLayoutEffect, useRef, type MouseEvent } from 'react'
 import { useLoad } from '../lib/load'
-import { ago } from '../lib/time'
-import { Activity } from './Activity'
-import { LoadFailed } from './LoadFailed'
-import { Notifications } from './Notifications'
-import { Updates } from './Updates'
-import { estateOf, plantEstate, removeLastEstate } from '../world'
+import { onPhone, useNarrow } from '../lib/usePhone'
+import { useEngine } from '../live/store'
+import type { Prefs } from '../prefs'
+import { chev } from '../ui/icons'
+import { Advanced } from './Advanced'
+import { General } from './General'
+import { Integrations } from './Integrations'
+import { Notifications, useNotifications } from './Notifications'
+import { CATEGORIES, closeSettings, isCold, openRoute, pathOf, takeSpot, up, type Category, type Route } from './route'
+import { Security, useTokens } from './Security'
+import { advancedLine, generalLine, integrationsLine, notificationsLine, placeOf, securityLine, type Got, type Line, type Problem } from './summary'
+import { useUpdates } from './Updates'
 
-interface Offer { id: string; offer: string; on: boolean; secrets: { name: string; state: 'set' | 'missing' | 'unreadable' }[] }
-interface Info { version: string; sdk: string; renderer: string; demo: boolean; config: { rev: number; at: number; source: string } | null; plugins: { id: string; version: string; status: 'loaded' | 'failed' }[]; offers: Offer[] }
-interface Tok { id: number; name: string; created: number; last_used: number | null }
-const pick = <T,>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)]
-const day = (t: number) => new Date(t).toLocaleDateString()
+export interface Offer { id: string; offer: string; on: boolean; secrets: { name: string; state: 'set' | 'missing' | 'unreadable' }[] }
+export interface Info {
+  version: string; sdk: string; renderer: string; demo: boolean; config: { rev: number; at: number; source: string } | null; plugins: { id: string; version: string; status: 'loaded' | 'failed' }[]; offers: Offer[]
+  // not from a server older than 1.11.0
+  readOnly?: boolean; signIn?: { mode: 'off' | 'password' | 'tailscale'; user: string | null; by: 'password' | 'tailscale' | 'server' | 'token' | null }; deploys?: { node: string; workflow: string; ref: string | null }[]
+}
+export type Load<T> = Got<T> & { load: () => Promise<void> }
+const TITLE: Record<Category, string> = { general: 'General', notifications: 'Notifications', integrations: 'Integrations', security: 'Security', advanced: 'Advanced' }
+const NONE: Problem[] = []
 
-const SECRET = { set: 'is set', missing: 'is not set', unreadable: 'has a file the app cannot read' }
-// A plugin that comes with the app. Its web part registers when the page loads, so the page loads again.
-function PluginSwitch({ id, offer, on, secrets }: Offer) {
-  const [busy, setBusy] = useState(false), [err, setErr] = useState('')
-  const turn = async (next: boolean) => {
-    setBusy(true); setErr('')
-    const r = await fetch(`/api/plugins/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: next }) }).catch(() => null)
-    if (r?.ok) return location.reload()
-    const { error, issues } = (await r?.json().catch(() => null)) as { error?: string; issues?: { line?: number }[] } ?? {}, line = issues?.[0]?.line
-    setBusy(false)
-    setErr(error?.includes('read-only') ? error : r?.status === 401 || r?.status === 403 ? 'Sign in to change this.' : error === 'stored config is invalid' ? `The config on the server has a mistake${line ? ` in line ${line}` : ''}, so it cannot be changed here. Correct it with sg pull and sg apply first.` : r?.status === 422 ? 'The config does not allow it: something in it still uses this plugin.' : 'That did not work. Try again in a while.')
-  }
+function Away() {
+  const link = useEngine((s) => s.link)
+  if (link === 'live') return null
   return (
-    <>
-      <label className="switch"><input type="checkbox" checked={on} disabled={busy} onChange={(e) => { const next = e.currentTarget.checked; e.currentTarget.checked = on; void turn(next) }} />{offer}</label>
-      {on && secrets.map((s) => <p key={s.name} className="muted note">{s.name} {SECRET[s.state]}</p>)}
-      {err && <p className="muted note" role="alert">{err}</p>}
-    </>
+    <div className="away" role="status">
+      {link === 'signedout' ? <><span>You are not signed in, so not everything is here.</span><button className="btn ghost" onClick={() => location.reload()}>Sign in</button></>
+        : 'The server cannot be reached. Look, theme and motion still work, the rest is what was known last.'}
+    </div>
   )
 }
 
-// A plain page over the map (which stays mounted underneath): what is running, API tokens, and the demo controls that used to be the map's `mock` tab.
-export function Settings({ onClose, style, setStyle }: { onClose: () => void; style: Style; setStyle: (s: Style) => void }) {
-  const { data: info, problem: infoProblem, load: loadInfo } = useLoad<Info>('/api/settings')
-  const { data: tokens, problem: tokensProblem, load: loadTokens } = useLoad<Tok[]>('/api/tokens')
-  const [name, setName] = useState('')
-  const [made, setMade] = useState<{ name: string; token: string } | null>(null) // the one time the value is shown
-  const [sure, setSure] = useState<number | null>(null) // inline "Revoke? yes / no"
-  const [copied, setCopied] = useState(false) // the app's toast sits under this page, so the button says it
-  const [err, setErr] = useState('')
-
-  const generate = async (e: Event) => {
-    e.preventDefault()
-    setErr('')
-    const r = await fetch('/api/tokens', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) })
-    if (!r.ok) { const { error } = (await r.json().catch(() => null)) as { error?: string } ?? {}; return setErr(r.status === 400 ? 'Name it with 1 to 64 characters.' : error?.includes('read-only') ? error : 'Could not generate a token.') }
-    setMade(await r.json()); setCopied(false); setName(''); void loadTokens()
+// A page over the map, which stays mounted underneath. Upright on a phone the list of categories and each category are pages of their own, else the list is a menu beside the category.
+// What the lines of the list need is loaded here, each part by itself, so they and the categories say the same.
+export function Settings({ route, prefs }: { route: Route; prefs: Prefs }) {
+  const info = useLoad<Info>('/api/settings'), updates = useUpdates(), push = useNotifications(), tokens = useTokens()
+  const problems = useEngine((s) => s.server?.problems) ?? NONE, current = useEngine((s) => s.link === 'live')
+  const narrow = useNarrow(), shown = route !== 'list' ? route : narrow ? null : 'general', list = narrow && !shown
+  const of = (c: Category) => problems.filter((p) => placeOf(p.id) === c)
+  const lines: Record<Category, Line> = {
+    general: generalLine(updates, info.data?.version),
+    notifications: notificationsLine(push, { blocked: push.why === 'blocked' ? 'blocked' : push.why && 'other', keys: !!push.data?.key, on: push.mine !== null, unsure: push.unsure, busy: push.busy, others: push.others.length }, onPhone() && matchMedia('(pointer: coarse)').matches ? 'phone' : 'device', of('notifications')),
+    integrations: integrationsLine(info, of('integrations')),
+    security: securityLine(tokens, info.data),
+    advanced: advancedLine(info, of('advanced'), current),
   }
-  const revoke = async (id: number) => { setSure(null); await fetch(`/api/tokens/${id}`, { method: 'DELETE' }); void loadTokens() }
-  const copy = () => navigator.clipboard.writeText(made!.token).then(() => setCopied(true), () => setErr('Could not copy; select the token and copy it by hand.'))
-  const fly = (id: string | null) => { const e = id && estateOf(id); if (e) flyTo(e.cx, e.cy, Math.min(viewport.get().zoom, 0.9)) }
 
+  const page = useRef<HTMLElement>(null), inner = useRef<HTMLDivElement>(null), was = useRef<Route | null>(null), top = useRef(0)
+  useLayoutEffect(() => {
+    const from = was.current, focus = (q: string) => { const e = inner.current?.querySelector<HTMLElement>(q); e?.focus({ preventScroll: true }); return e }
+    was.current = route
+    if (list && from) { // back on the list, where it was left
+      inner.current!.scrollTop = top.current
+      if (from !== 'list') focus(`[data-cat="${from}"]`)
+      return
+    }
+    page.current!.scrollTop = inner.current!.scrollTop = 0
+    const spot = takeSpot(), at = spot && focus(`[data-spot="${spot}"]`)
+    if (at) at.scrollIntoView({ block: 'start' })
+    else if (from || !isCold()) focus(list ? '.title' : '.panel .title')
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- turning the phone moves nothing
+  }, [route])
+
+  const go = (e: MouseEvent<HTMLAnchorElement>, c: Category) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return // a tab of its own
+    e.preventDefault()
+    openRoute(c, narrow)
+  }
+  const token = info.data?.signIn?.by === 'token'
   return (
-    <section className="sheet wide" aria-label="Settings">
-      <div className="inner">
-        <button className="x" onClick={onClose} aria-label="Close (Esc)">×</button>
-        <div className="mono-label accent">SETTINGS</div>
-        <h2>Settings</h2>
-
-        <div className="group">
-          <div className="mono-label">LOOK</div>
-          <div className="look">
-            <div className="funswitch" role="group" aria-label="Look">
-              {(['fun', 'boring'] as const).map((s) => <button key={s} aria-pressed={style === s} onClick={() => setStyle(s)}>{s === 'fun' ? 'Fun' : 'Boring'}</button>)}
-            </div>
-            <span className="muted">{style === 'fun' ? 'The garden map.' : 'A plain board with the same data.'}</span>
-          </div>
-        </div>
-
-        <div className="group">
-          <div className="mono-label">ABOUT</div>
-          {info ? (
-            <dl className="kv">
-              <dt>Version</dt><dd>{info.version}</dd>
-              <dt>Plugin API</dt><dd>{info.sdk}</dd>
-              <dt>Web SDK</dt><dd>{WEB_SDK_VERSION}</dd>
-              <dt>Renderer</dt><dd>{info.renderer}</dd>
-              <dt>Config</dt><dd>{info.config ? `rev ${info.config.rev} · ${ago(info.config.at)} · ${info.config.source}` : 'none yet'}</dd>
-              <dt>Demo mode</dt><dd>{info.demo ? 'on' : 'off'}</dd>
-            </dl>
-          ) : infoProblem ? <LoadFailed what="this section" again={loadInfo} /> : <p className="muted">Loading…</p>}
-        </div>
-
-        <Updates />
-
-        <Notifications />
-
-        <div className="group">
-          <div className="mono-label">PLUGINS</div>
-          {info?.plugins.map((p) => (
-            <div key={p.id} className="irow"><b>{p.id}</b><span className="muted">{p.version}</span><span className="grow" /><span className="muted">{p.status === 'loaded' ? 'loaded' : 'failed to load'}</span></div>
-          ))}
-          {info?.offers.map((o) => <PluginSwitch key={o.id} {...o} />)}
-        </div>
-
-        <div className="group">
-          <div className="mono-label">API TOKENS</div>
-          {tokensProblem === 'denied' ? <p className="muted">Sign in to manage tokens.</p> : (
-            <>
-              <form className="tokform" onSubmit={generate}>
-                <input value={name} onInput={(e) => setName(e.currentTarget.value)} placeholder="Token name, e.g. ci" aria-label="Token name" maxLength={64} />
-                <button className="btn primary" disabled={!name.trim()}>Generate</button>
-              </form>
-              {err && <p className="muted" role="alert">{err}</p>}
-              {made && (
-                <div className="once" role="status">
-                  <div className="muted">{made.name}: shown once. Store it now.</div>
-                  <code>{made.token}</code>
-                  <button className="btn ghost" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>
-                </div>
-              )}
-              {tokensProblem === 'failed' && <LoadFailed what="the list of tokens" again={loadTokens} />}
-              {tokens?.map((t) => (
-                <div key={t.id} className="irow">
-                  <b>{t.name}</b>
-                  <span className="muted">created {day(t.created)} · last used {t.last_used ? ago(t.last_used) : 'never'}</span>
-                  <span className="grow" />
-                  {sure === t.id
-                    ? <><span className="muted">Revoke?</span><button className="link" onClick={() => revoke(t.id)}>yes</button><button className="link" onClick={() => setSure(null)}>no</button></>
-                    : <button className="link" onClick={() => setSure(t.id)}>Revoke</button>}
-                </div>
+    <section className={`sheet wide settings${narrow ? '' : ' split'}`} aria-label="Settings" ref={page}>
+      <button key="x" className="x" onClick={closeSettings} aria-label={narrow && shown ? 'Close Settings' : 'Close (Esc)'}>×</button>
+      {narrow && shown && <button key="back" className="up" onClick={() => up(true)}>{chev(true)}Settings</button>}
+      <div key="inner" className="inner" ref={inner} onScroll={(e) => { if (list) top.current = e.currentTarget.scrollTop }}>
+        {(list || !narrow) && (
+          <nav key="nav" aria-label="Categories">
+            <h2 className="title" tabIndex={-1}>Settings</h2>
+            {list && <Away />}
+            <ul className="cats">
+              {CATEGORIES.map((c) => (
+                <li key={c}>
+                  <a href={pathOf(c)} data-cat={c} aria-current={shown === c ? 'page' : undefined} onClick={(e) => go(e, c)}>
+                    <span className="cat"><b>{TITLE[c]}</b><span className="muted">{lines[c].text}</span></span>
+                    {lines[c].mark && <i className={`flag ${lines[c].mark}`} aria-hidden="true" />}
+                    {narrow && chev(false)}
+                  </a>
+                </li>
               ))}
-            </>
-          )}
-        </div>
-
-        <Activity />
-
-        <div className="group">
-          <div className="mono-label">DEV TOOLS</div>
-          <div className="tools">
-            {info?.demo && <button className="btn ghost" onClick={() => { const free = edges.filter((e) => e.type === 'deploy' && !live.getState().deploys.some((d) => d.edgeId === e.id)); if (free.length) deploy(pick(free).id) }}>deploy now</button>}
-            {info?.demo && <button className="btn ghost" onClick={() => { const w = edges.filter((e) => e.type === 'webhook'); if (w.length) webhook(pick(w).id) }}>webhook now</button>}
-            <button className="btn ghost" onClick={() => plantEstate().then(fly)}>plant an estate</button>
-            <button className="btn ghost" onClick={() => removeLastEstate()}>remove last estate</button>
+            </ul>
+          </nav>
+        )}
+        {shown && (
+          <div key={shown} className="panel">
+            <h2 className="title" tabIndex={-1}>{TITLE[shown]}</h2>
+            <Away />
+            {of(shown).map((p) => <p key={p.id} className="path-note">{p.text}</p>)}
+            {shown === 'general' ? <General prefs={prefs} info={info} updates={updates} />
+              : shown === 'notifications' ? <Notifications of={push} token={token} />
+              : shown === 'integrations' ? <Integrations info={info} />
+              : shown === 'security' ? <Security info={info} tokens={tokens} />
+              : <Advanced info={info} />}
           </div>
-        </div>
+        )}
       </div>
     </section>
   )

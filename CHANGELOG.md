@@ -3,6 +3,27 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.11.0] - 2026-12-25
+
+### Added
+- Settings has five categories: General, Notifications, Integrations, Security and Advanced. On a phone it opens as a list where each says how it is, such as "On for this phone", "1.12.0 is available" or "2 tokens". On a wider screen the list stays beside the category.
+- Each category has its own address, such as `/settings/security`. The back gesture, the back button and Esc go up one level: from the category to the list, then to the map.
+- "Reduce motion" in General: as the device asks, or always. It works at once and is kept in this browser, like the look and the theme.
+- The theme can also be set in Settings. The button on the map stays.
+- Security shows how you are signed in, as whom, and whether read-only mode is on. Integrations shows which repos have a deploy workflow and leads to them on the map. Advanced shows the server's checks, disk, memory and storage.
+- The command bar finds what is in Settings, for example "notifications", "tokens", "updates" or "reduce motion".
+- A problem shows in the category it belongs to. The Settings button gets a small mark when one waits for you, but not for an update.
+
+### Changed
+- "Dev tools" are only there in demo mode. So "remove last estate" is gone from a real map; take a project out of the config with `sg` instead. "Plant a project" stays in the menu.
+- What cannot be done in read-only mode is not offered in Settings, and the reason stands there.
+- Settings says what an API token is for, and what it cannot do.
+- Closing Settings goes back in the browser's history instead of adding to it, so the back gesture on the map does not open Settings again.
+
+### Fixed
+- Settings opens even when there is no map yet, or the server cannot draw one.
+- Esc while a "Revoke?" or "Remove?" is open answers no, instead of closing Settings, and the keyboard focus is no longer lost there.
+
 ## [1.10.0] - 2026-12-25
 
 ### Added

@@ -4,19 +4,21 @@ import { useEngine } from '../live/store'
 import { useLoad } from '../lib/load'
 import { ago, lasted, useNow } from '../lib/time'
 import { statusTime } from '../summary'
+import { LoadFailed } from '../settings/LoadFailed'
 import { Stale } from './Stale'
 import { COLOR } from './Dots'
 
 // How sitegarden itself is (`GET /api/server`); null: not known.
 interface Health { lag: number | null; disk: { free: number; total: number } | null; memory: { used: number; free: number; total: number } | null; archived: number | null; db: number; map: { n: number; bytes: number }; checks: number; undelivered: { devices: number; why: string | null } | null; update: string | null; backup: { version: string; at: number } | null }
 const MB = 1024 * 1024, size = (b: number) => b >= 1024 * MB ? `${(b / 1024 / MB).toFixed(b < 10 * 1024 * MB ? 1 : 0)} GB` : b >= 10 * MB ? `${Math.round(b / MB)} MB` : `${(b / MB).toFixed(1)} MB`
-// Read when the card opens and when a problem comes or goes; an older server says nothing.
-function Itself({ now }: { now: number }) {
-  const { data: d, load } = useLoad<Health>('/api/server'), problems = useEngine((s) => s.server?.problems), first = useRef(true)
+// Read when the card opens and when a problem comes or goes; an older server says nothing. page: in Settings, which tells about problems and updates by itself.
+export function Itself({ now, page }: { now: number; page?: boolean }) {
+  const { data: d, problem, load } = useLoad<Health>('/api/server'), problems = useEngine((s) => s.server?.problems), first = useRef(true)
   useEffect(() => { if (first.current) first.current = false; else void load() }, [problems, load])
   return (
     <>
-      {problems?.map((p) => <p key={p.id} className="path-note">{p.text}</p>)}
+      {!page && problems?.map((p) => <p key={p.id} className="path-note">{p.text}</p>)}
+      {page && !d && (problem ? <LoadFailed what="how the server is" again={load} /> : <p className="muted note">Loading…</p>)}
       {d && (
         <dl key="itself" className="kv">
           <dt>Checks</dt><dd>{d.checks}{d.lag === null ? '' : d.lag < 60_000 ? ', on time' : `, up to ${lasted(d.lag)} late`}</dd>
@@ -25,7 +27,7 @@ function Itself({ now }: { now: number }) {
           <dt>Stored</dt><dd>{size(d.db)} database, {size(d.map.bytes)} map</dd>
           <dt>Old rows</dt><dd>{d.archived ? `archived ${ago(d.archived, now)}` : 'not archived yet'}</dd>
           <dt>Backup</dt><dd>{d.backup ? `before the update to ${d.backup.version}, ${ago(d.backup.at, now)}` : 'none by the updater'}</dd>
-          {d.update && <><dt>Update</dt><dd>{d.update} is waiting, see Settings</dd></>}
+          {!page && d.update && <><dt>Update</dt><dd>{d.update} is waiting, see Settings</dd></>}
           {d.undelivered && <><dt>Notifications</dt><dd>{d.undelivered.devices === 1 ? 'one device' : `${d.undelivered.devices} devices`} did not get the last one{d.undelivered.why && ` (${d.undelivered.why})`}</dd></>}
         </dl>
       )}

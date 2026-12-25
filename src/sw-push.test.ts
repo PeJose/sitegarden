@@ -71,7 +71,7 @@ test('when the browser refuses the options, or cannot list notifications, a plai
 })
 
 test('a tap goes to the open app and selects the node, else opens it there', async () => {
-  const url = 'https://sg.example/', open = worker({ pages: [{ url: `${url}login` }, { url: `${url}settings` }, { url, focused: true }] })
+  const url = 'https://sg.example/', open = worker({ pages: [{ url: `${url}login` }, { url: `${url}settings/security` }, { url, focused: true }] })
   await open.tap('a')
   assert.deepEqual(open.log, ['close', 'message 2 {"type":"select","node":"a"}', 'focus 2'])
   for (const pages of [[], [{ url: `${url}login` }, { url: `${url}a/x.webp` }]]) {

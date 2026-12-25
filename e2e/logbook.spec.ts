@@ -249,6 +249,7 @@ test('from the command bar, in the plain view too, where a row chooses the node;
   await page.keyboard.press('Escape')
   await expect(list(page, 'Activity')).toHaveCount(0)
   await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('link', { name: /^Security/ }).click()
   await page.getByRole('button', { name: 'All of it is in Activity →' }).click()
   await expect(page).not.toHaveURL(/settings/)
   await expect(list(page, 'Activity').getByLabel('What')).toHaveValue('people')

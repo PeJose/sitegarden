@@ -8,8 +8,17 @@ const changed = () => {
   subs.forEach((f) => f())
 }
 
-// Less motion: nothing travels, flies or pulses; single fades stay. The system decides (shortcut: 1.11.0 adds a switch in Settings, which only has to be asked here and call `changed`).
-export const calm = () => !!query?.matches
+// Less motion: nothing travels, flies or pulses; single fades stay. The system decides, or the switch in Settings, which is kept in this browser.
+const KEY = 'sitegarden-motion'
+let always = (() => { try { return localStorage.getItem(KEY) === 'always' } catch { return false } })()
+export const deviceCalm = () => !!query?.matches
+export const alwaysCalm = () => always
+export const calm = () => always || deviceCalm()
+export function setAlwaysCalm(on: boolean) {
+  always = on
+  try { if (on) localStorage.setItem(KEY, 'always'); else localStorage.removeItem(KEY) } catch { /* private mode */ }
+  changed()
+}
 // Whether the map can be seen at all: not in a hidden tab, not with a page over it.
 export const watched = () => !document.hidden && !covered
 export const cover = (on: boolean) => { if (covered !== on) { covered = on; changed() } }

@@ -119,6 +119,7 @@ All actions: confirm, audit log, disabled in read-only mode.
 | End-to-end plugin prototype | One web plugin built into the web app, to de-risk the SDK | 0.5 | M1 | Grafana |
 | Theme plugins | Garden and plain as two theme plugins | (in M4) | M4 | |
 | Settings page | `/settings`, plain: versions, config revision, plugin list (failed ones without the reason), dev tools moved off the map, API tokens (generate once, hashed, revoke) | 1.5 | M1 | |
+| Settings in categories | General, Notifications, Integrations, Security, Advanced: a list with the state of each on a phone, a menu beside the category elsewhere, an address each | 1 | M3 (done in 1.11.0) | |
 | ★ Plugin gallery | Installed plugins, contributions, permissions, enable / disable | 2 | M7 | |
 | Plugin scaffolder | `create-sitegarden-plugin` templates: theme, pack, node type, source | 1 | M7 | |
 | Dev mode with hot reload | `sitegarden dev ./my-plugin` | 2 | M7 | |
@@ -167,7 +168,7 @@ All actions: confirm, audit log, disabled in read-only mode.
 | Feature | What | Days | When | Inspired by |
 |---|---|---|---|---|
 | Status = colour + shape + text | Colour-blind safe from day one | (in M1) | M1 | |
-| Reduced motion and calm mode | Static flows, fps caps, pause when tab hidden | 0.5 | M4 | |
+| Reduced motion and calm mode | Static flows, pause when tab hidden; by device or always (done in 1.8.0, the switch in 1.11.0). Fps caps with the garden's own animations | 0.5 | M4 | |
 | Keyboard navigation | Move between nodes, open panels, run actions | 1 | M3 (done in 1.9.0) | |
 | Self-monitoring | Scheduler lag, failed sources, storage size on the watchtower | 0.5 | M3 (done in 1.10.0) | |
 | Backups | SQLite snapshot download; Litestream recipe | 0.5 | M5 | |

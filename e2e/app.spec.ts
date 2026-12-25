@@ -47,7 +47,9 @@ test('Settings opens from the button beside Refresh with the version and plugins
   const s = page.getByRole('region', { name: 'Settings' })
   await expect(page).toHaveURL(/\/settings$/)
   await expect(s).toContainText(JSON.parse(readFileSync('package.json', 'utf8')).version)
+  await s.getByRole('link', { name: /^Integrations/ }).click()
   await expect(s.locator('.irow', { hasText: 'essentials' })).toContainText('loaded')
+  await s.getByRole('link', { name: /^Advanced/ }).click()
   await expect(s.getByRole('button', { name: 'deploy now' })).toBeVisible() // the fixture loads the mock plugin: demo mode
   await page.keyboard.press('Escape')
   await expect(s).toHaveCount(0)
@@ -313,10 +315,14 @@ test('Settings recovers from failed and hung requests, and offers to try again w
     return name === 'update' ? route.fulfill({ json: update }) : name === 'tokens' ? route.fulfill({ json: [{ id: 1, name: 'ci', created: 1000, last_used: null }] }) : route.continue()
   })
   await page.goto('/settings')
-  const settings = page.getByRole('region', { name: 'Settings' }), again = settings.getByRole('button', { name: 'Try again' })
+  const settings = page.getByRole('region', { name: 'Settings' }), again = settings.getByRole('button', { name: 'Try again' }), to = (name: string) => settings.getByRole('link', { name: new RegExp(`^${name}`) }).click()
   const all = async () => {
-    await expect(settings).toContainText('Demo mode')
+    await to('General')
     await expect(settings).toContainText('This is the newest version.')
+    await expect(again).toHaveCount(0)
+    await to('Advanced')
+    await expect(settings).toContainText('Demo mode')
+    await to('Security')
     await expect(settings.locator('.irow', { hasText: 'ci' })).toContainText('last used never')
     await expect(again).toHaveCount(0)
   }
@@ -325,11 +331,16 @@ test('Settings recovers from failed and hung requests, and offers to try again w
 
   mode = 'down'
   await page.reload()
-  await expect(again).toHaveCount(3)
+  await expect(again).toHaveCount(2)
   await expect(settings).toContainText('Could not load the list of tokens.')
-  await expect(settings).not.toContainText('Loading…')
+  await expect(settings.locator('.panel')).not.toContainText('Loading…')
+  await expect(settings.locator('.log')).toContainText(/Nothing yet\.|All of it is in Activity/) // what did load is there
   mode = 'up'
-  for (let left = 3; left > 0; left--) { await again.first().click(); await expect(again).toHaveCount(left - 1) }
+  await settings.getByLabel('Token name').fill('kept') // trying one part again leaves the others alone
+  for (let left = 2; left > 0; left--) { await again.first().click(); await expect(again).toHaveCount(left - 1) }
+  await expect(settings.getByLabel('Token name')).toHaveValue('kept')
+  await to('General')
+  await again.click()
   await all()
 })
 

@@ -98,7 +98,7 @@ self.addEventListener('notificationclick', (e) => {
   e.notification.close()
   const node = e.notification.data?.node
   e.waitUntil((async () => {
-    const pages = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).filter((c) => /^\/(settings)?$/.test(new URL(c.url).pathname)) // not the sign-in page or an image
+    const pages = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).filter((c) => /^\/(settings(\/.*)?)?$/.test(new URL(c.url).pathname)) // not the sign-in page or an image
     const page = pages.find((c) => c.focused) ?? pages.find((c) => c.visibilityState === 'visible') ?? pages[0]
     if (page) {
       if (node) page.postMessage({ type: 'select', node })

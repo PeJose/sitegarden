@@ -74,8 +74,12 @@ const guard = async (c: Context, next: Next) => canEditConfig(c) ? next() : c.js
 
 // Everything the settings page shows. Plugin failure reasons stay in the log: never `error` or `dir`.
 app.get('/api/settings', (c) => {
-  const rev = db.latestRev(), r = rev ? db.getRev(rev) : undefined
-  return c.json({ version: VERSION, sdk: SDK_VERSION, renderer: RENDERER, demo: demo(), config: r ? { rev: r.rev, at: r.at, source: r.source } : null, plugins: host.plugins().map((p) => ({ id: p.id, version: p.version, status: p.status })), offers: offered().map(({ id, offer, on, secrets }) => ({ id, offer, on, secrets })) }, 200, { 'Cache-Control': 'no-store' })
+  const rev = db.latestRev(), r = rev ? db.getRev(rev) : undefined, a = authConfig()
+  return c.json({
+    version: VERSION, sdk: SDK_VERSION, renderer: RENDERER, demo: demo(), config: r ? { rev: r.rev, at: r.at, source: r.source } : null, plugins: host.plugins().map((p) => ({ id: p.id, version: p.version, status: p.status })), offers: offered().map(({ id, offer, on, secrets }) => ({ id, offer, on, secrets })),
+    readOnly: mode.readOnly, signIn: { mode: a.enabled ? a.mode : 'off', user: a.enabled ? who(c).replace(/^token:/, '') : null, by: !a.enabled ? null : isToken(c) ? 'token' : who(c) === 'api' ? 'server' : who(c) === 'owner' ? 'password' : 'tailscale' }, // about whoever asks, nobody else
+    deploys: (graph.get()?.nodes ?? []).flatMap((n) => { const d = (n as { deploy?: { workflow: string; ref?: string } }).deploy; return d && !n.mock ? [{ node: n.id, workflow: d.workflow, ref: d.ref ?? null }] : [] }),
+  }, 200, { 'Cache-Control': 'no-store' })
 })
 
 // Generated API tokens: the value leaves the server once, in the POST response; only its SHA-256 is stored. A generated token cannot manage tokens.

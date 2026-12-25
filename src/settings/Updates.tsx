@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLoad } from '../lib/load'
-import { LoadFailed } from './LoadFailed'
+import { Group, NotYet } from './bits'
 
 type State = 'requested' | 'updating' | 'done' | 'rolledback' | 'nopull' | 'failed'
-interface UpdateInfo { enabled: boolean; current: string; latest: string | null; checkedAt: number | null; failed: boolean; available: boolean; auto: boolean; agent: boolean; readOnly?: boolean; last: { state: State; version: string } | null }
+export interface UpdateInfo { enabled: boolean; current: string; latest: string | null; checkedAt: number | null; failed: boolean; available: boolean; auto: boolean; agent: boolean; readOnly?: boolean; last: { state: State; version: string } | null }
 
 const POLL_MS = 3000, PAUSE_MS = 30_000 // the server asks no sooner either
 const PAST: Partial<Record<State, (version: string) => string>> = {
@@ -13,10 +13,10 @@ const PAST: Partial<Record<State, (version: string) => string>> = {
 }
 const send = (method: 'POST' | 'PUT', body: unknown, url = '/api/update') => fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 
-export function Updates() {
+// It belongs to the whole of Settings, not to its category: an update is followed wherever one looks meanwhile.
+export function useUpdates() {
   const { data: info, problem, load } = useLoad<UpdateInfo>('/api/update')
   const [error, setError] = useState('')
-  const [asked, setAsked] = useState(false) // "Try again" was pressed: from then on the section stays
   const [pressed, setPressed] = useState<'checking' | 'pause' | null>(null)
   const started = useRef<string | null>(null)
   useEffect(() => {
@@ -38,14 +38,6 @@ export function Updates() {
     return () => { stopped = true; clearTimeout(timer) }
   }, [busy, load])
 
-  if (!info && (problem || asked)) return (
-    <div className="group">
-      <div className="mono-label">UPDATES</div>
-      {problem ? <LoadFailed what="the update status" again={() => { setAsked(true); void load() }} /> : <p className="muted">Loading…</p>}
-    </div>
-  )
-  if (!info?.enabled) return null
-  const { current, latest, checkedAt, failed, available, last, agent } = info
   const act = async (method: 'POST' | 'PUT', body: unknown, url?: string) => {
     setError('')
     const res = await send(method, body, url).catch(() => null)
@@ -59,26 +51,32 @@ export function Updates() {
     await act('POST', {}, '/api/update/check')
     setPressed('pause')
   }
+  return { data: info, problem, load, error, pressed, busy, act, check }
+}
+
+export function Updates({ of: { data: info, problem, load, error, pressed, busy, act, check } }: { of: ReturnType<typeof useUpdates> }) {
+  if (!info) return <Group title="Updates" spot="updates"><NotYet problem={problem} what="the update status" to="see updates" again={load} /></Group>
+  if (!info.enabled) return <Group title="Updates" spot="updates"><p className="muted note">Looking for updates is turned off on the server (SITEGARDEN_UPDATES).</p></Group>
+  const { current, latest, checkedAt, failed, available, last, agent, readOnly } = info
   const message = busy
     ? `Updating to ${last!.version}. The map goes away for a minute or two, then this page reloads.`
     : available ? `Version ${latest} is available.` : failed || latest === null ? 'Could not check for a new version, or one is still being published.' : 'This is the newest version.'
   const past = !busy && last && last.version !== current && PAST[last.state]?.(last.version)
 
   return (
-    <div className="group">
-      <div className="mono-label">UPDATES</div>
+    <Group title="Updates" spot="updates">
       <div className="update">
         <p role="status">{message} {available && !busy && <a href={`https://github.com/PeJose/sitegarden/releases/tag/v${latest}`} target="_blank" rel="noreferrer">What is new ↗</a>}</p>
-        {available && agent && !busy && <button className="btn primary" onClick={() => act('POST', { version: latest })}>Update to {latest}</button>}
-        {!busy && <button className="btn ghost" aria-disabled={!!pressed} onClick={() => void check()}>{pressed === 'checking' ? 'Checking…' : 'Check for updates'}</button>}
+        {available && agent && !busy && !readOnly && <button key="update" className="btn primary" onClick={() => act('POST', { version: latest })}>Update to {latest}</button>}
+        {!busy && <button key="check" className="btn ghost" aria-disabled={!!pressed} onClick={() => void check()}>{pressed === 'checking' ? 'Checking…' : 'Check for updates'}</button>}
       </div>
       {!busy && checkedAt && <p className="muted note">Last checked {new Date(checkedAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}{pressed === 'pause' && '. You can check again in half a minute'}.</p>}
       {past && <p className="muted note">{past}</p>}
       {error && <p className="muted note" role="alert">{error}</p>}
       {agent || busy
-        ? <label className="switch"><input type="checkbox" checked={info.auto} onChange={(e) => act('PUT', { auto: e.currentTarget.checked })} />Update automatically, except to a new major version</label>
+        ? <label className="switch"><input type="checkbox" checked={info.auto} disabled={readOnly} onChange={(e) => act('PUT', { auto: e.currentTarget.checked })} />Update automatically, except to a new major version</label>
         : <p className="muted note">To update from here, install the updater once on the server, in the sitegarden folder: <code>sudo ./deploy/update.sh install</code></p>}
-      {info.readOnly && <p className="muted note">Read-only mode is on, so {info.auto && agent ? 'automatic updates are paused and ' : ''}nothing can be updated from here.</p>}
-    </div>
+      {readOnly && <p className="muted note">Read-only mode is on, so {info.auto && agent ? 'automatic updates are paused and ' : ''}nothing can be updated from here.</p>}
+    </Group>
   )
 }

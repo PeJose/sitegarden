@@ -273,9 +273,11 @@ for (const [width, height] of [[320, 568], [667, 375]]) test(`everything can be 
   await open(page, '/?still=1&select=fernhill-site')
   await details(page).evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
   await check()
-  await page.goto('/settings')
-  await expect(page.getByRole('region', { name: 'Settings' })).toContainText('Demo mode')
-  await check()
+  for (const [at, text] of [['', 'All well'], ['/general', 'What changed in it'], ['/notifications', 'Other devices'], ['/integrations', 'essentials'], ['/security', 'Who did what'], ['/advanced', 'Demo mode']]) {
+    await page.goto(`/settings${at}`)
+    await expect(page.getByRole('region', { name: 'Settings' })).toContainText(text)
+    await check()
+  }
 })
 
 const settled = (page: Page, name?: string) => details(page, name).evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
@@ -407,7 +409,7 @@ test('the keyboard focus stays with what is on top: details, menu, Settings', as
   await expect(page.getByRole('status').filter({ hasText: 'Try' })).toBeVisible() // not inside what is inert
   await page.keyboard.press('Escape')
 
-  await page.goto('/settings?still=1&select=fernhill-site')
+  await page.goto('/settings/advanced?still=1&select=fernhill-site')
   await expect(page.getByRole('region', { name: 'Settings' })).toContainText('Demo mode')
   await page.waitForTimeout(500)
   expect(await focus()).toBe('page')
@@ -417,8 +419,8 @@ test('the keyboard focus stays with what is on top: details, menu, Settings', as
 test('the close button of Settings covers no text wherever the page is scrolled', async ({ page }) => {
   for (const [width, height] of [[320, 568], [667, 375]]) {
     await page.setViewportSize({ width, height })
-    await page.goto('/settings')
-    await expect(page.getByRole('region', { name: 'Settings' })).toContainText('Demo mode')
+    await page.goto('/settings/advanced')
+    await expect(page.getByRole('region', { name: 'Settings' })).toContainText('Backup')
     const covered = await page.evaluate(() => {
       const inner = document.querySelector<HTMLElement>('.sheet.wide .inner')!, x = document.querySelector('.sheet.wide .x')!.getBoundingClientRect(), bad = new Set<string>()
       for (let top = 0; top <= inner.scrollHeight - inner.clientHeight; top += 10) {

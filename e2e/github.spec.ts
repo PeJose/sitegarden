@@ -18,7 +18,7 @@ test('an upgrade changes nothing until the plugin is turned on in Settings; then
   await expect(c.locator('.feed')).toHaveCount(0)
   expect(await github()).toEqual([])
 
-  await page.goto('/settings')
+  await page.goto('/settings/integrations')
   const box = page.getByRole('checkbox', { name: /GitHub/ })
   await expect(box).not.toBeChecked()
   await box.click()
@@ -94,14 +94,14 @@ test('GitHub down: the last data stays with its age; the card catches up when it
 
 test('Settings says when the config on the server is what stands in the way', async ({ page }) => {
   await page.route('**/api/plugins/github', (r) => r.fulfill({ status: 422, json: { error: 'stored config is invalid', issues: [{ line: 9, message: 'x' }] } }))
-  await page.goto('/settings')
+  await page.goto('/settings/integrations')
   await page.getByRole('checkbox', { name: /GitHub/ }).click()
   await expect(page.getByRole('alert')).toContainText('has a mistake in line 9')
   await expect(page.getByRole('checkbox', { name: /GitHub/ })).toBeChecked()
 })
 
 test('turned off again: no section, no status from it', async ({ page }) => {
-  await page.goto('/settings')
+  await page.goto('/settings/integrations')
   await page.getByRole('checkbox', { name: /GitHub/ }).click()
   await expect(page.getByRole('checkbox', { name: /GitHub/ })).not.toBeChecked()
   const { nodes } = await (await page.request.get('/api/status')).json()

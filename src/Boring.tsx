@@ -4,7 +4,8 @@ import { live, useEngine } from './live/store'
 import { deploy } from './live/demo'
 import type { MockNode, Status } from './mock/types'
 import type { SettingsPage } from './App'
-import { gear } from './ui/icons'
+import { Gear } from './ui/Gear'
+import { settingsRoute } from './settings/route'
 import { ago, useNow } from './lib/time'
 import { minutesSince, statusTime, wordOf } from './summary'
 import { nodeDetails } from './ui/Popover'
@@ -112,7 +113,7 @@ export function Boring({ page, setStyle, showKeys }: { page: SettingsPage; setSt
   const boxOf = (id: string) => document.querySelector<HTMLElement>(`[data-node="${CSS.escape(id)}"]`)
   const press = (e: KeyboardEvent) => {
     const s = shortcut(e), at = document.activeElement?.closest<HTMLElement>('[data-node]')?.dataset.node
-    if (!s || location.pathname === '/settings') return
+    if (!s || settingsRoute()) return
     if (s === 'palette') { e.preventDefault(); openPalette() }
     if (s === 'escape' && panel) return closePanel()
     if ((s !== 'left' && s !== 'right' && s !== 'up' && s !== 'down') || !(at || document.activeElement === document.body)) return
@@ -143,7 +144,7 @@ export function Boring({ page, setStyle, showKeys }: { page: SettingsPage; setSt
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
           Refresh all
         </button>
-        <button className="b-sq to-settings" aria-label="Settings" onClick={page.show}>{gear}</button>
+        <Gear className="b-sq" onClick={() => page.show()} />
       </header>
       <nav key="lists" className="b-lists" aria-label="Lists">{tabs.map((t) => <button key={t.id} className="b-btn" data-list={t.id} aria-expanded={panel === t.id} onClick={() => { cameFrom(); setPanel(panel === t.id ? null : t.id) }}>{t.title ?? t.id}</button>)}</nav>
       {!!st.server?.problems.length && <div key="server" className="b-warn" role="status"><b>sitegarden itself needs a look</b>{st.server.problems.map((p) => <span key={p.id}>{p.text}</span>)}</div>}
