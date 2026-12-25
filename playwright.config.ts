@@ -25,7 +25,7 @@ export default defineConfig({
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: { headless: true, serviceWorkers: 'block' },
   projects: [
-    { name: 'app', testMatch: ['app.spec.ts', 'touch.spec.ts', 'lanterns.spec.ts', 'focus.spec.ts', 'pwa.spec.ts', 'push.spec.ts'], use: { browserName: 'chromium', baseURL: `http://127.0.0.1:${port}` } },
+    { name: 'app', testMatch: ['app.spec.ts', 'settings.spec.ts', 'touch.spec.ts', 'lanterns.spec.ts', 'focus.spec.ts', 'pwa.spec.ts', 'fresh.spec.ts', 'push.spec.ts'], use: { browserName: 'chromium', baseURL: `http://127.0.0.1:${port}` } },
     { name: 'auth', testMatch: 'auth.spec.ts', use: { browserName: 'chromium', baseURL: `http://127.0.0.1:${authPort}` } },
     { name: 'github', testMatch: 'github.spec.ts', use: { browserName: 'chromium', baseURL: `http://127.0.0.1:${githubPort}` } },
     { name: 'deploy', testMatch: ['deploy.spec.ts', 'logbook.spec.ts'], use: { browserName: 'chromium', baseURL: `http://127.0.0.1:${deployPort}` } },

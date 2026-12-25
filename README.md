@@ -107,7 +107,7 @@ The map, popover, status strip, Inventory and Links show the server's statuses: 
 - When GitHub cannot be reached or the request limit is used up, the last data stays with its age; after a day the status is "No news from GitHub". A refused token, a repo that is not found and a missing permission are explained in the node details.
 - Without a token only public repos work, and GitHub allows 60 requests an hour from your server's address: one repo is looked at every 10 minutes, five about every half an hour. With a token it is every 2 minutes. "Check now" asks at once.
 
-**Turn it on.** For public repos open Settings (the gear beside Refresh) and switch on "GitHub status" under Plugins; that is all. For private repos, first give the server a token:
+**Turn it on.** For public repos open Settings (the gear beside Refresh), Integrations, and switch on "GitHub status"; that is all. For private repos, first give the server a token:
 
 1. On GitHub: your picture, Settings, Developer settings, Personal access tokens, Fine-grained tokens, "Generate new token". Choose the owner of the repos, an expiry date, "Only select repositories" with the repos on your map, and under Repository permissions **Read-only** for **Actions**, **Contents** and **Pull requests** (Metadata comes by itself). Nothing else. Copy the token.
 2. On the server, over SSH, in the sitegarden folder. Run these one at a time. The second one waits: paste the token and press Enter. It is not shown and does not end up in the shell history:
@@ -140,7 +140,7 @@ The map, popover, status strip, Inventory and Links show the server's statuses: 
    docker compose up -d --no-deps sitegarden   # restarts the app only, not Tailscale
    ```
 
-4. On the phone: Settings, Plugins, switch on "GitHub status". Below it stands "GITHUB_READ is set".
+4. On the phone: Settings, Integrations, switch on "GitHub status". Below it stands "GITHUB_READ is set".
 
 A new token goes into the same file (steps 2, then `docker compose restart sitegarden`). `GITHUB_READ` as a plain environment variable works too, but then `docker inspect` shows it. Instead of the switch you can add `./plugins/github` to `plugins:` in the config and run `sg apply`; the switch makes the same edit, so run `sg pull` afterwards if you keep the config in git.
 
@@ -151,7 +151,7 @@ The details of a repo node, and of the site its `deploy` path leads to, can star
 - **It starts once.** One deploy at a time per repo, workflow and branch, at least a minute apart and at most ten an hour. When GitHub's answer gets lost, the server sends nothing again: it looks whether the deploy started and says what it found, or that it does not know.
 - "Run failed jobs again" is offered only for the newest deploy, so an old version never lands on top of a newer one.
 - A running deploy is looked at every 15 seconds at first (every 3 minutes without the read token), also when it was started on GitHub.
-- **Who may:** people who are signed in, and `SITEGARDEN_API_TOKEN`. API tokens generated in Settings may not, and they cannot get there through the config either, see [below](#run-it-on-a-server). Choosing the workflow needs a signed-in person. With `auth` off, everyone who can open the map may.
+- **Who may:** people who are signed in, and `SITEGARDEN_API_TOKEN`. API tokens generated in Settings, Security may not, and they cannot get there through the config either, see [below](#run-it-on-a-server). Choosing the workflow needs a signed-in person. With `auth` off, everyone who can open the map may.
 
 **Turn it on.** First turn on [GitHub status](#github-status). Then:
 
@@ -194,7 +194,7 @@ The details of a repo node, and of the site its `deploy` path leads to, can star
    docker compose up -d --no-deps sitegarden   # restarts the app only, not Tailscale
    ```
 
-5. On the phone: tap the repo on the map, "Choose a workflow…", pick the one that deploys, "Use this one". It is started on the repo's default branch. The button "Deploy…" is there now, also on the site. Settings shows "GITHUB_DEPLOY is set".
+5. On the phone: tap the repo on the map, "Choose a workflow…", pick the one that deploys, "Use this one". It is started on the repo's default branch. The button "Deploy…" is there now, also on the site. Settings, Integrations shows "GITHUB_DEPLOY is set" and which repos have a workflow.
 
 "Change" next to the workflow's name picks another one or turns it off. The choice is an edit of the config like any other made in the app, so run `sg pull` afterwards if you keep the config in git. In the file it looks like this, and there you can name another branch:
 
@@ -215,7 +215,7 @@ edges:
 - Refused: deploys, re-runs and cancels, choosing a deploy workflow, updates of the app (automatic ones wait), changes to the config (`sg apply`, plugins, projects), and making or revoking API tokens.
 - Still works: looking at everything, "Check now", checking for updates, `sg plan` and `sg pull`, signing in and out, and notifications on your own device.
 
-Settings says when the mode is on and shows the last actions; the Activity list has all of them under "Who did what", refused ones included.
+Settings, Security says when the mode is on and shows the last actions; the Activity list has all of them under "Who did what", refused ones included.
 
 ### Secrets
 
@@ -258,7 +258,7 @@ Plugins never see a value. A plugin makes requests only through `ctx.http(url, i
 | `SG_RENDER_WORKERS` | CPU cores − 2 | parallel render workers |
 | `SITEGARDEN_VAPID_SUBJECT` | the project's URL | contact given to push services: an `https://` or `mailto:` address |
 | `SITEGARDEN_READ_ONLY` | unset | `1` refuses everything that changes something, see [Read-only mode](#read-only-mode) |
-| `SITEGARDEN_UPDATES` | on | `off` hides updates in Settings and never asks GitHub for new releases |
+| `SITEGARDEN_UPDATES` | on | `off`: Settings offers no updates, and the server never asks GitHub for new releases |
 
 ## Run it on a server
 
@@ -275,7 +275,7 @@ Add the map to the home screen: in Android Chrome, menu, "Add to Home screen", "
 
 ### Notifications
 
-Settings has a NOTIFICATIONS section that tells this device when something goes down and when it is back up. Turn it on once per device and press "Send a test". It needs HTTPS and a signed-in user; an iPhone needs iOS 16.4 and the app on the home screen first. The server needs outgoing HTTPS to the push service of the browser (Google, Apple, Mozilla or Microsoft).
+Settings, Notifications has a switch that tells this device when something goes down and when it is back up. Turn it on once per device and press "Send a test". It needs HTTPS and a signed-in user; an iPhone needs iOS 16.4 and the app on the home screen first. The server needs outgoing HTTPS to the push service of the browser (Google, Apple, Mozilla or Microsoft).
 
 - "Down" is sent when a check fails twice in a row; the second run comes 30 seconds after the first. `alert_after` counts before that. "Back up" is sent when no check of the node fails any more. Slow, paused and unknown are never sent, nor is a new node that never worked.
 - Five or more outages within five minutes are one notification. When the server itself is offline, messages are tried again for about 13 minutes; a restart in that time drops the ones still waiting, but not the "back up" of an outage that goes on.
@@ -305,13 +305,13 @@ The details also show the last backup, but only the ones the updater makes: site
 
 ### Updating
 
-**From Settings.** Install the updater once, in the sitegarden folder on the server (needs systemd):
+**From Settings, General.** Install the updater once, in the sitegarden folder on the server (needs systemd):
 
 ```sh
 sudo ./deploy/update.sh install     # uninstall removes it; logs: journalctl -u sitegarden-update-<folder name>
 ```
 
-Settings then offers new versions with an Update button and a switch for automatic updates (off by default, never to a new major version). The updater looks for a request every minute, downloads the image, stops the app for the time of a backup, and starts the new version. When that does not answer within two minutes, or cannot load the config that the version before it could, the previous version and its data come back. An automatic update that failed, for example because there is no room for the backup, is tried again after a day; the button tries at once. The last two backups stay in `/var/backups/<folder name>`. It updates the app image only: changes to `docker-compose.yml`, `deploy/` and the Tailscale image are still yours to pull.
+Settings, General then offers new versions with an Update button and a switch for automatic updates (off by default, never to a new major version). The updater looks for a request every minute, downloads the image, stops the app for the time of a backup, and starts the new version. When that does not answer within two minutes, or cannot load the config that the version before it could, the previous version and its data come back. An automatic update that failed, for example because there is no room for the backup, is tried again after a day; the button tries at once. The last two backups stay in `/var/backups/<folder name>`. It updates the app image only: changes to `docker-compose.yml`, `deploy/` and the Tailscale image are still yours to pull. An open page, also the installed app, loads the new version by itself the next time you come back to it, or offers a Reload button.
 
 The updater itself is `deploy/update.sh` in that folder. To get its newest version, run these one at a time. It is optional, updates work with the old one too. Do not use `git pull`: `sitegarden.yaml` is part of the repo, and yours may be edited.
 
@@ -345,7 +345,7 @@ auth:
 - `mode: tailscale` (default): a request without the header gets 401, a login not in `users` gets 403. The header is only trustworthy on loopback behind `tailscale serve`, so the server refuses to start in this mode on another address.
 - `mode: password`: a login page, a 30-day session cookie (HttpOnly, Secure, SameSite=Strict) and 5 tries per 15 minutes. Make the hash with `pnpm sg hash-password` and pass it as the secret `SITEGARDEN_PASSWORD_HASH` (or `SITEGARDEN_PASSWORD_HASH_FILE`). Setting it in tailscale mode also gives tagged devices, which have no Tailscale login, a way in.
 - API token, both modes: requests with `Authorization: Bearer <token>` matching the secret `SITEGARDEN_API_TOKEN` are let in. The CLI sends `SITEGARDEN_TOKEN`, so `SITEGARDEN_TOKEN=... pnpm sg apply --server https://sitegarden.<tailnet>.ts.net` works against a locked server.
-- Generated API tokens: Settings (the gear beside Refresh, or `/settings`) has an "API tokens" section. Name a token, copy it once (only its SHA-256 is stored), revoke it in one click. It is meant for `sg plan` and `sg apply`, from CI for example. It cannot create or revoke tokens, start deploys or updates, read the log of actions, or apply a config that changes `auth:`, `plugins:` or what a node deploys (`deploy:`, or the repo of a node with it): `sg plan` warns, `sg apply` is refused and says so. Make those changes in the app, or apply them with `SITEGARDEN_API_TOKEN`. The env token stays as the bootstrap and recovery token.
+- Generated API tokens: Settings (the gear beside Refresh), Security, or `/settings/security`, has "API tokens". Name a token, copy it once (only its SHA-256 is stored), revoke it in one click. It is meant for `sg plan` and `sg apply`, from CI for example. It cannot create or revoke tokens, start deploys or updates, read the log of actions, or apply a config that changes `auth:`, `plugins:` or what a node deploys (`deploy:`, or the repo of a node with it): `sg plan` warns, `sg apply` is refused and says so. Make those changes in the app, or apply them with `SITEGARDEN_API_TOKEN`. The env token stays as the bootstrap and recovery token.
 
 The server listens on `HOST` (default `127.0.0.1`) and refuses a non-loopback address while auth is off, unless `SITEGARDEN_INSECURE=1`. `GET /api/health` is open, for health checks.
 

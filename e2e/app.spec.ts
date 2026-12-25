@@ -47,7 +47,9 @@ test('Settings opens from the button beside Refresh with the version and plugins
   const s = page.getByRole('region', { name: 'Settings' })
   await expect(page).toHaveURL(/\/settings$/)
   await expect(s).toContainText(JSON.parse(readFileSync('package.json', 'utf8')).version)
+  await s.getByRole('link', { name: /^Integrations/ }).click()
   await expect(s.locator('.irow', { hasText: 'essentials' })).toContainText('loaded')
+  await s.getByRole('link', { name: /^Advanced/ }).click()
   await expect(s.getByRole('button', { name: 'deploy now' })).toBeVisible() // the fixture loads the mock plugin: demo mode
   await page.keyboard.press('Escape')
   await expect(s).toHaveCount(0)
@@ -237,7 +239,8 @@ test.describe('on a phone', () => {
 })
 
 test('Settings offers an update, asks for it, follows it, and tells about a rollback', async ({ page }) => {
-  const info = { enabled: true, current: '1.2.0', latest: '1.3.0', checkedAt: Date.now(), failed: false, available: true, auto: false, agent: false, last: null as { state: string; version: string } | null }
+  const own = (await (await page.request.get('/api/health')).json()).version as string
+  const info = { enabled: true, current: own, latest: '1.3.0', checkedAt: Date.now(), failed: false, available: true, auto: false, agent: false, last: null as { state: string; version: string } | null }
   const sent: [string, unknown][] = []
   await page.route('**/api/update', async (route) => {
     const request = route.request()
@@ -272,11 +275,35 @@ test('Settings offers an update, asks for it, follows it, and tells about a roll
   info.last = { state: 'rolledback', version: '1.3.0' }
   await expect(settings).toContainText('1.3.0 did not start, so the previous version and its data were brought back.', { timeout: 10_000 })
 
+  // The new version: its page names other files.
+  await page.route((u) => u.pathname === '/' || u.pathname.startsWith('/settings'), async (route) => { const r = await route.fetch(); await route.fulfill({ response: r, body: (await r.text()).replace('/assets/index-', '/assets/next-') }) })
+  await page.route('**/assets/next-*', async (route) => route.fulfill({ response: await route.fetch({ url: route.request().url().replace('/assets/next-', '/assets/index-') }) }))
+  await page.route('**/api/status', async (route) => { const r = await route.fetch(), s = await r.json(); s.server.version = info.current; await route.fulfill({ response: r, json: s }) })
   const reloaded = page.waitForEvent('load')
   await button.click()
   Object.assign(info, { current: '1.3.0', available: false, last: { state: 'done', version: '1.3.0' } })
   await reloaded
+  await expect(page.locator('script[src*="/assets/next-"]')).toHaveCount(1)
   await expect(settings).toContainText('This is the newest version.')
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test('a check that GitHub holds up is over for the person at once; what it finds shows up later', async ({ page }) => {
+  await page.clock.install()
+  const info = { enabled: true, current: '1.2.0', latest: '1.2.0', checkedAt: Date.now(), checking: false, failed: false, available: false, auto: false, agent: true, last: null }
+  let reads = 0
+  await page.route('**/api/update', (route) => { if (++reads === 4) Object.assign(info, { checking: false, latest: '1.3.0', available: true }); return route.fulfill({ json: info }) })
+  await page.route('**/api/update/check', (route) => { info.checking = true; return route.fulfill({ json: { ok: true, pending: true } }) })
+  await page.goto('/settings')
+  const settings = page.getByRole('region', { name: 'Settings' })
+  await settings.getByRole('button', { name: 'Check for updates' }).click()
+  await expect(settings).toContainText('Still checking…')
+  for (const n of [3, 4]) { await page.clock.fastForward(3100); await expect.poll(() => reads).toBeGreaterThanOrEqual(n) }
+  await expect(settings.getByRole('button', { name: 'Update to 1.3.0' })).toBeVisible()
+  info.checking = true
+  await page.clock.fastForward(31_000)
+  await settings.getByRole('button', { name: 'Check for updates' }).click()
+  await expect(settings).toContainText('Version 1.3.0 is available.')
 })
 
 test('Check for updates asks the server, shows what it found, and rests for 30 seconds', async ({ page }) => {
@@ -305,7 +332,7 @@ test('Check for updates asks the server, shows what it found, and rests for 30 s
 test('Settings recovers from failed and hung requests, and offers to try again when they keep failing', async ({ page }) => {
   let mode: 'once' | 'down' | 'up' = 'once'
   const calls: Record<string, number> = {}
-  const update = { enabled: true, current: '1.2.0', latest: '1.2.0', available: false, auto: false, agent: true, last: null }
+  const own = (await (await page.request.get('/api/health')).json()).version, update = { enabled: true, current: own, latest: own, available: false, auto: false, agent: true, last: null }
   await page.route(/\/api\/(settings|tokens|update)$/, async (route) => {
     const name = route.request().url().split('/').pop()!, n = (calls[name] = (calls[name] ?? 0) + 1)
     if (mode === 'down') return route.fulfill({ status: 502, body: 'bad gateway' })
@@ -313,10 +340,14 @@ test('Settings recovers from failed and hung requests, and offers to try again w
     return name === 'update' ? route.fulfill({ json: update }) : name === 'tokens' ? route.fulfill({ json: [{ id: 1, name: 'ci', created: 1000, last_used: null }] }) : route.continue()
   })
   await page.goto('/settings')
-  const settings = page.getByRole('region', { name: 'Settings' }), again = settings.getByRole('button', { name: 'Try again' })
+  const settings = page.getByRole('region', { name: 'Settings' }), again = settings.getByRole('button', { name: 'Try again' }), to = (name: string) => settings.getByRole('link', { name: new RegExp(`^${name}`) }).click()
   const all = async () => {
-    await expect(settings).toContainText('Demo mode')
+    await to('General')
     await expect(settings).toContainText('This is the newest version.')
+    await expect(again).toHaveCount(0)
+    await to('Advanced')
+    await expect(settings).toContainText('Demo mode')
+    await to('Security')
     await expect(settings.locator('.irow', { hasText: 'ci' })).toContainText('last used never')
     await expect(again).toHaveCount(0)
   }
@@ -325,11 +356,16 @@ test('Settings recovers from failed and hung requests, and offers to try again w
 
   mode = 'down'
   await page.reload()
-  await expect(again).toHaveCount(3)
+  await expect(again).toHaveCount(2)
   await expect(settings).toContainText('Could not load the list of tokens.')
-  await expect(settings).not.toContainText('Loading…')
+  await expect(settings.locator('.panel')).not.toContainText('Loading…')
+  await expect(settings.locator('.log')).toContainText(/Nothing yet\.|All of it is in Activity/) // what did load is there
   mode = 'up'
-  for (let left = 3; left > 0; left--) { await again.first().click(); await expect(again).toHaveCount(left - 1) }
+  await settings.getByLabel('Token name').fill('kept') // trying one part again leaves the others alone
+  for (let left = 2; left > 0; left--) { await again.first().click(); await expect(again).toHaveCount(left - 1) }
+  await expect(settings.getByLabel('Token name')).toHaveValue('kept')
+  await to('General')
+  await again.click()
   await all()
 })
 

@@ -348,6 +348,7 @@ test('/api/settings: versions, config revision, plugins with id, version and sta
     assert.equal(s, 200)
     assert.deepEqual([b.version, b.sdk, b.demo, b.config.rev], [pkg.version, SDK_VERSION, false, db.latestRev()])
     assert.deepEqual(Object.keys(b.config).sort(), ['at', 'rev', 'source'])
+    assert.deepEqual([b.readOnly, b.signIn], [false, { mode: 'off', user: null, by: null }])
     assert.deepEqual(b.plugins.find((p: any) => p.id === 'broken'), { id: 'broken', version: '0.0.0', status: 'failed' })
     assert.ok(b.plugins.every((p: any) => !('error' in p) && !('dir' in p)))
     assert.ok(!JSON.stringify(b).includes('secret-dir'))
@@ -397,6 +398,8 @@ test('with auth on: a generated token works on the API but gets 403 on token rou
     assert.equal((await app.request(`/api/tokens/${made.id}`, { method: 'DELETE', headers: gen })).status, 403)
     assert.equal((await mk({})).status, 401)
     assert.equal((await app.request('/api/settings')).status, 401)
+    const me = async (headers: Record<string, string>) => ((await (await app.request('/api/settings', { headers })).json()) as any).signIn
+    assert.deepEqual([await me(who), await me(gen), await me(env)], [{ mode: 'tailscale', user: 'owner@example.com', by: 'tailscale' }, { mode: 'tailscale', user: 'bot', by: 'token' }, { mode: 'tailscale', user: 'api', by: 'server' }])
     const mine = await (await mk(who)).json() as { id: number }
     assert.equal((await app.request('/api/tokens', { headers: who })).status, 200)
     assert.equal((await app.request(`/api/tokens/${mine.id}`, { method: 'DELETE', headers: who })).status, 204)

@@ -7,16 +7,17 @@ import { test } from 'node:test'
 import { openDb } from './core/db'
 import { createUpdates, newer } from './update'
 
-function setup({ tag = 'v1.3.0', current = '1.2.0', enabled = true, image = true } = {}) {
+function setup({ tag = 'v1.3.0', current = '1.2.0', enabled = true, image = true, patience = undefined as { page: number; button: number } | undefined } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-update-')), calls: string[] = []
-  const state = { tag, image, ok: true, now: Date.now() }
+  const state = { tag, image, ok: true, now: Date.now(), after: undefined as Promise<void> | undefined }
   const get = (async (url: string) => {
     if (url.includes('/token')) return Response.json({ token: 't' })
     if (url.includes('/manifests/')) return new Response(null, { status: state.image ? 200 : 404 })
     calls.push(url)
+    await state.after
     return new Response(null, state.ok ? { status: 302, headers: { location: `https://github.com/PeJose/sitegarden/releases/tag/${state.tag}` } } : { status: 500 })
   }) as unknown as typeof fetch
-  const updates = createUpdates({ db: openDb(':memory:', () => state.now), dir, current, enabled, now: () => state.now, get })
+  const updates = createUpdates({ db: openDb(':memory:', () => state.now), dir, current, enabled, now: () => state.now, get, patience })
   const put = (name: string, text = '') => { fs.mkdirSync(path.join(dir, 'update'), { recursive: true }); fs.writeFileSync(path.join(dir, 'update', name), text) }
   const asked = () => { try { return fs.readFileSync(path.join(dir, 'update/request'), 'utf8').trim() } catch { return null } }
   return { updates, put, asked, calls, state, dir }
@@ -43,6 +44,25 @@ test('the newest release is asked for once in 30 minutes; a failed check keeps t
   state.ok = true
   state.now += 11 * 60_000
   assert.equal((await updates.info()).failed, false)
+})
+
+test('GitHub that does not answer holds up nobody: what is known is told at once, the check goes on, once, and its answer is there later', async () => {
+  const { updates, calls, state, put, dir } = setup({ patience: { page: 10, button: 20 } })
+  let answer!: () => void
+  state.after = new Promise((r) => { answer = r })
+  assert.deepEqual(await updates.info().then((i) => [i.latest, i.checking, i.available, i.failed]), [null, true, false, false])
+  assert.deepEqual([await updates.check(), await updates.check(), calls.length], [false, false, 1])
+  put('agent')
+  assert.equal(await updates.ask('1.3.0'), 'no such update') // nothing is known yet
+  answer()
+  await new Promise((r) => setTimeout(r, 5))
+  assert.deepEqual(await updates.info().then((i) => [i.latest, i.checking, i.available]), ['1.3.0', false, true])
+  assert.equal(calls.length, 1)
+  state.now += 31 * 60_000
+  state.after = new Promise(() => {})
+  fs.utimesSync(path.join(dir, 'update/agent'), state.now / 1000, state.now / 1000)
+  assert.deepEqual(await updates.info().then((i) => [i.latest, i.checking]), ['1.3.0', true])
+  assert.equal(await updates.ask('1.3.0'), null) // what is known is enough to ask for it
 })
 
 test('a check by hand skips the wait, but asks once in 30 seconds, also after a failure and for several at once', async () => {
@@ -200,4 +220,20 @@ esac
     assert.match(r.stdout, /not enough disk space[^]*failed 1\.3\.0/)
     assert.deepEqual([/ stop | up -d/.test(did), /pull -q/.test(did)], [false, after])
   }
+})
+
+test('a request that the updater never picks up is taken back and said, and can be made again', async () => {
+  const { updates, put, asked, state, dir } = setup()
+  put('status', 'done 1.2.0')
+  fs.utimesSync(path.join(dir, 'update/status'), state.now / 1000 - 60, state.now / 1000 - 60)
+  put('request', '1.3.0')
+  assert.equal((await updates.info()).last?.state, 'requested')
+  assert.equal(updates.backup()?.version, '1.2.0') // the last backup is still there
+  state.now += 11 * 60_000
+  assert.deepEqual([(await updates.info()).last?.state, asked(), updates.backup()?.version], ['unheard', null, '1.2.0'])
+  put('agent')
+  fs.utimesSync(path.join(dir, 'update/agent'), state.now / 1000, state.now / 1000)
+  assert.equal(await updates.ask('1.3.0'), null)
+  fs.utimesSync(path.join(dir, 'update/request'), state.now / 1000, state.now / 1000)
+  assert.equal((await updates.info()).last?.state, 'requested')
 })

@@ -29,7 +29,7 @@ export function Deploys({ onClose, onPick }: { onClose: () => void; onPick: (id:
     return { rows: (order ?? []).flatMap((id) => by.get(id) ?? []), fresh: data?.rows.filter((r) => !known.has(r.id)).length ?? 0 }
   }, [data, order])
   const none = !data ? '' : data.rows.length ? '' : demo ? 'This map is a demo: its deploys are made up and are not kept. On your own map every deploy of your repos is listed here.'
-    : !data.checks.length ? 'No deploys are followed yet. Turn on the GitHub plugin in Settings, then open a repo on the map and choose its deploy workflow.'
+    : !data.checks.length ? 'No deploys are followed yet. Turn on the GitHub plugin in Settings, Integrations. Then open a repo on the map and choose its deploy workflow.'
       : !data.watched ? 'No deploys are followed yet. Open a repo on the map and choose its deploy workflow there.' : 'No deploy has been seen yet. The next one will be listed here.'
   return (
     <ListSheet title="Deploys" onClose={onClose} fresh={{ n: fresh, show: () => setShown(data!.rows.map((r) => r.id)) }}>

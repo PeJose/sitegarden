@@ -27,12 +27,12 @@ function worker(server: Record<string, Answer>, saved: Record<string, string> = 
   }
   const on: Record<string, Handler> = {}
   const self = { addEventListener: (t: string, f: Handler) => { on[t] = f }, skipWaiting() {}, clients: { claim: async () => {} } }
-  new Function('self', 'caches', 'fetch', 'location', 'setTimeout', source)(self, { open: async () => { if (net.broken) throw new Error('storage'); return cache } }, fetch, { origin: ORIGIN }, (f: () => void) => setTimeout(f, 20)) // the 2 s limit is 20 ms here
+  new Function('self', 'caches', 'fetch', 'location', 'setTimeout', source)(self, { open: async () => { if (net.broken) throw new Error('storage'); return cache } }, fetch, { origin: ORIGIN }, (f: () => void, ms: number) => setTimeout(f, ms / 100)) // the 2 s limit is 20 ms here
   // Runs one event to the end, everything it put in waitUntil included. `answer` settles first.
-  const fire = (type: string, request?: Record<string, unknown>) => {
+  const fire = (type: string, request?: Record<string, unknown>, more = {}) => {
     const waits: Promise<unknown>[] = []
     let answer: Promise<Response> | undefined
-    on[type]({ request, waitUntil: (p: Promise<unknown>) => waits.push(p), respondWith: (p: Promise<Response>) => { answer = p } })
+    on[type]({ request, ...more, waitUntil: (p: Promise<unknown>) => waits.push(p), respondWith: (p: Promise<Response>) => { answer = p } })
     const done = (async () => { await answer?.catch(() => {}); for (let i = 0; i < waits.length; i++) await waits[i] })()
     return { answer, done }
   }
@@ -174,4 +174,55 @@ test('broken storage: the network still answers, also when it is slower than the
   assert.equal(await (await w.get('/api/status'))!.text(), '{}')
   w.net.offline = true
   assert.equal((await w.open('/'))!.type, 'error')
+})
+
+test('the app asks for the page before it loads itself again: the answer comes when it is saved, from the network only', async () => {
+  const w = worker(app('1'))
+  await w.open('/')
+  Object.assign(w.server, app('2'))
+  assert.equal(await (await w.get('/', { cache: 'no-store' }))!.text(), page('2'))
+  assert.equal(await w.body('/'), page('2'))
+  assert.equal(await w.body('/assets/index-2.js'), 'js 2')
+  w.server['/'] = { body: '<form action=/login>' }
+  await w.get('/', { cache: 'no-store' })
+  assert.equal(await w.body('/'), page('2'))
+  w.net.offline = true
+  await assert.rejects(w.get('/', { cache: 'no-store' }))
+  assert.equal(await (await w.open('/settings'))!.text(), page('2'))
+})
+
+const late = (body: string) => ({ body, after: new Promise<void>((r) => setTimeout(r, 60)) }) // three times what the worker waits
+test('a slow page: opening and reloading show the saved one; the app’s own load gets it at once, but only when it is the one it wants', async () => {
+  const w = worker(app('1')), reload = { mode: 'navigate', cache: 'no-cache' }
+  await w.open('/')
+  Object.assign(w.server, app('2'), { '/': late(page('2')) })
+  assert.equal(await (await w.get('/', reload))!.text(), page('1'))
+  assert.equal(await w.body('/'), page('2')) // it came in later
+  const timed = async (has: string) => {
+    w.server['/'] = late(page('2'))
+    await w.fire('message', undefined, { data: { type: 'load', has }, ports: [] }).done
+    const at = performance.now(), { answer, done } = w.fire('fetch', { url: ORIGIN + '/', method: 'GET', ...reload })
+    assert.equal(await (await answer)!.text(), page('2'))
+    const ms = performance.now() - at
+    await done
+    return ms
+  }
+  assert.ok(await timed('/assets/index-2.js') < 15)
+  assert.ok(await timed('/assets/index-3.js') >= 15)
+})
+
+test('after a page that got no answer in time, the map and the statuses come from the copy without another wait, until something answers', async () => {
+  const w = worker({ ...app('1'), '/api/status': '{"n":1}' })
+  await w.open('/'); await w.get('/api/status')
+  let never!: () => void
+  const hang = { body: '{"n":2}', after: new Promise<void>((r) => { never = r }) }
+  w.server['/'] = { ...hang, body: page('1') }; w.server['/api/status'] = hang
+  const ask = async (p: string, o = {}) => { const at = performance.now(); const text = await (await w.fire('fetch', { url: ORIGIN + p, method: 'GET', mode: 'cors', ...o }).answer)!.text(); return [text, performance.now() - at < 15] }
+  assert.deepEqual(await ask('/api/status'), ['{"n":1}', false])
+  assert.deepEqual(await ask('/', { mode: 'navigate' }), [page('1'), false])
+  assert.deepEqual(await ask('/api/status'), ['{"n":1}', true])
+  never()
+  await new Promise((r) => setTimeout(r, 5))
+  w.server['/api/status'] = { body: '{"n":3}', after: new Promise<void>((r) => setTimeout(r, 8)) }
+  assert.equal((await ask('/api/status'))[0], '{"n":3}') // the line is back, so the server's word is waited for
 })

@@ -27,6 +27,7 @@ class Live {
   private asked = new Set<string>()
   private replayed = 0 // until then events may be old ones, sent again after a break: those are news, but nothing that happens now
   unsure = false // back after a long time away and not answered yet: what was on its way may long be over
+  away?: () => void // called with every change while the statuses are not current, whoever found out: src/world.ts sees to it that the server is asked again
   say?: (m: string) => void // the toast, set by the view (src/ui/useToast.ts)
 
   getState = () => this.state
@@ -157,6 +158,7 @@ class Live {
     const nodes = busy.size ? Object.fromEntries(Object.entries(this.server).map(([id, n]) => [id, busy.has(id) && !['down', 'degraded', 'working'].includes(n.status) ? { ...n, status: 'working' as const, since: busy.get(id)! } : n])) : this.server
     this.state = { ...this.state, ...patch, nodes, updatedAt: Date.now() }
     this.subs.forEach((s) => s())
+    if (this.state.link !== 'live') this.away?.()
   }
 }
 

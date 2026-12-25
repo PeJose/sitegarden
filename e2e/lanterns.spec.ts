@@ -162,6 +162,24 @@ test('Settings over the map and a hidden tab stop it; it goes on afterwards, and
   await empty(page)
 })
 
+test('“Reduce motion: Always” in Settings stops what travels at once, also after a reload, and “By device” lets it go again', async ({ page }) => {
+  await open(page, [flow(1000)])
+  await expect(lantern(page)).toHaveCount(1)
+  const pick = async (name: string, calm: boolean) => {
+    await page.getByRole('button', { name: 'Settings' }).click()
+    await page.getByRole('group', { name: 'Reduce motion' }).getByRole('button', { name }).click()
+    expect(await page.evaluate(() => document.documentElement.classList.contains('calm'))).toBe(calm)
+    await page.keyboard.press('Escape')
+    await expect(way(page)).toHaveCount(1)
+    await expect(lantern(page)).toHaveCount(calm ? 0 : 1)
+  }
+  await pick('Always', true)
+  await page.reload()
+  await expect(way(page)).toHaveCount(1)
+  await expect(lantern(page)).toHaveCount(0)
+  await pick('By device', false)
+})
+
 test('off the screen there is no lantern, and it is back with the map', async ({ page }) => {
   await open(page, [flow(1000)])
   const drag = async (dx: number) => { await page.mouse.move(640, 600); await page.mouse.down(); for (let i = 1; i <= 8; i++) await page.mouse.move(640 + dx * i / 8, 600); await page.waitForTimeout(120); await page.mouse.up() }

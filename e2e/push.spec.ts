@@ -16,7 +16,7 @@ const stub = (page: Page, answer: NotificationPermission) => page.addInitScript(
   PushManager.prototype.getSubscription = async () => sub() as unknown as PushSubscription
   PushManager.prototype.subscribe = async () => { localStorage.setItem('stub-endpoint', `https://push.invalid/${Math.random()}`); return sub() as unknown as PushSubscription }
 }, { answer, keys })
-const section = (page: Page) => page.locator('.group.push')
+const section = (page: Page) => page.locator('.push')
 const toggle = (page: Page) => section(page).getByRole('checkbox', { name: /Tell this device/ })
 
 test('notifications are turned on by a tap, tested, kept over a reload, removed from another device and turned off', async ({ page, request }) => {
@@ -24,7 +24,7 @@ test('notifications are turned on by a tap, tested, kept over a reload, removed 
   await page.route('**/api/push/*/test', (route) => route.fulfill({ json: { ok: true } }))
   const devices = async () => (await (await request.get('/api/push')).json()).devices as { id: number; label: string }[]
   await request.post('/api/push', { data: { endpoint: 'https://push.invalid/other', keys }, headers: { 'User-Agent': 'Mozilla/5.0 (iPhone) Safari/604.1' } })
-  await page.goto('/settings')
+  await page.goto('/settings/notifications')
   const s = section(page)
   await expect(toggle(page)).toBeEnabled()
   await expect(toggle(page)).not.toBeChecked()
@@ -58,7 +58,7 @@ test('notifications are turned on by a tap, tested, kept over a reload, removed 
 
 test('Settings says in plain words why notifications cannot be turned on', async ({ page, browser, baseURL }) => {
   await stub(page, 'denied')
-  await page.goto('/settings')
+  await page.goto('/settings/notifications')
   await toggle(page).click()
   await expect(section(page)).toContainText('blocked on this device. To allow them')
   await expect(toggle(page)).toHaveCount(0)
@@ -73,7 +73,7 @@ test('Settings says in plain words why notifications cannot be turned on', async
   ] as const) {
     const context = await browser.newContext({ userAgent, serviceWorkers: 'block', baseURL }), p = await context.newPage()
     await p.addInitScript((secure) => { delete (window as { PushManager?: unknown }).PushManager; if (!secure) Object.defineProperty(window, 'isSecureContext', { value: false }) }, secure)
-    await p.goto('/settings')
+    await p.goto('/settings/notifications')
     await expect(section(p)).toContainText(text)
     await context.close()
   }
@@ -81,7 +81,7 @@ test('Settings says in plain words why notifications cannot be turned on', async
 
 test('when the server cannot confirm this device, Settings says so and offers to try again', async ({ page, request }) => {
   await stub(page, 'granted')
-  await page.goto('/settings')
+  await page.goto('/settings/notifications')
   await toggle(page).click()
   await expect(toggle(page)).toBeChecked()
   let down = true
@@ -103,10 +103,11 @@ test('the section fits a phone 320 px wide with targets of 44 px', async ({ page
   await page.setViewportSize({ width: 320, height: 700 })
   await stub(page, 'granted')
   await page.route('**/api/push', (route) => route.fulfill({ json: route.request().method() === 'POST' ? { id: 1 } : { key: keys.p256dh, devices: [{ id: 1, label: 'Chrome on Android', created: 1, last_ok: null }, { id: 2, label: 'Samsung Internet on an unknown device', created: 1, last_ok: Date.now() }] } }))
-  await page.goto('/settings')
+  await page.goto('/settings/notifications')
   await toggle(page).click()
   const s = section(page)
   await expect(s.locator('.irow')).toHaveCount(1)
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/push-320.png` })
   await s.getByRole('button', { name: /^Remove/ }).click()
   for (const target of [s.locator('.switch'), s.getByRole('button', { name: 'Send a test' }), s.getByRole('button', { name: 'yes' }), s.getByRole('button', { name: 'no' })]) {
     const b = (await target.boundingBox())!
@@ -119,7 +120,7 @@ test('the section fits a phone 320 px wide with targets of 44 px', async ({ page
 
 test('the worker shows a push, recovery replaces down, and a tap selects the node in the open app', async ({ page, context, baseURL }) => {
   await context.grantPermissions(['notifications'], { origin: new URL(baseURL!).origin })
-  await page.goto('/settings')
+  await page.goto('/settings/notifications')
   const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker')
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => {}))
   const cdp = await page.context().newCDPSession(page), found = new Promise<string>((resolve) => { cdp.on('ServiceWorker.workerRegistrationUpdated', (e) => { if (e.registrations[0]) resolve(e.registrations[0].registrationId) }) })

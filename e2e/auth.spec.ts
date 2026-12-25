@@ -22,6 +22,8 @@ test('a generated token works as a bearer until it is revoked, and cannot manage
   await page.getByRole('button', { name: 'Sign in' }).click()
   await page.getByRole('button', { name: 'Settings' }).click()
   const s = page.getByRole('region', { name: 'Settings' })
+  await s.getByRole('link', { name: /^Security/ }).click()
+  await expect(s).toContainText('owner, signed in with the password')
   await s.getByLabel('Token name').fill('ci')
   await s.getByRole('button', { name: 'Generate' }).click()
   const token = (await s.locator('.once code').textContent())!

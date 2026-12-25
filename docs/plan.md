@@ -221,6 +221,9 @@ Why: the first real-phone test (Android Chrome over Tailscale, 2026-11-25) showe
 3. Flow layer: lantern, webhook pulse, check pings, watchtower (3 d). Done in 1.8.0 as small elements moved by the browser's own animations instead of a canvas; webhooks are only the demo's until M6; still to be seen with a real deploy and on a real phone
 4. Edge health, heartbeat breathing, focus mode, ⌘K palette, keyboard nav (2 d). Done in 1.9.0; the breath is one per check result instead of a loop, so that nothing is drawn at rest; failed webhooks join the red paths in M6; still to be seen with a real failed deploy and on a real phone
 5. Deploys + Activity lists, audit log, read-only mode, self-monitoring (1.5 d). Audit log with its latest entries in Settings, and read-only mode, done in 1.7.0; the lists and self-monitoring done in 1.10.0, with a text filter for every list. Left out: column picker and CSV export, as the lists have no columns on a phone and nobody has asked for a file yet; and anything that notices a dead server, which only something outside of it can (README). Still to be seen with real deploys and on the real 1 GB server
+6. Settings in categories, each with an address, and a switch for less motion (1 d, asked 2026-12-24). Done in 1.11.0. Still to be seen on the installed app of a real phone: the back gesture, the pull to refresh and a new version that loads by itself
+
+Done in 1.11.0, except for what is named above: failed webhooks and their flashes (M6), and the checks on the owner's server and phone with real GitHub tokens, a real deploy, a real failed one, and a screen reader.
 
 ### M3.5 — First real garden (~2.5 days, asked 2026-12-24)
 

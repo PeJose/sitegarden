@@ -74,8 +74,12 @@ const guard = async (c: Context, next: Next) => canEditConfig(c) ? next() : c.js
 
 // Everything the settings page shows. Plugin failure reasons stay in the log: never `error` or `dir`.
 app.get('/api/settings', (c) => {
-  const rev = db.latestRev(), r = rev ? db.getRev(rev) : undefined
-  return c.json({ version: VERSION, sdk: SDK_VERSION, renderer: RENDERER, demo: demo(), config: r ? { rev: r.rev, at: r.at, source: r.source } : null, plugins: host.plugins().map((p) => ({ id: p.id, version: p.version, status: p.status })), offers: offered().map(({ id, offer, on, secrets }) => ({ id, offer, on, secrets })) }, 200, { 'Cache-Control': 'no-store' })
+  const rev = db.latestRev(), r = rev ? db.getRev(rev) : undefined, a = authConfig()
+  return c.json({
+    version: VERSION, sdk: SDK_VERSION, renderer: RENDERER, demo: demo(), config: r ? { rev: r.rev, at: r.at, source: r.source } : null, plugins: host.plugins().map((p) => ({ id: p.id, version: p.version, status: p.status })), offers: offered().map(({ id, offer, on, secrets }) => ({ id, offer, on, secrets })),
+    readOnly: mode.readOnly, signIn: { mode: a.enabled ? a.mode : 'off', user: a.enabled ? who(c).replace(/^token:/, '') : null, by: !a.enabled ? null : isToken(c) ? 'token' : who(c) === 'api' ? 'server' : who(c) === 'owner' ? 'password' : 'tailscale' }, // about whoever asks, nobody else
+    deploys: (graph.get()?.nodes ?? []).flatMap((n) => { const d = (n as { deploy?: { workflow: string; ref?: string } }).deploy; return d && !n.mock ? [{ node: n.id, workflow: d.workflow, ref: d.ref ?? null }] : [] }),
+  }, 200, { 'Cache-Control': 'no-store' })
 })
 
 // Generated API tokens: the value leaves the server once, in the POST response; only its SHA-256 is stored. A generated token cannot manage tokens.
@@ -114,7 +118,7 @@ app.post('/api/update', async (c) => {
   log.info(`[update] asked by ${who(c)}`)
   return c.json({ ok: true }, 202)
 })
-app.post('/api/update/check', async (c) => { await updates.check(); return c.json({ ok: true }) })
+app.post('/api/update/check', async (c) => c.json(await updates.check() ? { ok: true } : { ok: true, pending: true }))
 app.put('/api/update', async (c) => {
   const b = (await c.req.json().catch(() => null)) as { auto?: unknown } | null
   if (typeof b?.auto !== 'boolean') return c.json({ error: 'auto must be true or false' }, 400)
@@ -142,7 +146,7 @@ app.post('/api/push/:id/test', jsonOnly, async (c) => {
   const d = push.devices(owner(c)).find((x) => x.id === Number(c.req.param('id')))
   if (!d) return c.json({ error: 'gone' }, 404)
   const outcome = await push.test(d)
-  return outcome === 'ok' ? c.json({ ok: true }) : c.json({ error: outcome ?? 'wait' }, outcome ? 502 : 429)
+  return outcome === 'slow' ? c.json({ ok: true, pending: true }, 202) : outcome === 'ok' ? c.json({ ok: true }) : c.json({ error: outcome ?? 'wait' }, outcome ? 502 : 429)
 })
 
 app.get('/schema.json', async (c) => c.json(await schemaJson(latestYaml())))

@@ -5,6 +5,7 @@ import type { HttpInit, HttpResponse } from './core/http'
 import { log } from './core/log'
 import { realTimers, type Timers } from './core/scheduler'
 import type { Secrets } from './core/secrets'
+import { soon } from './soon'
 import { encrypt, generateVapid, keysValid, loadVapid, MAX_TEXT, vapidHeader, type Vapid } from './core/webpush'
 
 export const PROJECT = 'https://github.com/PeJose/sitegarden'
@@ -65,8 +66,9 @@ interface Deps {
   subject?: string
   now?: () => number
   timers?: Timers
+  patience?: number // how long somebody waits for the outcome of a test
 }
-export function createPush({ db, secrets, request, allowed = () => true, subject, now = Date.now, timers = realTimers }: Deps) {
+export function createPush({ db, secrets, request, allowed = () => true, subject, now = Date.now, timers = realTimers, patience = 3000 }: Deps) {
   const kv = db.kv('_push') // not a possible plugin id
   const sub = subject && /^(https:\/\/|mailto:)\S+$/.test(subject) ? subject : PROJECT
   if (subject && sub !== subject) log.warn('[push] SITEGARDEN_VAPID_SUBJECT must start with https:// or mailto:, using the project address')
@@ -194,14 +196,16 @@ export function createPush({ db, secrets, request, allowed = () => true, subject
       db.removePushDevice(id)
       return true
     },
-    // Tried once, so the person who asked hears what happened. null: asked again too soon.
-    async test(d: PushDevice): Promise<Outcome | null> {
+    // Tried once, so the person who asked hears what happened. null: asked again too soon; 'slow': the push service has not answered yet, and may still.
+    async test(d: PushDevice): Promise<Outcome | 'slow' | null> {
       if (now() - (testedAt.get(d.id) ?? -Infinity) < TEST_EVERY) return null
       testedAt.set(d.id, now())
-      const r = await attempt(d, { title: 'Notifications work', body: 'This is how sitegarden tells you when something goes down.', tag: 'test', urgent: true, ttl: 60, at: stamp() })
-      if (r.outcome === 'ok') failing.delete(d.id)
-      if (r.why) log.warn(`[push] the test for ${name(d)} failed: ${r.why}`)
-      return r.outcome
+      const sent = attempt(d, { title: 'Notifications work', body: 'This is how sitegarden tells you when something goes down.', tag: 'test', urgent: true, ttl: 60, at: stamp() }).then((r) => {
+        if (r.outcome === 'ok') failing.delete(d.id)
+        if (r.why) log.warn(`[push] the test for ${name(d)} failed: ${r.why}`)
+        return r.outcome
+      })
+      return await soon(sent, patience) ? sent : 'slow'
     },
     // Returns at once; delivery runs on its own and nothing waits for it.
     send(m: Message) {

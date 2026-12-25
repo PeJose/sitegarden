@@ -6,14 +6,27 @@ import type { Item } from '../palette'
 import { isBad, wordOf } from '../summary'
 import { openList } from '../lists'
 import { wish } from '../select'
+import type { Category } from '../settings/route'
 
 // What the command bar can do besides checking: each view says how.
-export interface Go { node: (id: string) => void; estate: (id: string) => void; settings: () => void; look: { to: string; run: () => void }; theme?: { to: string; run: () => void }; keys?: () => void }
+export interface Go { node: (id: string) => void; estate: (id: string) => void; settings: (to?: Category, spot?: string) => void; look: { to: string; run: () => void }; theme?: { to: string; run: () => void }; keys?: () => void }
 
 const TYPE = { cms: 'studio', repo: 'repository repo', site: 'site', job: 'job', db: 'database db' } as const
 const STATE = { ok: 'healthy', working: 'deploying', degraded: 'slow', down: 'down', paused: 'paused', unknown: 'not checked yet' } as const
 
 const LIST: Record<string, string> = { 'tab:essentials:inventory': 'inventory nodes', 'tab:essentials:deploys': 'deployments runs releases', 'tab:essentials:activity': 'log history audit who did what happened events' }
+
+// The categories of Settings, and what in them is worth a name of its own.
+const SETTINGS: [title: string, sub: string, words: string, to: Category, spot?: string][] = [
+  ['General settings', 'Look, theme, motion, updates', 'options preferences about version', 'general'],
+  ['Reduce motion', 'Settings, General', 'animation animations calm still less moving', 'general', 'motion'],
+  ['Updates', 'Settings, General', 'update upgrade new version automatic', 'general', 'updates'],
+  ['Notifications', 'Settings', 'push alerts phone device test', 'notifications'],
+  ['Integrations', 'Settings: plugins, GitHub, deploys', 'plugin plugins github secrets workflow', 'integrations'],
+  ['Security', 'Settings: sign-in, tokens, who did what', 'login read-only audit', 'security'],
+  ['API tokens', 'Settings, Security', 'token key ci sg generate revoke', 'security', 'tokens'],
+  ['Advanced', 'Settings: versions, config, the server', 'server health storage disk memory config revision demo dev tools', 'advanced'],
+]
 
 // Everything that can be typed for, as things are now. `first`: what is offered before anything is typed.
 export function commands(go: Go, say: (m: string) => void): { items: Item[]; first: string[] } {
@@ -40,7 +53,8 @@ export function commands(go: Go, say: (m: string) => void): { items: Item[]; fir
       : { id: `deploy:${from}`, kind: 'do', title: `Deploy ${n.name}…`, sub: `${label(n.group)} · asks before anything starts`, words, off: st.readOnly ? 'The server is in read-only mode' : away, run: () => { wish(from, 'deploy'); go.node(from) } })
   }
   for (const t of registry.resolve('sidepanel', 'tabs', extConfig.extensions)) items.push({ id: `list:${t.id}`, kind: 'do', title: t.title ?? t.id, sub: 'Opens the list', words: `list show all ${LIST[t.id] ?? ''}`, run: () => openList(t.id) })
-  items.push({ id: 'do:settings', kind: 'do', title: 'Settings', sub: 'Plugins, notifications, updates', words: 'open options preferences tokens', run: go.settings })
+  items.push({ id: 'do:settings', kind: 'do', title: 'Settings', sub: 'All categories', words: 'open options preferences', run: () => go.settings() })
+  for (const [title, sub, words, to, spot] of SETTINGS) items.push({ id: `set:${spot ?? to}`, kind: 'do', title, sub, words: `${words} settings`, run: () => go.settings(to, spot) })
   if (go.theme) items.push({ id: 'do:theme', kind: 'do', title: `${go.theme.to} theme`, sub: 'Look of the map', words: 'dark light night day mode switch', run: go.theme.run })
   items.push({ id: 'do:look', kind: 'do', title: `${go.look.to} look`, sub: go.look.to === 'Fun' ? 'The garden' : 'The plain view', words: 'fun boring plain view garden map switch style', run: go.look.run })
   if (go.keys) items.push({ id: 'do:keys', kind: 'do', title: 'Keyboard shortcuts', sub: 'What the keys do', words: 'help keys', run: go.keys })

@@ -134,6 +134,7 @@ test('choosing the workflow: a signed-in person, from the list, as a new revisio
   const yaml = db.getRev(rev + 1)!.yaml
   assert.ok(yaml.includes('# the shop') && /id: bare.*deploy: \{ kind: workflow_dispatch, workflow: deploy\.yml, ref: main \}/.test(yaml))
   assert.equal((await call('GET', '/api/details/deploy?node=bare'))[0], 200)
+  assert.deepEqual((await call('GET', '/api/settings'))[1].deploys.find((d: any) => d.node === 'bare'), { node: 'bare', workflow: 'deploy.yml', ref: 'main' })
   assert.equal((await act('deploy-setup', { node: 'bare', choice: null }))[0], 200)
   assert.ok(!/id: bare.*deploy/.test(db.getRev(db.latestRev())!.yaml))
   assert.equal((await call('GET', '/api/details/deploy?node=bare'))[0], 404)

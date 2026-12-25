@@ -68,6 +68,6 @@ export async function turnOff(id: number) {
   const gone = await (await (await worker()).pushManager.getSubscription())?.unsubscribe() // even when the server did not hear of it: the push service will tell it
   return told || !!gone
 }
-export async function sendTest(id: number): Promise<'ok' | 'gone' | 'refused' | 'unreachable' | 'wait' | 'failed'> {
-  try { const r = await post(`/api/push/${id}/test`, {}); return r.ok ? 'ok' : (await r.json()).error ?? 'failed' } catch { return 'failed' }
+export async function sendTest(id: number): Promise<'ok' | 'slow' | 'gone' | 'refused' | 'unreachable' | 'wait' | 'failed'> {
+  try { const r = await post(`/api/push/${id}/test`, {}); return r.status === 202 ? 'slow' : r.ok ? 'ok' : (await r.json()).error ?? 'failed' } catch { return 'failed' }
 }

@@ -6,6 +6,7 @@ import { start } from './live/demo'
 import { configReady } from './ext/registry'
 import { backoff } from './lib/backoff'
 import { TOWER, towerAt } from './map/tower'
+import { hear } from './version'
 
 export interface TileIndex { size: number; x0: number; y0: number; cols: number; rows: number; names: Record<'light' | 'night', (string | null)[][]> } // names[theme][zoom level][row * cols + col]
 export type WorldData = World & { id: string; tiles: TileIndex; previews: Partial<Record<'light' | 'night', string>>; textures: Record<'light' | 'night', string[]> }
@@ -65,19 +66,20 @@ const again = backoff(() => {
   if (events?.readyState === EventSource.CLOSED || (!isOpen() && Date.now() - connectedAt > STUCK_MS)) connect()
   void sync()
 })
-async function sync() {
+// Whether the server answered. Nobody else calls live.resync.
+export async function sync(): Promise<boolean> {
   const was = live.getState().link
-  if (still && was === 'live') return
+  if (still && was === 'live') return true
   const ok = await live.resync()
   if (ok && isOpen() && !missed) again.reset()
   else again.later()
-  if (!ok) return
+  if (!ok) return false
   if (!world || missed) void loadRelease()
-  if (!world) return
-  if (was === 'live') return
+  if (!world || was === 'live') return true
   start()
   world = { ...world } // tiles that could not be loaded meanwhile are asked for again
   subs.forEach((f) => f())
+  return true
 }
 // After a break in the connection the statuses are read again, even when the browser repaired it by itself.
 const watch = () => { blip ??= setTimeout(() => { blip = undefined; if (live.getState().link === 'live') void sync() }, BLIP_MS) }
@@ -91,7 +93,7 @@ function connect() {
   es.addEventListener('check.same', (m) => live.same(JSON.parse((m as MessageEvent).data)))
   es.addEventListener('flow.pulse', (m) => live.pulse(JSON.parse((m as MessageEvent).data).edgeId))
   for (const t of ['node.status', 'check.result', 'flow.started', 'flow.finished', 'flow.health', 'server.health']) es.addEventListener(t, (m) => { const d = JSON.parse((m as MessageEvent).data); live.apply(t, d, d.unsaved ? null : +(m as MessageEvent).lastEventId) })
-  for (const t of ['config.applied', 'app.updated']) es.addEventListener(t, () => live.news(t))
+  for (const t of ['config.applied', 'app.updated']) es.addEventListener(t, (m) => { live.news(t); const version = JSON.parse((m as MessageEvent).data)?.version; if (version) hear(version) })
   es.onopen = () => {
     clearTimeout(blip); blip = undefined
     live.opened()
@@ -107,6 +109,7 @@ function connect() {
 const startOver = () => { again.reset(); connect(); void sync() }
 export async function loadWorld() {
   if (!events) {
+    live.away = again.later
     connect()
     addEventListener('online', startOver)
     addEventListener('offline', startOver) // the old stream can look open for long, and a last answer may still get through: a new one has to open

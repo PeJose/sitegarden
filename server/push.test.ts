@@ -50,11 +50,11 @@ function decrypt(m: Buffer, device: ECDH, auth: Buffer) {
   return Buffer.concat([d.update(data.subarray(0, -16)), d.final()]).subarray(0, -1).toString()
 }
 // The real guarded client; https://push.example is sent to the service above, which speaks plain HTTP.
-function setup(env: Record<string, string> = {}, o: { file?: string; allowed?: (u: string) => boolean; subject?: string } = {}) {
+function setup(env: Record<string, string> = {}, o: { file?: string; allowed?: (u: string) => boolean; subject?: string; patience?: number } = {}) {
   hits.length = answers.length = 0; peak = 0
   const c = clock(START), file = o.file ?? path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sg-push-')), 'sg.db'), db = openDb(file, c.now), secrets = createSecrets(env)
   const client = createHttp({ secrets, lookup: to('127.0.0.1'), isBlocked: () => false }).forPlugin(perms, 0)
-  const push = createPush({ db, secrets, allowed: o.allowed, subject: o.subject, now: c.now, timers: c.timers, request: (url, init) => client(url.replace('https://push.example', `http://push.example:${port}`), init) })
+  const push = createPush({ db, secrets, allowed: o.allowed, subject: o.subject, patience: o.patience, now: c.now, timers: c.timers, request: (url, init) => client(url.replace('https://push.example', `http://push.example:${port}`), init) })
   const add = (id: string, user: string | null = 'owner') => push.subscribe(user, 'Chrome on Android', { endpoint: `https://push.example/${id}`, keys: deviceKeys() }) as { id: number }
   // Lets real requests finish, then moves the clock.
   const settle = async (ms = 0) => { await c.advance(ms); for (let i = 0, n = -1; i < 200 && (open || n !== hits.length || i < 5); i++) { n = hits.length; await new Promise((r) => setTimeout(r, 4)); await c.advance(0) } }
@@ -394,4 +394,15 @@ test('device labels', () => {
     ua('Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0'),
     undefined,
   ].map(deviceLabel), ['Chrome on Android', 'Safari on iPhone', 'Firefox on Linux', 'Edge on Windows', 'Browser on an unknown device'])
+})
+
+test('a push service that is slow to answer does not hold up the person who asked for a test; the message still goes out', async () => {
+  const t = setup({}, { patience: 15 }), { id } = t.add('slow'), d = t.db.pushDevice(id)!
+  let answer!: () => void
+  answers.push({ status: 201, after: new Promise((r) => { answer = r }) })
+  assert.equal(await t.push.test(d), 'slow')
+  assert.equal(await t.push.test(d), null) // one is on its way
+  answer()
+  await t.settle()
+  assert.equal(hits.length, 1)
 })
