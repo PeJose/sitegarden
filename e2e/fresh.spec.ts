@@ -323,6 +323,43 @@ test.describe('with no worker', () => {
     await expect(settings(page).getByText(/The server cannot be reached/)).toHaveCount(0, { timeout: 30_000 })
     expect(await page.evaluate(() => sessionStorage.getItem('sitegarden-place'))).toBeNull()
   })
+
+  test('a Reload that was pressed goes on, whatever is touched while it is on its way', async ({ page, srv }) => {
+    await page.goto(`${srv.url}/settings/security`)
+    await page.keyboard.press('Shift')
+    srv.update()
+    await expect(line(page)).toBeVisible({ timeout: 30_000 })
+    const n = loads(page)
+    srv.slow.page = 3000
+    srv.asked.length = 0
+    await page.getByRole('button', { name: 'Reload' }).click({ noWaitAfter: true })
+    await expect.poll(() => srv.asked.includes('GET page')).toBe(true)
+    await page.waitForTimeout(700)
+    expect(n()).toBe(0) // the old page is still there
+    await page.mouse.wheel(0, 200)
+    await expect.poll(() => bundle(page), { timeout: 15_000 }).toBe('new')
+  })
+
+  for (const how of ['refused', 'unheard'] as const) test(`an update that never began (${how}) is not followed: a new version later is a line, not a surprise`, async ({ page, srv }) => {
+    const info = { enabled: true, current: VERSION, latest: NEXT, checkedAt: Date.now(), failed: false, available: true, auto: false, agent: true, last: null as { state: string; version: string } | null }
+    let pressed = false
+    await page.route('**/api/update', (route) => {
+      if (route.request().method() === 'POST') { pressed = true; if (how === 'unheard') info.last = { state: 'requested', version: NEXT } }
+      return pressed && how === 'refused' ? route.fulfill({ status: 503, body: 'away' }) : route.fulfill({ json: route.request().method() === 'POST' ? { ok: true } : info })
+    })
+    await page.goto(`${srv.url}/settings/general`)
+    const n = loads(page)
+    await page.getByRole('button', { name: `Update to ${NEXT}` }).click()
+    if (how === 'refused') await expect(settings(page).getByRole('alert').first()).toContainText('did not work')
+    else {
+      await expect(settings(page)).toContainText(`Updating to ${NEXT}`)
+      Object.assign(info, { current: NEXT, available: false, last: { state: 'unheard', version: '99.0.1' } }) // somebody else has put another version there meanwhile
+    }
+    srv.update()
+    await expect(line(page)).toBeVisible({ timeout: 30_000 })
+    await page.waitForTimeout(1000)
+    expect([n(), await bundle(page)]).toEqual([0, 'old'])
+  })
 })
 
 const PARTS = ['settings', 'update', 'push', 'tokens', 'audit'].map((p) => `GET /api/${p}`)

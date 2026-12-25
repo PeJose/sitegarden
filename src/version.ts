@@ -21,7 +21,8 @@ export function pageSays(html: string, mine: string): 'same' | string[] | null {
 // An update under way ends first, but one that nobody finishes does not keep the page for ever.
 export const waits = (state: string | undefined, since: number) => (state === 'requested' || state === 'updating') && since < UPDATING_MOST
 
-let server: string | null = null, ready: string | null = null, file = '', busy = false, on = false, leaving = false
+let server: string | null = null, ready: string | null = null, file = '', busy = false, on = false
+let leaving: false | 'itself' | 'asked' = false // on the way to the new page: by itself, or because somebody pressed Reload
 let followed = false, backAt = -Infinity, touchedAt = 0
 const subs = new Set<() => void>(), holds = new Set<object>()
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -48,7 +49,7 @@ export async function during<T>(work: Promise<T>): Promise<T> {
   try { return await work } finally { setTimeout(() => { holds.delete(me); consider() }, 500) } // what it said is on the screen by then
 }
 export const holding = () => holds.size > 0
-export const follow = () => { followed = true }
+export const follow = (yes = true) => { followed = yes }
 export const useNewVersion = () => useSyncExternalStore((f) => (subs.add(f), () => void subs.delete(f)), () => ready)
 // The worker is told, so it does not wait for the network with a page that it has already.
 const tellWorker = () => new Promise<void>((done) => {
@@ -58,7 +59,7 @@ const tellWorker = () => new Promise<void>((done) => {
   setTimeout(done, ACK_MS)
   to.postMessage({ type: 'load', has: file }, [port2])
 })
-export async function loadNew() { leaving = true; await tellWorker(); keepPlace(); location.reload() }
+export async function loadNew() { leaving = 'asked'; await tellWorker(); keepPlace(); location.reload() }
 
 const mayLoad = () => {
   const now = performance.now()
@@ -66,17 +67,17 @@ const mayLoad = () => {
 }
 async function consider() {
   if (leaving || !mayLoad()) return
-  leaving = true
+  leaving = 'itself'
   await tellWorker()
-  if (!leaving) return
+  if (leaving !== 'itself') return
   if (!mayLoad() || !note(ready!)) { leaving = false; return }
   keepPlace()
   location.reload()
 }
-// The old page stays until the new one arrives, which can take seconds. Whoever starts to do something in it keeps it, and has the line instead.
+// The old page stays until the new one arrives, which can take seconds. Whoever starts to do something in it keeps it, and has the line instead. A load that was asked for goes on.
 function touch() {
   touchedAt = performance.now()
-  if (!leaving) return
+  if (leaving !== 'itself') return
   leaving = false
   stop() // the load; what else it cuts off, such as the event stream, is asked for again (src/world.ts)
   forgetPlace()

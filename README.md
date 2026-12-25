@@ -295,10 +295,12 @@ Once a minute the server looks at itself. When something is wrong the watchtower
 | Checks stopped | none has begun for 10 minutes although some should have, or the config could not be loaded. This is the one you are notified of. A config without checks is fine |
 | A slow service | checks that ask one service in turn, such as GitHub, are 10 minutes behind; the others are not affected |
 | Disk | under 1 GB free (or 10 % of a small disk): an update may not fit. Under 200 MB (or 2 %): nearly full |
-| Memory | under 64 MB free for 5 minutes |
+| Memory | under 64 MB free for 5 minutes. Needs to know the server's memory, see below |
 | Database | old rows were not archived for 3 days |
 | GitHub | unreachable, token refused or request limit reached, for 10 minutes |
 | Plugins, notifications | a plugin did not load; the last notification to a device was not delivered; forgotten after a day without another failure |
+
+The server's memory is read from two mounts in `docker-compose.yml`, `/proc/meminfo` and `/sys/fs/cgroup`, because on a small rented server (LXC) Docker shows that of the whole physical machine. Without them, a total of more than 4 times the size of the data disk is not believed and only what sitegarden itself uses is shown, with no warning about little memory. That also happens on an ordinary server with much memory and a small data disk, such as 64 GB and 10 GB: add the two lines there as well.
 
 The details also show the last backup, but only the ones the updater makes: sitegarden knows nothing of backups you make yourself.
 

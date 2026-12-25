@@ -16,6 +16,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 - A small new estate could be planted inside a big one.
+- A Reload that was pressed did nothing when the page was touched or scrolled while the new version was on its way.
+- After an update that was refused or never began, a later new version could load by itself over what you were doing.
+- The memory of an ordinary server with much of it and a small data disk was never shown, also with the two mounts of the new `docker-compose.yml`. With them it is now.
 
 ### Upgrade notes
 - The update moves no estate and draws no part of the map again. Nothing changes in the database.

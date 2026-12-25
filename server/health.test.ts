@@ -146,6 +146,8 @@ test('memory: the server the app runs on, not the physical machine Docker shows 
   assert.deepEqual(memoryOf({ ...lxc, limit: 512 * MB }), { used: 90 * MB, total: 512 * MB, free: 422 * MB })
   assert.deepEqual(memoryOf({ ...lxc, limit: 2 ** 63 }), { used: 90 * MB, total: null, free: null }) // "no limit"
   assert.deepEqual(memoryOf({ ...lxc, total: GB, free: 300 * MB }), { used: 90 * MB, total: GB, free: 300 * MB }) // an ordinary server
+  const big = { ...lxc, total: 64 * GB, free: 50 * GB, disk: 10 * GB } // much memory, small data disk: only believed with the mounts, as README says
+  assert.deepEqual([memoryOf(big).total, memoryOf({ ...big, host: { total: 64 * GB, free: 50 * GB } }).total], [null, 64 * GB])
   assert.deepEqual(ids({ memory: memoryOf(lxc) }), [])
   assert.deepEqual(ids({ memory: memoryOf({ ...lxc, host: { total: GB, free: 40 * MB } }) }), ['memory'])
   // As read on such a server, where `free` said 817 MB were available.
@@ -157,5 +159,7 @@ test('memory: the server the app runs on, not the physical machine Docker shows 
   fs.writeFileSync(path.join(dir, 'memory.stat'), 'anon 208556032\nfile 507334656\nshmem 438272\ninactive_file 362971136\nactive_file 141987840\nslab_reclaimable 36804616\n')
   assert.deepEqual(await free(), [GB, 804])
   assert.deepEqual(await free({ ...seen, limit: 512 * MB }).then(([t]) => t), 512 * MB)
+  const same = async (meminfo: string) => (await machine('.', { ...at, meminfo }, { total: GB, free: 300 * MB, limit: 0 }, GB / 10)).memory
+  assert.deepEqual([(await same(at.meminfo)).total, (await same('/nowhere')).total], [GB, null], 'much memory and a small disk: the mount says that it is right')
   assert.deepEqual(await free({ total: GB, free: 300 * MB, limit: 0 }), [GB, 300]) // an ordinary server: what the system says is right
 })
