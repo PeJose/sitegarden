@@ -43,7 +43,7 @@ function PinNodeInner({ id, data: slot }: { id: string; data: { chip: Estate['ch
   return (
     <>
     <div className="pin" role="img" aria-label={`${def.name}: ${live || status === 'unknown' ? '' : 'last seen '}${status}`}>
-      <svg width="34" height="34" viewBox="-17 -17 34 34" overflow="visible" aria-hidden="true">
+      <svg className={shape} width="34" height="34" viewBox="-17 -17 34 34" overflow="visible" aria-hidden="true">
         {roughPin(id, status, shape, c, iconD).map((p, i) => <path key={i} d={p.d} fill={p.fill ?? 'none'} stroke={p.stroke} strokeWidth={p.strokeWidth} strokeLinecap="round" strokeLinejoin="round" />)}
         {icon.dot && shape !== 'diamond' && <circle cx="5" cy="4" r="1.9" fill={stroke} />}
       </svg>

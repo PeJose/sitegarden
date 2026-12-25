@@ -101,6 +101,7 @@ export function Boring({ page, setStyle, showKeys }: { page: SettingsPage; setSt
   useEffect(() => onAsk((id) => { leave(); setSel(id) }), [leave])
   const bd = board(), side = useRef<HTMLDivElement>(null), [toast, say] = useToast()
   const [stop, setStop] = useState(sel) // all nodes together are one stop of the Tab key
+  const tab = nodeById(stop) ? stop : nodes[0]?.id // the config may have lost it
   const show = (id: string) => { setSel(id); setStop(id); requestAnimationFrame(() => side.current?.querySelector('.b-side')?.scrollIntoView({ block: 'nearest' })) }
   const boxOf = (id: string) => document.querySelector<HTMLElement>(`[data-node="${CSS.escape(id)}"]`)
   const press = (e: KeyboardEvent) => {
@@ -108,7 +109,7 @@ export function Boring({ page, setStyle, showKeys }: { page: SettingsPage; setSt
     if (!s || location.pathname === '/settings') return
     if (s === 'palette') { e.preventDefault(); openPalette() }
     if ((s !== 'left' && s !== 'right' && s !== 'up' && s !== 'down') || !(at || document.activeElement === document.body)) return
-    const to = at ? next(at, s, Object.entries(bd.pos)) : stop
+    const to = at ? next(at, s, Object.entries(bd.pos)) : tab
     if (to) { e.preventDefault(); boxOf(to)?.focus() }
   }
   const pressRef = useRef(press)
@@ -138,7 +139,7 @@ export function Boring({ page, setStyle, showKeys }: { page: SettingsPage; setSt
         <button className="b-sq to-settings" aria-label="Settings" onClick={page.show}>{gear}</button>
       </header>
       {toast && <div key="toast" /* else it takes over the element after it, with the focus in there */ className="toast" role="status">{toast}</div>}
-      <div key="main" className="b-main" ref={side}>
+      <div className="b-main" ref={side}>
         <div className="b-board"><div className="b-stage" style={{ height: bd.height }}>
           <svg width="1000" height={bd.height} viewBox={`0 0 1000 ${bd.height}`} aria-hidden="true">
             {bd.boxes.map(({ g, ox, oy }) => <rect key={g.id} x={ox} y={oy} width={COL - 40} height={ROW - 24} rx="12" fill="#fff" stroke="#E5E7EB" />)}
@@ -150,7 +151,7 @@ export function Boring({ page, setStyle, showKeys }: { page: SettingsPage; setSt
           {nodes.map((n) => {
             const s = st.nodes[n.id]?.status ?? 'unknown'
             return (
-              <button key={n.id} data-node={n.id} tabIndex={n.id === stop ? 0 : -1} onFocus={() => setStop(n.id)} className={`b-node ${sel === n.id ? 'sel' : ''} ${s === 'down' ? 'down' : ''}`} style={{ left: bd.pos[n.id][0], top: bd.pos[n.id][1] }} onClick={() => setSel(n.id)}>
+              <button key={n.id} data-node={n.id} tabIndex={n.id === tab ? 0 : -1} onFocus={() => setStop(n.id)} className={`b-node ${sel === n.id ? 'sel' : ''} ${s === 'down' ? 'down' : ''}`} style={{ left: bd.pos[n.id][0], top: bd.pos[n.id][1] }} onClick={() => setSel(n.id)}>
                 <span style={{ fontSize: 14, fontWeight: 600 }}>{WORD[n.type]}</span>
                 <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: textColor(s) }}><Marker status={s} size={8} />{(st.nodes[n.id] && wordOf(st.words, st.nodes[n.id])) ?? LABEL[s]}</span>
               </button>

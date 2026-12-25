@@ -38,11 +38,11 @@ function View() {
   const current = useEngine((s) => s.link === 'live')
   const [keys, setKeys] = useState(false), keysNow = useRef(keys)
   keysNow.current = keys
-  useEffect(() => cover(page.open), [page.open])
+  useEffect(() => { cover(page.open); if (page.open) setKeys(false) }, [page.open])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const s = shortcut(e)
-      if (s === 'escape' && keysNow.current) { e.preventDefault(); return setKeys(false) }
+      if (s === 'escape' && keysNow.current) { e.preventDefault(); e.stopPropagation(); return setKeys(false) } // one press, one thing: not the command bar under it as well
       if (location.pathname === '/settings') return
       if (s === 'keys') { e.preventDefault(); setKeys((k) => !k) }
       if (s === 'palette') setKeys(false) // the view under it does the rest

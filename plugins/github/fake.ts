@@ -1,7 +1,7 @@
 // A small GitHub for tests: repos in memory, ETags, a request limit, and a log of what was asked. Used by the unit tests and by e2e.
 import type { HttpInit, HttpResponse } from '../../server/core/http'
 
-export interface FakeRepo { branch: string; private?: boolean; now?: string; runs: any[]; commits: any[]; pulls: any[]; workflows: any[]; files?: Record<string, string>; deny?: string[] }
+export interface FakeRepo { branch: string; private?: boolean; now?: string; runs: any[]; commits: any[]; pulls: any[]; workflows: any[]; attempts?: any[]; files?: Record<string, string>; deny?: string[] }
 export const DEPLOY_TOKEN = 'github_pat_11FAKE1deploy'
 export const TOKEN = 'github_pat_11FAKE0token'
 const sha = (n: number) => n.toString(16).padStart(2, '0').repeat(20)
@@ -60,6 +60,8 @@ export function fakeGithub(repos: Record<string, FakeRepo>, now: () => number = 
       }
       const part = rest === '' ? 'info' : /^\/(actions\/runs|actions\/workflows|commits|pulls)[?/]/.exec(rest)![1], one = /^\/actions\/runs\/(\d+)$/.exec(rest)?.[1], size = Number(u.searchParams.get('per_page'))
       if (r.deny?.includes(part)) { gh.left--; return reply(403, { message: 'Resource not accessible by personal access token' }) }
+      const [, of2, nth] = /^\/actions\/runs\/(\d+)\/attempts\/(\d+)$/.exec(rest) ?? []
+      if (of2) { gh.left--; const a = r.attempts?.find((x) => x.id === Number(of2) && (x.run_attempt ?? 1) === Number(nth)); return a ? reply(200, a) : reply(404, { message: 'Not Found' }) }
       const the = one && !gh.hide && r.runs.find((x) => x.id === Number(one))
       if (one && !the) { gh.left--; return reply(404, { message: 'Not Found' }) }
       const body = JSON.stringify(the ? the : part === 'info' ? { full_name: called, default_branch: r.branch } : part === 'commits' ? r.commits : part === 'pulls' ? r.pulls.slice(0, 10)

@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react'
 import type { Box } from '../gen/types'
 import { still, useEngine } from '../live/store'
+import { Broken } from './Edges'
+import { roadNames, useSettledZoom } from './viewport'
 import { calm } from '../motion'
 import { isBad } from '../summary'
 import type { WorldData } from '../world'
@@ -14,15 +16,19 @@ const hole = ([x0, y0, x1, y1]: Box, by: number) => {
 
 // Focus mode: one sheet of paper over everything but the estate of the chosen node. Paths never leave an estate, so its paths and what they lead to are in it.
 // It lies in the layer of the pins and is painted once: a pan or a pinch moves it with them. Pins that belong, and problems wherever they are, lie above it (`lit`).
+// A failed path elsewhere is a problem too: its dashes are drawn once more above the veil, but not over its name, and the pins at its ends are lit because they lie on it.
 export function Focus({ world, node }: { world: WorldData; node: string | null }) {
   const host = useRef<HTMLDivElement>(null)
   const estate = node ? world.estates.find((e) => e.pins[node]) : undefined
   const bad = useEngine((s) => (estate ? Object.keys(s.nodes).filter((id) => isBad(s.nodes[id].status)).join('\n') : ''))
+  const failed = useEngine((s) => s.failed), named = roadNames(useSettledZoom()) > 0, last = useRef(estate)
+  if (estate) last.current = estate // while the veil fades they stay
+  const red = last.current ? world.estates.filter((e) => e.id !== last.current!.id).flatMap((e) => e.roads).filter((r) => failed[r.id]) : [], ends = red.flatMap((r) => [r.from, r.to]).join('\n')
   useEffect(() => {
     if (!estate) return // what was above the veil stays there while it fades
-    const above = new Set([...Object.keys(estate.pins), ...bad.split('\n')])
+    const above = new Set([...Object.keys(estate.pins), ...bad.split('\n'), ...ends.split('\n')])
     host.current!.parentElement!.querySelectorAll<HTMLElement>('.pinbox').forEach((p) => p.classList.toggle('lit', above.has(p.dataset.pin!)))
-  }, [estate, bad])
+  }, [estate, bad, ends])
   useEffect(() => {
     if (!estate) return
     const { x, y, w, h } = world.bounds, el = document.createElement('div'), sheet = `M${x - REACH} ${y - REACH}h${w + 2 * REACH}v${h + 2 * REACH}h${-w - 2 * REACH}z`
@@ -36,5 +42,10 @@ export function Focus({ world, node }: { world: WorldData; node: string | null }
       el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, fill: 'forwards' }).onfinish = () => el.remove()
     }
   }, [estate, world.bounds])
-  return <div className="veils" ref={host} aria-hidden="true" />
+  return (
+    <>
+      <div className="veils" ref={host} aria-hidden="true" />
+      {red.map((r) => <Broken key={r.id} id={r.id} d={r.d} pts={r.pts} free={named ? r.labelBox : undefined} />)}
+    </>
+  )
 }

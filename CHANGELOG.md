@@ -6,8 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [1.9.0] - 2026-12-25
 
 ### Added
-- A path whose last deploy failed is dashed red until a later one gets through, wherever it was started and also after a restart. The details of both ends say when it failed. A cancelled deploy changes nothing.
-- Focus: choose a node and everything but its estate fades. Whatever is down or slow elsewhere stays as bright as before. Tap an empty spot, close the card, or press Esc once more to leave. On a phone a tap on a pin does not fade anything; the map does it when it takes you to a node from the command bar, a list or a notification.
+- A path whose last deploy failed is dashed red until a later one gets through, wherever it was started and also after a restart. The details of both ends say when it failed. A cancelled deploy changes nothing. While GitHub refuses to answer, or has been out of reach for a day, no path is red, because nobody knows.
+- Focus: choose a node and everything but its estate fades. Whatever is down or slow elsewhere, and a path whose last deploy failed, stays as bright as before. Tap an empty spot, close the card, or press Esc once more to leave. On a phone a tap on a pin does not fade anything; the map does it when it takes you to a node from the command bar, a list or a notification.
 - The command bar finds things while you type: nodes, estates, links and actions such as "check everything", Settings, the theme or a deploy, which only opens the question. Accents, word order and half words do not matter, and what you used last comes first. Ctrl+K, ⌘K or / opens it; on a phone it is in the menu as before. The plain view has it too.
 - The map by keyboard: arrows go from node to node, Enter opens the details, Esc closes one thing at a time, ? lists the keys. The map follows, and all pins together are one stop of the Tab key.
 - Plugin API 1.7: `ctx.flows.last`. Web SDK 1.3: `takes` and `useWish`. See `docs/plugins.md`.

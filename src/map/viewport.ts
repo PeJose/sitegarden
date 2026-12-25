@@ -183,6 +183,8 @@ export function bindPane(el: HTMLElement, store: ReturnType<typeof createViewpor
   return () => { el.removeEventListener('touchend', noClick); el.removeEventListener('pointerdown', down); el.removeEventListener('wheel', onWheel); clearTimeout(wheel); removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up) }
 }
 
+// How much of the names on the paths is seen: from about 9 px on.
+export const roadNames = (zoom: number) => Math.min(1, Math.max(0, (11.5 * zoom - 7) / 2))
 // Labels, pins and chips scale with the map while the zoom moves and are laid out once, for the exact zoom, after it has rested.
 export function useSettledZoom(): number {
   const [settled, setSettled] = useState(() => viewport.get().zoom)

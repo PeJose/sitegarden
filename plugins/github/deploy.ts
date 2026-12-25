@@ -19,6 +19,7 @@ interface Deploys {
   listed: number[] // those of them that GitHub's list holds; the others were asked about one by one
   at: number // the last answer
   tags: Partial<Record<string, string>>
+  past?: { run: number; attempt: number; state: DeployRun['state'] | null; at: number } // how the attempts before this cancelled one ended; null: nobody can say
   problem: { kind: string; text: string } | null
   ask: Ask | null
   mine: DeployDetails['mine']
@@ -26,6 +27,7 @@ interface Deploys {
   starts: number[]; until: number // starts of the last hour; when the next one may be
 }
 const blank = (): Deploys => ({ runs: [], listed: [], at: 0, tags: {}, problem: null, ask: null, mine: null, note: null, starts: [], until: 0 })
+const decided = (r: { state: DeployRun['state'] | null }) => r.state === 'passed' || r.state === 'failed'
 const WRITES = /^\/repos\/[\w.-]+\/[\w.-]+\/actions\/(workflows\/[\w.-]+\.ya?ml\/dispatches|runs\/\d+\/(rerun-failed-jobs|cancel))$/
 const no = (why: 'busy' | 'wait' | 'changed' | 'refused' | 'failed', say: string, target?: string): ActionResult => ({ ok: false, why, say, target })
 const secs = (ms: number) => ms < 90 * SECOND ? `${Math.max(1, Math.ceil(ms / SECOND))} s` : `${Math.ceil(ms / MIN)} min`
@@ -115,7 +117,20 @@ export function createDeploys(ctx: Pick<PluginContext, 'http' | 'secret' | 'stor
       d.listed = listed
       d.at = now()
       d.problem = null
+      await before(p, d)
     } catch (e) { d.problem = explain(e, p); delete d.tags.deploys; throw new Trouble('offline', d.problem.text) }
+  }
+  // The run that says how the last deploy went. One that goes again hides how it ended before.
+  const telling = (d: Deploys) => d.runs.find((r) => decided(r) || r.attempt > 1)
+  // Cancelled when it went again: what counts is the attempt before. Asked once.
+  async function before(p: Pin, d: Deploys) {
+    const r = telling(d)
+    if (!r || r.live || decided(r) || (d.past?.run === r.id && d.past.attempt === r.attempt)) return
+    let was: DeployRun | undefined
+    try {
+      for (let a = r.attempt - 1; a > 0 && a >= r.attempt - 3 && !(was && decided(was)); a--) await github.read({ tags: {} }, 'run', `/repos/${p.repo}/actions/runs/${r.id}/attempts/${a}`, (j) => { was = readDeploys([j], p)[0] })
+    } catch (e) { if (!(e instanceof Trouble && e.status === 404)) return } // another time
+    d.past = { run: r.id, attempt: r.attempt, state: was?.state ?? null, at: was ? was.at + (was.ms ?? 0) : 0 }
   }
   // Finds the run that came of a start. Rather none than a wrong one.
   function settle(d: Deploys) {
@@ -156,9 +171,9 @@ export function createDeploys(ctx: Pick<PluginContext, 'http' | 'secret' | 'stor
       const r = d.runs.find((x) => f === `${ours}${x.id}.${x.attempt}`)
       ctx.flows.finish(f, n.id, !r || r.live ? 'unknown' : r.state === 'passed' ? 'ok' : r.state === 'failed' ? 'failed' : 'cancelled', r && r.ms !== null ? r.at + r.ms : undefined)
     }
-    // How the last one went, also when it was over before anybody looked. A run that goes again hides how its first attempt ended: then what is known stands.
-    const done = d.runs.find((r) => r.state === 'passed' || r.state === 'failed' || r.attempt > 1)
-    if (!done || done.state === 'passed' || done.state === 'failed') ctx.flows.last({ kind: 'deploy', node: n.id, check: 'deploy', ok: done ? done.state === 'passed' : null, at: done ? done.at + (done.ms ?? 0) : 0 })
+    // How the last one went, also when it was over before anybody looked. While GitHub cannot say it any more no path is red, and it is again when GitHub answers.
+    const r = blind(d) ? undefined : telling(d), went = r && !decided(r) && d.past?.run === r.id && d.past.attempt === r.attempt ? d.past : r && { state: r.state, at: r.at + (r.ms ?? 0) }
+    if (!went || decided(went)) ctx.flows.last({ kind: 'deploy', node: n.id, check: 'deploy', ok: went ? went.state === 'passed' : null, at: went?.at ?? 0 })
   }
 
   // The only place that uses GITHUB_DEPLOY. Never sends anything twice; `lost`: whether it worked is not known.

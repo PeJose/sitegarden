@@ -51,7 +51,7 @@ export const focusPin = (id: string) => pinEl(id)?.focus({ preventScroll: true }
 // An arrow key: from the pin with the focus to the next one that way, or into the map, to the node whose card is open or the one nearest to the middle.
 export function walk(dir: Dir, open?: string) {
   const at = document.activeElement?.closest<HTMLElement>('[data-pin]')?.dataset.pin, left = heroInset(mapSize.w, mapSize.collapsed, mapSize.phone)
-  const to = at ? next(at, dir, places()) : open ?? closest(toWorld(viewport.current(), [left + (mapSize.w - left) / 2, mapSize.h / 2]), places())
+  const to = at ? next(at, dir, places()) : open && places().some(([id]) => id === open) ? open : closest(toWorld(viewport.current(), [left + (mapSize.w - left) / 2, mapSize.h / 2]), places())
   if (to) focusPin(to)
 }
 // All pins together are one stop of the Tab key: the last one that had the focus. The map brings a pin into view when the keyboard gets to it.
@@ -98,6 +98,8 @@ export function MapView({ world, scheme, size, collapsed, phone, focus, onSelect
   useState(() => { scene.moved = false; viewport.set(initialViewport(size.w, size.h, world, collapsed, phone)) }) // framed before the first render, so no tile is mounted for another view
   const zoom = useSettledZoom()
   const pane = useRef<HTMLDivElement>(null), vp = useRef<HTMLDivElement>(null)
+  // The focus moves the stop in the DOM only, so a pin can be the new one without any change that a render would see.
+  useLayoutEffect(() => { vp.current!.querySelectorAll<HTMLElement>('[data-pin]').forEach((p) => p.setAttribute('tabindex', p.dataset.pin === stop ? '0' : '-1')) }, [pins])
   const select = useRef(onSelect)
   useEffect(() => { select.current = onSelect })
   useLayoutEffect(() => { viewport.size = size }, [size])

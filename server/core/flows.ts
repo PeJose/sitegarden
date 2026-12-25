@@ -7,7 +7,7 @@ export interface Flow { id: string; kind: 'deploy'; node: string; to: string | n
 type Kept = Flow & { of: string; check: string }
 // Something that happens in a moment, such as a webhook: one flash along the edges of that type which leave `node` (only the one to `to`, when it is given).
 export interface Pulse { kind: 'webhook'; node: string; to?: string }
-// How the last finished thing of a kind went from a node. ok: null when that is not known.
+// How the last finished thing of a kind went from a node. ok: null when nobody can say any more, which takes back a failure.
 export interface Outcome { kind: 'deploy'; node: string; check: string; ok: boolean | null; at: number }
 type Fail = Omit<Outcome, 'ok'>
 const PULSE_MS = 1000 // an edge flashes at most this often, however many arrive

@@ -83,12 +83,24 @@ test('a failed deploy ends in red where it is, a cancelled one without a colour'
 test('a page opened or loaded again in the middle of a deploy shows the lantern where it is by then', async ({ page }) => {
   await open(page, [flow(1000)])
   await expect(lantern(page)).toHaveCount(1)
+  await page.addInitScript(() => { // the first frame with the lantern comes late, as on a busy phone: that must not hold the lantern back
+    new MutationObserver((_l, o) => {
+      if (!document.querySelector('.stage .lantern')) return
+      o.disconnect()
+      for (const t = performance.now(); performance.now() - t < 500;);
+    }).observe(document, { childList: true, subtree: true })
+  })
   await page.reload()
   await drawn(page)
   await expect(lantern(page)).toHaveCount(1)
-  // one round takes `duration`; its clock follows from the start of the deploy and not from when the page was opened
-  const off = await page.evaluate((t0) => { const a = document.querySelector('.stage .lantern')!.getAnimations()[0], ms = Number(a.effect!.getTiming().duration), d = Math.abs(Number(a.currentTime) % ms - (Date.now() - t0) % ms); return Math.min(d, ms - d) }, (await page.evaluate(async () => (await (await fetch('/api/status')).json()).flows[0].t0)) as number)
-  expect(off).toBeLessThan(150)
+  // One round takes `duration`, and it began when the deploy did. Its start, not where it is now: that is as old as the last frame.
+  const off = await page.evaluate(async () => {
+    const { t0 } = (await (await fetch('/api/status')).json()).flows[0], a = document.querySelector('.stage .lantern')!.getAnimations()[0], ms = Number(a.effect!.getTiming().duration)
+    await a.ready
+    const d = (((performance.now() - Number(a.startTime) - (Date.now() - t0)) % ms) + ms) % ms
+    return Math.min(d, ms - d)
+  })
+  expect(off).toBeLessThan(50)
 })
 
 test('an end the page did not hear: the lantern goes when the server answers, and one that began meanwhile is there', async ({ page }) => {

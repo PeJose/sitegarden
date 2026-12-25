@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { parse, stringify } from 'yaml'
 
 // The event stream is the test's own here (`emit`), and every node is healthy until a test says otherwise.
 const EDGE = 'fernhill-repo>fernhill-site'
@@ -52,6 +53,29 @@ test.beforeAll(async ({ browser }) => {
   await page.close()
 })
 
+// Takes an estate out of the config on the server while `f` runs.
+async function without(page: Page, group: string, f: () => Promise<void>) {
+  const apply = async (next: string) => {
+    const { rev } = await (await page.request.get('/api/state')).json(), { planId } = await (await page.request.post('/api/plan', { data: { yaml: next, baseRev: rev } })).json()
+    expect((await page.request.post('/api/apply', { data: { yaml: next, baseRev: rev, planId, render: 'server' } })).status()).toBe(200)
+  }
+  const { yaml } = await (await page.request.get('/api/state')).json(), doc = parse(yaml)
+  const kept = (id: string) => doc.nodes.find((n: { id: string }) => n.id === id).group !== group
+  doc.edges = doc.edges.filter((e: { from: string; to: string }) => kept(e.from) && kept(e.to))
+  doc.nodes = doc.nodes.filter((n: { id: string }) => kept(n.id))
+  doc.groups = doc.groups.filter((g: { id: string }) => g.id !== group)
+  await apply(stringify(doc))
+  const there = async (is: boolean) => expect.poll(async () => group in (await (await page.request.get('/api/release')).json()).estates, { timeout: 30_000 }).toBe(is)
+  try {
+    await there(false)
+    await emit(page, 'release', {}) // once: a map that comes before would render the pins again and hide what this looks for
+    await f()
+  } finally {
+    await apply(yaml)
+    await there(true)
+  }
+}
+
 test.describe('desktop', () => {
   test.use({ viewport: { width: 1440, height: 900 } })
 
@@ -95,6 +119,66 @@ test.describe('desktop', () => {
     await expect(details(page)).toHaveCount(0)
   })
 
+  test('a failed path elsewhere stays as bright as before: above the veil, under the pins at its ends, beside its name', async ({ page }) => {
+    await open(page, '/', { failed: [{ edgeId: EDGE, at: Date.now() }] })
+    await click(page, 'copperleaf-site')
+    await expect(veil(page)).toHaveCount(1)
+    const copy = page.locator(`.viewport .broken[data-edge="${EDGE}"]`)
+    await expect(copy).toHaveCount(1)
+    expect(await copy.evaluate((el) => {
+      const s = getComputedStyle(el), veils = document.querySelector('.veils')!
+      return [s.pointerEvents, Number(s.zIndex) >= Number(getComputedStyle(veils).zIndex) && !!(veils.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)]
+    })).toEqual(['none', true])
+    const gap = () => copy.locator('svg').evaluate((el) => getComputedStyle(el).clipPath !== 'none'), names = () => page.locator('.road-labels').evaluate((el) => Number(getComputedStyle(el).opacity) > 0)
+    for (const button of ['Zoom in', 'Zoom out']) {
+      if (button === 'Zoom out') await page.setViewportSize({ width: 1000, height: 420 }) // far enough out only in a low window
+      for (let i = 0; i < 5; i++) await page.getByRole('button', { name: button }).click()
+      await expect.poll(names).toBe(button === 'Zoom in')
+      await expect.poll(gap).toBe(button === 'Zoom in') // only where there is a name to keep clear
+    }
+    expect([await above(page, 'fernhill-repo'), await above(page, 'fernhill-site')]).toEqual([true, true])
+    await emit(page, 'flow.health', { kind: 'deploy', node: 'fernhill-repo', to: 'fernhill-site', edgeId: EDGE, failed: null })
+    await expect(copy).toHaveCount(0)
+    await expect.poll(() => above(page, 'fernhill-repo')).toBe(false)
+  })
+
+  test('the command bar lies over a card and over a list, so no line of it is hidden', async ({ page }) => {
+    await open(page)
+    const free = () => options(page).evaluateAll((l) => l.filter((o) => { const b = o.getBoundingClientRect(), list = o.parentElement!.getBoundingClientRect(); return b.bottom <= list.bottom && [b.left + 4, b.x + b.width / 2, b.right - 4].some((x) => !o.contains(document.elementFromPoint(x, b.y + b.height / 2))) }).length)
+    await click(page, 'fernhill-site')
+    await expect(details(page)).toBeVisible()
+    await page.keyboard.press('/'); await page.keyboard.type('e')
+    await expect(options(page).first()).toBeVisible()
+    expect(await free()).toBe(0)
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: /^All services/ }).click()
+    await expect(page.locator('.sheet')).toBeVisible()
+    await page.keyboard.press('/'); await page.keyboard.type('e')
+    await expect(options(page).first()).toBeVisible()
+    expect(await free()).toBe(0)
+  })
+
+  test('a removed node takes neither the Tab stop nor the arrow keys with it, on the map and in the plain view', async ({ page }) => {
+    test.setTimeout(150_000)
+    for (const plain of [false, true]) {
+      await open(page, plain ? '/?style=boring' : '/')
+      // the other estate than the one with the Tab stop: its pin gets the stop back without having changed
+      const first = await page.locator('.viewport [data-pin][tabindex="0"], .b-node[tabindex="0"]').evaluate((el: HTMLElement) => el.dataset.pin ?? el.dataset.node!), group = first.startsWith('fernhill') ? 'copperleaf' : 'fernhill'
+      const all = page.locator(plain ? '.b-node' : '.viewport [data-pin]'), gone = page.locator(`[data-${plain ? 'node' : 'pin'}="${group}-site"]`), stops = page.locator(plain ? '.b-node[tabindex="0"]' : '.viewport [data-pin][tabindex="0"]')
+      await gone.focus()
+      if (!plain) { await page.keyboard.press('Enter'); await expect(details(page, `${group}.example`)).toBeVisible() }
+      await without(page, group, async () => {
+        await expect(gone).toHaveCount(0)
+        await expect(stops).toHaveCount(1)
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+        await page.keyboard.press('ArrowRight')
+        await expect(all.and(page.locator(':focus'))).toHaveCount(1)
+        await expect(stops).toHaveCount(1)
+      })
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+    }
+  })
+
   test('at rest nothing is drawn and nothing renders, in focus and with a failed path too; a check is one breath', async ({ page }) => {
     await open(page, '/', { failed: [{ edgeId: EDGE, at: Date.now() }] })
     await status(page, 'copperleaf-site', 'down')
@@ -132,7 +216,8 @@ test.describe('desktop', () => {
     await page.keyboard.press('ArrowDown')
     await expect(options(page).nth(1)).toHaveAttribute('aria-selected', 'true')
     expect(await bar(page).getAttribute('aria-activedescendant')).toBe(await options(page).nth(1).getAttribute('id'))
-    await page.keyboard.press('ArrowUp')
+    await page.keyboard.type(' ') // another text, another list: from its top again
+    await expect(options(page).first()).toHaveAttribute('aria-selected', 'true')
     await page.keyboard.press('Enter')
     await expect(details(page, 'copperleaf.example')).toBeFocused()
     await expect(veil(page)).toHaveCount(1)
@@ -148,6 +233,15 @@ test.describe('desktop', () => {
     await bar(page).fill('dark theme')
     await page.keyboard.press('Enter')
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'night')
+  })
+
+  test('a link opens in a new tab that knows nothing of this page', async ({ page }) => {
+    await open(page)
+    await page.evaluate(() => { window.open = ((...a: unknown[]) => { Object.assign(window, { __opened: a }); return null }) as never })
+    await page.keyboard.press('/'); await page.keyboard.type('open fernhill.example')
+    await options(page).filter({ hasText: 'opens in a new tab' }).first().click()
+    const opened = await page.evaluate(() => (window as unknown as { __opened: string[] }).__opened)
+    expect([opened[0].startsWith('https://'), ...opened.slice(1)]).toEqual([true, '_blank', 'noopener'])
   })
 
   test('actions: check everything asks the server, offline says why it cannot, and no made-up deploy outside the demo', async ({ page }) => {
@@ -206,6 +300,22 @@ test.describe('desktop', () => {
     await page.keyboard.press('Escape')
     await expect(keys).toHaveCount(0)
     await expect(details(page)).toBeVisible()
+    await page.keyboard.press('?') // the list, and the command bar under it: one press closes one of them
+    await bar(page).click({ position: { x: 5, y: 5 }, force: true })
+    await expect(options(page).first()).toBeVisible()
+    await expect(keys).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(keys).toHaveCount(0)
+    await expect(options(page).first()).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(options(page)).toHaveCount(0)
+    await expect(details(page)).toBeVisible()
+    await page.keyboard.press('?')
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    await expect(page.getByRole('region', { name: 'Settings' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('region', { name: 'Settings' })).toHaveCount(0)
+    await expect(keys).toHaveCount(0)
     await page.keyboard.press('Control+/')
     await page.keyboard.press('Alt+ArrowUp')
     await expect(bar(page)).not.toBeFocused()
@@ -222,6 +332,12 @@ test.describe('desktop', () => {
     await page.keyboard.press('ArrowRight')
     await expect(page.locator('.b-node:focus')).toHaveCount(1)
     await page.keyboard.press('Control+k')
+    await page.keyboard.type('e')
+    const lines = await options(page).allTextContents()
+    await status(page, 'fernhill-repo', 'down'); await status(page, 'copperleaf-site', 'degraded')
+    await expect(page.locator('.b-node.down')).toHaveCount(1)
+    expect(await options(page).allTextContents()).toEqual(lines) // it does not change under the finger
+    await bar(page).fill('')
     await page.keyboard.type('copperleaf.example'); await page.keyboard.press('Enter')
     await expect(page.locator('[data-node="copperleaf-site"]')).toBeFocused()
     await page.keyboard.press('Control+k')
@@ -272,5 +388,18 @@ for (const [width, height] of [[390, 844], [320, 568], [844, 390]]) test.describ
     await page.waitForTimeout(700)
     await details(page).getByRole('button', { name: 'Close' }).tap()
     await expect(veil(page)).toHaveCount(0)
+  })
+})
+
+test.describe('plain view at 320 px', () => {
+  test.use({ viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true })
+  test('nothing makes the page wider than the screen', async ({ page }) => {
+    await open(page, '/?style=boring')
+    const over = () => page.evaluate(() => [innerWidth, document.documentElement.scrollWidth, Math.max(...[...document.querySelectorAll('.b-app > header *')].map((e) => Math.round(e.getBoundingClientRect().right)))])
+    const fits = async () => { const [w, page_, right] = await over(); expect([w, page_ <= 320, right <= 320]).toEqual([320, true, true]) }
+    await fits()
+    await bar(page).tap()
+    await expect(options(page).first()).toBeVisible()
+    await fits()
   })
 })
