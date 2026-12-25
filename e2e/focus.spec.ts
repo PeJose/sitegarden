@@ -1,5 +1,4 @@
 import { expect, test, type Page } from '@playwright/test'
-import { parse, stringify } from 'yaml'
 
 // The event stream is the test's own here (`emit`), and every node is healthy until a test says otherwise.
 const EDGE = 'fernhill-repo>fernhill-site'
@@ -53,29 +52,15 @@ test.beforeAll(async ({ browser }) => {
   await page.close()
 })
 
-// Takes an estate out of the config on the server while `f` runs.
-async function without(page: Page, group: string, f: () => Promise<void>) {
-  const apply = async (next: string) => {
-    const { rev } = await (await page.request.get('/api/state')).json(), { planId } = await (await page.request.post('/api/plan', { data: { yaml: next, baseRev: rev } })).json()
-    expect((await page.request.post('/api/apply', { data: { yaml: next, baseRev: rev, planId, render: 'server' } })).status()).toBe(200)
+// Gives the page a map without one estate, as the server does once the config has lost it (which takes it long on a busy machine).
+async function without(page: Page, group: string) {
+  const ask = async (path: string) => (await page.request.get(path)).json(), r = await ask('/api/release')
+  for (const part of ['world', 'config']) {
+    const all = await ask(`/a/${r[part]}`)
+    await page.route(`**/a/less-${part}.json`, (route) => route.fulfill({ json: { ...all, estates: all.estates.filter((e: { id: string }) => e.id !== group) } }))
   }
-  const release = async () => (await page.request.get('/api/release')).json()
-  await expect.poll(async () => (await release()).complete, { timeout: 150_000 }).toBe(true) // a change waits for the drawing under way, and the first one is long
-  const { yaml } = await (await page.request.get('/api/state')).json(), doc = parse(yaml)
-  const kept = (id: string) => doc.nodes.find((n: { id: string }) => n.id === id).group !== group
-  doc.edges = doc.edges.filter((e: { from: string; to: string }) => kept(e.from) && kept(e.to))
-  doc.nodes = doc.nodes.filter((n: { id: string }) => kept(n.id))
-  doc.groups = doc.groups.filter((g: { id: string }) => g.id !== group)
-  await apply(stringify(doc))
-  const there = async (is: boolean) => expect.poll(async () => group in (await release()).estates, { timeout: 60_000 }).toBe(is)
-  try {
-    await there(false)
-    await emit(page, 'release', {}) // once: a map that comes before would render the pins again and hide what this looks for
-    await f()
-  } finally {
-    await apply(yaml)
-    await there(true)
-  }
+  await page.route('**/api/release', (route) => route.fulfill({ json: { ...r, id: 'less', world: 'less-world.json', config: 'less-config.json' } }))
+  await emit(page, 'release', {})
 }
 
 test.describe('desktop', () => {
@@ -161,7 +146,6 @@ test.describe('desktop', () => {
   })
 
   test('a removed node takes neither the Tab stop nor the arrow keys with it, on the map and in the plain view', async ({ page }) => {
-    test.setTimeout(400_000)
     for (const plain of [false, true]) {
       await open(page, plain ? '/?style=boring' : '/')
       // the other estate than the one with the Tab stop: its pin gets the stop back without having changed
@@ -169,14 +153,13 @@ test.describe('desktop', () => {
       const all = page.locator(plain ? '.b-node' : '.viewport [data-pin]'), gone = page.locator(`[data-${plain ? 'node' : 'pin'}="${group}-site"]`), stops = page.locator(plain ? '.b-node[tabindex="0"]' : '.viewport [data-pin][tabindex="0"]')
       await gone.focus()
       if (!plain) { await page.keyboard.press('Enter'); await expect(details(page, `${group}.example`)).toBeVisible() }
-      await without(page, group, async () => {
-        await expect(gone).toHaveCount(0)
-        await expect(stops).toHaveCount(1)
-        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
-        await page.keyboard.press('ArrowRight')
-        await expect(all.and(page.locator(':focus'))).toHaveCount(1)
-        await expect(stops).toHaveCount(1)
-      })
+      await without(page, group)
+      await expect(gone).toHaveCount(0)
+      await expect(stops).toHaveCount(1)
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+      await page.keyboard.press('ArrowRight')
+      await expect(all.and(page.locator(':focus'))).toHaveCount(1)
+      await expect(stops).toHaveCount(1)
       await page.unrouteAll({ behavior: 'ignoreErrors' })
     }
   })
@@ -303,6 +286,8 @@ test.describe('desktop', () => {
     await expect(keys).toHaveCount(0)
     await expect(details(page)).toBeVisible()
     await page.keyboard.press('?') // the list, and the command bar under it: one press closes one of them
+    await expect(keys).toBeVisible()
+    await expect(keys.locator(':focus').or(keys.and(page.locator(':focus')))).toHaveCount(1) // it takes the focus as it opens
     await bar(page).click({ position: { x: 5, y: 5 }, force: true })
     await expect(options(page).first()).toBeVisible()
     await expect(keys).toBeVisible()
@@ -318,6 +303,7 @@ test.describe('desktop', () => {
     await page.keyboard.press('Escape')
     await expect(page.getByRole('region', { name: 'Settings' })).toHaveCount(0)
     await expect(keys).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeFocused()
     await page.keyboard.press('Control+/')
     await page.keyboard.press('Alt+ArrowUp')
     await expect(bar(page)).not.toBeFocused()

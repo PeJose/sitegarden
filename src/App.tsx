@@ -37,7 +37,7 @@ function View() {
   const world = useWorld()
   const current = useEngine((s) => s.link === 'live')
   const [keys, setKeys] = useState(false), keysNow = useRef(keys)
-  keysNow.current = keys
+  keysNow.current = keys && !page.open
   useEffect(() => { cover(page.open); if (page.open) setKeys(false) }, [page.open])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
