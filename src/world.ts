@@ -92,7 +92,7 @@ function connect() {
   es.addEventListener('check.same', (m) => live.same(JSON.parse((m as MessageEvent).data)))
   es.addEventListener('flow.pulse', (m) => live.pulse(JSON.parse((m as MessageEvent).data).edgeId))
   for (const t of ['node.status', 'check.result', 'flow.started', 'flow.finished', 'flow.health', 'server.health']) es.addEventListener(t, (m) => { const d = JSON.parse((m as MessageEvent).data); live.apply(t, d, d.unsaved ? null : +(m as MessageEvent).lastEventId) })
-  for (const t of ['config.applied', 'app.updated']) es.addEventListener(t, (m) => { live.news(t); const { version } = JSON.parse((m as MessageEvent).data); if (version) hear(version) })
+  for (const t of ['config.applied', 'app.updated']) es.addEventListener(t, (m) => { live.news(t); const version = JSON.parse((m as MessageEvent).data)?.version; if (version) hear(version) })
   es.onopen = () => {
     clearTimeout(blip); blip = undefined
     live.opened()

@@ -27,7 +27,7 @@ const TRIED = 'sitegarden-tried'
 const tried = (): string[] => { try { return JSON.parse(sessionStorage.getItem(TRIED) ?? '[]') } catch { return [] } }
 const note = (v: string) => { try { sessionStorage.setItem(TRIED, JSON.stringify([...tried(), v])); return tried().includes(v) } catch { return false } } // no memory, no loading by itself: it could go on for ever
 const typed = () => [...document.querySelectorAll<HTMLInputElement>('input:not([type=checkbox], [type=radio]), textarea')].some((e) => e.value !== '')
-const asked = () => !!document.querySelector('.ask') // a question of a plugin, such as "Deploy?"
+const asked = () => !!document.querySelector('.ask, .feed-note[role=alert]') // a question of a plugin, such as "Deploy?", or how one ended badly
 
 // While `active`, the page holds something that loading it again would lose.
 export function useHold(active: boolean) {
@@ -38,6 +38,13 @@ export function useHold(active: boolean) {
     return () => { holds.delete(me); consider() }
   }, [active, me])
 }
+// The same for a request whose answer matters, such as a deploy.
+export async function during<T>(work: Promise<T>): Promise<T> {
+  const me = {}
+  holds.add(me)
+  try { return await work } finally { holds.delete(me); setTimeout(consider, 500) } // what it said is on the screen by then
+}
+export const holding = () => holds.size > 0
 export const follow = () => { followed = true }
 export const useNewVersion = () => useSyncExternalStore((f) => (subs.add(f), () => void subs.delete(f)), () => ready)
 export function loadNew() { leaving = true; keepPlace(); location.reload() }
@@ -45,7 +52,7 @@ export function loadNew() { leaving = true; keepPlace(); location.reload() }
 function consider() {
   if (!ready || leaving) return
   const now = performance.now()
-  if (byItself({ hidden: document.hidden, back: now - backAt < BACK_MS, touched: touchedAt > backAt, followed, held: holds.size > 0 || typed() || asked(), tried: tried().includes(ready) }) && note(ready)) loadNew()
+  if (byItself({ hidden: document.hidden, back: now - backAt < BACK_MS, touched: touchedAt > backAt, followed, held: holding() || typed() || asked(), tried: tried().includes(ready) }) && note(ready)) loadNew()
 }
 const tell = (v: string | null) => { if (v !== ready) { ready = v; subs.forEach((f) => f()) } }
 

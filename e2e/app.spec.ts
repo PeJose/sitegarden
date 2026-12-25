@@ -274,11 +274,33 @@ test('Settings offers an update, asks for it, follows it, and tells about a roll
   info.last = { state: 'rolledback', version: '1.3.0' }
   await expect(settings).toContainText('1.3.0 did not start, so the previous version and its data were brought back.', { timeout: 10_000 })
 
+  // The new version: its page names other files.
+  await page.route((u) => u.pathname === '/' || u.pathname.startsWith('/settings'), async (route) => { const r = await route.fetch(); await route.fulfill({ response: r, body: (await r.text()).replace('/assets/index-', '/assets/next-') }) })
+  await page.route('**/assets/next-*', async (route) => route.fulfill({ response: await route.fetch({ url: route.request().url().replace('/assets/next-', '/assets/index-') }) }))
   const reloaded = page.waitForEvent('load')
   await button.click()
   Object.assign(info, { current: '1.3.0', available: false, last: { state: 'done', version: '1.3.0' } })
   await reloaded
+  await expect(page.locator('script[src*="/assets/next-"]')).toHaveCount(1)
   await expect(settings).toContainText('This is the newest version.')
+})
+
+test('a check that GitHub holds up is over for the person at once; what it finds shows up later', async ({ page }) => {
+  await page.clock.install()
+  const info = { enabled: true, current: '1.2.0', latest: '1.2.0', checkedAt: Date.now(), checking: false, failed: false, available: false, auto: false, agent: true, last: null }
+  let reads = 0
+  await page.route('**/api/update', (route) => { if (++reads === 4) Object.assign(info, { checking: false, latest: '1.3.0', available: true }); return route.fulfill({ json: info }) })
+  await page.route('**/api/update/check', (route) => { info.checking = true; return route.fulfill({ json: { ok: true, pending: true } }) })
+  await page.goto('/settings')
+  const settings = page.getByRole('region', { name: 'Settings' })
+  await settings.getByRole('button', { name: 'Check for updates' }).click()
+  await expect(settings).toContainText('Still checking…')
+  for (const n of [3, 4]) { await page.clock.fastForward(3100); await expect.poll(() => reads).toBeGreaterThanOrEqual(n) }
+  await expect(settings.getByRole('button', { name: 'Update to 1.3.0' })).toBeVisible()
+  info.checking = true
+  await page.clock.fastForward(31_000)
+  await settings.getByRole('button', { name: 'Check for updates' }).click()
+  await expect(settings).toContainText('Version 1.3.0 is available.')
 })
 
 test('Check for updates asks the server, shows what it found, and rests for 30 seconds', async ({ page }) => {
@@ -307,7 +329,7 @@ test('Check for updates asks the server, shows what it found, and rests for 30 s
 test('Settings recovers from failed and hung requests, and offers to try again when they keep failing', async ({ page }) => {
   let mode: 'once' | 'down' | 'up' = 'once'
   const calls: Record<string, number> = {}
-  const update = { enabled: true, current: '1.2.0', latest: '1.2.0', available: false, auto: false, agent: true, last: null }
+  const own = (await (await page.request.get('/api/health')).json()).version, update = { enabled: true, current: own, latest: own, available: false, auto: false, agent: true, last: null }
   await page.route(/\/api\/(settings|tokens|update)$/, async (route) => {
     const name = route.request().url().split('/').pop()!, n = (calls[name] = (calls[name] ?? 0) + 1)
     if (mode === 'down') return route.fulfill({ status: 502, body: 'bad gateway' })

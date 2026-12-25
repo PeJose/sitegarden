@@ -27,7 +27,7 @@ function worker(server: Record<string, Answer>, saved: Record<string, string> = 
   }
   const on: Record<string, Handler> = {}
   const self = { addEventListener: (t: string, f: Handler) => { on[t] = f }, skipWaiting() {}, clients: { claim: async () => {} } }
-  new Function('self', 'caches', 'fetch', 'location', 'setTimeout', source)(self, { open: async () => { if (net.broken) throw new Error('storage'); return cache } }, fetch, { origin: ORIGIN }, (f: () => void) => setTimeout(f, 20)) // the 2 s limit is 20 ms here
+  new Function('self', 'caches', 'fetch', 'location', 'setTimeout', source)(self, { open: async () => { if (net.broken) throw new Error('storage'); return cache } }, fetch, { origin: ORIGIN }, (f: () => void, ms: number) => setTimeout(f, ms / 100)) // the 2 s limit is 20 ms here
   // Runs one event to the end, everything it put in waitUntil included. `answer` settles first.
   const fire = (type: string, request?: Record<string, unknown>) => {
     const waits: Promise<unknown>[] = []
@@ -174,4 +174,33 @@ test('broken storage: the network still answers, also when it is slower than the
   assert.equal(await (await w.get('/api/status'))!.text(), '{}')
   w.net.offline = true
   assert.equal((await w.open('/'))!.type, 'error')
+})
+
+test('the app asks for the page before it loads itself again: the answer comes when it is saved, from the network only', async () => {
+  const w = worker(app('1'))
+  await w.open('/')
+  Object.assign(w.server, app('2'))
+  assert.equal(await (await w.get('/', { cache: 'no-store' }))!.text(), page('2'))
+  assert.equal(await w.body('/'), page('2'))
+  assert.equal(await w.body('/assets/index-2.js'), 'js 2')
+  w.server['/'] = { body: '<form action=/login>' }
+  await w.get('/', { cache: 'no-store' })
+  assert.equal(await w.body('/'), page('2'))
+  w.net.offline = true
+  await assert.rejects(w.get('/', { cache: 'no-store' }))
+  assert.equal(await (await w.open('/settings'))!.text(), page('2'))
+})
+
+test('a slow page: opening shows the saved one, a reload waits longer for the new one, but not when it was saved a moment ago', async () => {
+  const w = worker(app('1')), slow = () => { w.server['/'] = { body: page('2'), after: new Promise((r) => setTimeout(r, 50)) } }, again = { mode: 'navigate', cache: 'no-cache' }
+  await w.open('/')
+  Object.assign(w.server, app('2')); slow()
+  assert.equal(await (await w.get('/', again))!.text(), page('1'))
+  await w.get('/', { cache: 'no-store' })
+  const now = Date.now
+  try {
+    Object.assign(w.server, app('3')); w.server['/'] = { body: page('3'), after: new Promise((r) => setTimeout(r, 50)) }
+    Date.now = () => now() + 120_000
+    assert.equal(await (await w.get('/', again))!.text(), page('3'))
+  } finally { Date.now = now }
 })
