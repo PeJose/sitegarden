@@ -8,6 +8,7 @@ import { WorldLayer } from './WorldLayer'
 import { endFlight, preloadTiles, startFlight } from './tiles'
 import { PinNode } from './PinNode'
 import { countRender } from './renders'
+import { lastPlace, map } from '../select'
 import { nearestPin } from './taps'
 import { closest, next, type Dir } from './walk'
 import { Focus } from './Focus'
@@ -95,7 +96,11 @@ export function MapView({ world, scheme, size, collapsed, phone, focus, onSelect
   scene.world = world; scene.scheme = scheme
   const framed = useRef(size)
   const glide = useRef({ to: { x: 0, y: 0, zoom: 1 }, until: 0 })
-  useState(() => { scene.moved = false; viewport.set(initialViewport(size.w, size.h, world, collapsed, phone)) }) // framed before the first render, so no tile is mounted for another view
+  useState(() => {
+    const was = lastPlace?.view, c: [number, number] = [size.w / 2, size.h / 2]
+    scene.moved = !!was // the page loaded itself again: the map stands where it was
+    viewport.set(was ? place(was.zoom, c, was.at, limits()) : initialViewport(size.w, size.h, world, collapsed, phone))
+  }) // framed before the first render, so no tile is mounted for another view
   const zoom = useSettledZoom()
   const pane = useRef<HTMLDivElement>(null), vp = useRef<HTMLDivElement>(null)
   // The focus moves the stop in the DOM only, so a pin can be the new one without any change that a render would see.
@@ -103,6 +108,14 @@ export function MapView({ world, scheme, size, collapsed, phone, focus, onSelect
   const select = useRef(onSelect)
   useEffect(() => { select.current = onSelect })
   useLayoutEffect(() => { viewport.size = size }, [size])
+  useEffect(() => {
+    if (lastPlace) lastPlace.view = null // once: another look and back starts over
+    map.view = () => {
+      const v = viewport.current(), first = initialViewport(mapSize.w, mapSize.h, scene.world!, mapSize.collapsed, mapSize.phone)
+      return Math.hypot(v.x - first.x, v.y - first.y) < 1 && Math.abs(v.zoom - first.zoom) < 0.001 ? null : { at: toWorld(v, [mapSize.w / 2, mapSize.h / 2]), zoom: v.zoom }
+    }
+    return () => { map.view = null }
+  }, [])
   useLayoutEffect(() => {
     const apply = (v: { x: number; y: number; zoom: number }) => { vp.current!.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.zoom})` }
     apply(viewport.get())

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Pull } from './pull'
-import { oldest, outcome } from './refresh'
+import { oldest, outcome } from './outcome'
 
 test('one part that failed is told, with the age of the oldest; a run another one took over from says nothing', () => {
   assert.deepEqual(outcome(['answered', 'failed', 'passed'], 5, true), { is: 'failed', from: 5 })

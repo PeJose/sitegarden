@@ -221,3 +221,19 @@ esac
     assert.deepEqual([/ stop | up -d/.test(did), /pull -q/.test(did)], [false, after])
   }
 })
+
+test('a request that the updater never picks up is taken back and said, and can be made again', async () => {
+  const { updates, put, asked, state, dir } = setup()
+  put('status', 'done 1.2.0')
+  fs.utimesSync(path.join(dir, 'update/status'), state.now / 1000 - 60, state.now / 1000 - 60)
+  put('request', '1.3.0')
+  assert.equal((await updates.info()).last?.state, 'requested')
+  assert.equal(updates.backup()?.version, '1.2.0') // the last backup is still there
+  state.now += 11 * 60_000
+  assert.deepEqual([(await updates.info()).last?.state, asked(), updates.backup()?.version], ['unheard', null, '1.2.0'])
+  put('agent')
+  fs.utimesSync(path.join(dir, 'update/agent'), state.now / 1000, state.now / 1000)
+  assert.equal(await updates.ask('1.3.0'), null)
+  fs.utimesSync(path.join(dir, 'update/request'), state.now / 1000, state.now / 1000)
+  assert.equal((await updates.info()).last?.state, 'requested')
+})

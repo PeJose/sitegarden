@@ -3,13 +3,14 @@ import { useLoad } from '../lib/load'
 import { follow, hear, useHold } from '../version'
 import { Group, NotYet } from './bits'
 
-type State = 'requested' | 'updating' | 'done' | 'rolledback' | 'nopull' | 'failed'
+type State = 'requested' | 'updating' | 'done' | 'rolledback' | 'nopull' | 'failed' | 'unheard'
 export interface UpdateInfo { enabled: boolean; current: string; latest: string | null; checkedAt: number | null; failed: boolean; available: boolean; checking?: boolean; auto: boolean; agent: boolean; readOnly?: boolean; last: { state: State; version: string } | null }
 
 const POLL_MS = 3000, LOOKS = 10, PAUSE_MS = 30_000 // the server asks no sooner either
 const PAST: Partial<Record<State, (version: string) => string>> = {
   rolledback: (v) => `${v} did not start, so the previous version and its data were brought back.`,
   nopull: (v) => `${v} could not be downloaded. Try again in a while.`,
+  unheard: (v) => `The update to ${v} did not start: the updater on the server did not pick it up. Nothing was changed, so try again when it runs.`,
   failed: (v) => `The update to ${v} did not finish. The log on the server says why.`,
 }
 const send = (method: 'POST' | 'PUT', body: unknown, url = '/api/update', signal?: AbortSignal) => fetch(url, { method, signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })

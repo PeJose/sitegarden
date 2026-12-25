@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { byItself, during, holding, pageSays, type Moment } from './version'
+import { byItself, during, holding, pageSays, waits, type Moment } from './version'
 
 test('the page loads itself again only when nobody looks, or before somebody who came back does anything, or after an update that was followed; never twice for a version, never over what would be lost', () => {
   const m = (x: Partial<Moment>) => byItself({ hidden: false, back: false, touched: false, followed: false, held: false, tried: false, ...x })
@@ -22,5 +22,10 @@ test('a request whose answer matters holds the page until it has ended, also bad
   end(); await a
   assert.equal(holding(), true)
   fail(new Error('lost')); await assert.rejects(b)
+  await new Promise((r) => setTimeout(r, 600)) // what it said has to show first
   assert.equal(holding(), false)
+})
+
+test('an update under way is waited for, but not for ever', () => {
+  assert.deepEqual([waits('requested', 0), waits('updating', 200_000), waits('requested', 301_000), waits('done', 0), waits(undefined, 0)], [true, true, false, false, false])
 })

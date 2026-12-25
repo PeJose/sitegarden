@@ -9,7 +9,7 @@ const RELEASE = 'https://github.com/PeJose/sitegarden/releases/latest'
 const TOKEN = 'https://ghcr.io/token?scope=repository:pejose/sitegarden:pull'
 const MANIFEST = 'https://ghcr.io/v2/pejose/sitegarden/manifests/'
 const MINUTE = 60_000
-const CHECK_EVERY = 30 * MINUTE, RETRY_AFTER = 10 * MINUTE, BY_HAND = 30_000, AGENT_SILENT = 5 * MINUTE, STUCK = 40 * MINUTE, AGAIN = 1440 * MINUTE
+const CHECK_EVERY = 30 * MINUTE, RETRY_AFTER = 10 * MINUTE, BY_HAND = 30_000, AGENT_SILENT = 5 * MINUTE, STUCK = 40 * MINUTE, UNHEARD = 10 * MINUTE /* the updater looks every minute */, AGAIN = 1440 * MINUTE
 const VERSION = /^\d+\.\d+\.\d+$/
 
 export const newer = (a: string, b: string) => {
@@ -18,7 +18,7 @@ export const newer = (a: string, b: string) => {
 }
 const major = (v: string) => v.split('.')[0]
 
-export type UpdateState = 'requested' | 'updating' | 'done' | 'rolledback' | 'nopull' | 'failed'
+export type UpdateState = 'requested' | 'updating' | 'done' | 'rolledback' | 'nopull' | 'failed' | 'unheard'
 export interface UpdateInfo { enabled: boolean; current: string; latest: string | null; checkedAt: number | null; failed: boolean; available: boolean; checking: boolean; auto: boolean; agent: boolean; last: { state: UpdateState; version: string; at: number } | null }
 interface Deps { db: Db; dir: string; current: string; enabled: boolean; now?: () => number; get?: typeof fetch; patience?: { page: number; button: number } }
 
@@ -61,9 +61,15 @@ export function createUpdates({ db, dir, current, enabled, now = Date.now, get =
   const settings = db.kv('core')
   const auto = () => settings.get('update.auto') === true
   const agent = () => { const seen = read('agent'); return !!seen && now() - seen.at < AGENT_SILENT }
+  // A request that nobody picked up is taken back, so that the updater does not act on it days later. One rename: the updater either has it or it has not.
   function last(): UpdateInfo['last'] {
     const asked = read('request')
-    if (asked) return { state: 'requested', version: asked.text, at: asked.at }
+    if (asked && now() - asked.at < UNHEARD) return { state: 'requested', version: asked.text, at: asked.at }
+    if (asked) try { fs.renameSync(file('request'), file('unheard')) } catch { /* picked up just now */ }
+    const lost = read('unheard'), done = reported()
+    return lost && lost.at > (done?.at ?? 0) ? { state: 'unheard', version: lost.text, at: lost.at } : done
+  }
+  function reported(): UpdateInfo['last'] {
     const status = read('status'), [state, version] = status?.text.split(' ') ?? []
     if (!status || !version) return null
     return { state: state === 'updating' && now() - status.at > STUCK ? 'failed' : state as UpdateState, version, at: status.at }
@@ -82,7 +88,7 @@ export function createUpdates({ db, dir, current, enabled, now = Date.now, get =
     },
     // For the watchtower, from what is known already: the version that waits, and the backup the updater made before the last update.
     waiting: () => { const v = enabled ? known()?.value as string | undefined : undefined; return v && newer(v, current) ? v : null },
-    backup: () => { const l = last(); return l && (l.state === 'done' || l.state === 'rolledback') ? { version: l.version, at: l.at } : null },
+    backup: () => { const l = reported(); return l && (l.state === 'done' || l.state === 'rolledback') ? { version: l.version, at: l.at } : null },
     // The button in Settings: asks at most once in 30 s, whoever presses it. Whether the check is over; if not, `info` tells when it is.
     async check() { if (enabled) await latest(true, patience.button); return !running },
     async ask(version: unknown): Promise<string | null> {
