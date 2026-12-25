@@ -201,6 +201,7 @@ test('Deploy… in the command bar opens the question in the details and starts 
     await page.waitForTimeout(400)
     await option.tap()
     await expect(ask).toContainText('Start workflow deploy.yml')
+    await page.waitForTimeout(350) // see `show`
     await page.getByRole('button', { name: 'Not now' }).tap()
     await expect(ask).toHaveCount(0)
   }

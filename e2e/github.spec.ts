@@ -73,9 +73,9 @@ for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) test.describ
 })
 
 test('a repo that is not found is explained and is not an outage; a repo is found through its link', async ({ page }) => {
-  await expect((await show(page, 'copperleaf-repo', 'acme/copperleaf')).locator('.feed-note.warn')).toContainText('GitHub finds no repo acme/copperleaf with this token')
+  await expect((await show(page, 'copperleaf-repo', 'acme/copperleaf', false)).locator('.feed-note.warn')).toContainText('GitHub finds no repo acme/copperleaf with this token')
   await expect(card(page, 'acme/copperleaf').getByText('No news from GitHub')).toBeVisible()
-  await expect((await show(page, 'notes-repo', 'notes')).locator('.feed').first()).toContainText('CI passed on main')
+  await expect((await show(page, 'notes-repo', 'notes', false)).locator('.feed').first()).toContainText('CI passed on main')
 })
 
 test('GitHub down: the last data stays with its age; the card catches up when it is back', async ({ page }) => {
