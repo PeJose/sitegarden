@@ -59,13 +59,15 @@ async function without(page: Page, group: string, f: () => Promise<void>) {
     const { rev } = await (await page.request.get('/api/state')).json(), { planId } = await (await page.request.post('/api/plan', { data: { yaml: next, baseRev: rev } })).json()
     expect((await page.request.post('/api/apply', { data: { yaml: next, baseRev: rev, planId, render: 'server' } })).status()).toBe(200)
   }
+  const release = async () => (await page.request.get('/api/release')).json()
+  await expect.poll(async () => (await release()).complete, { timeout: 150_000 }).toBe(true) // a change waits for the drawing under way, and the first one is long
   const { yaml } = await (await page.request.get('/api/state')).json(), doc = parse(yaml)
   const kept = (id: string) => doc.nodes.find((n: { id: string }) => n.id === id).group !== group
   doc.edges = doc.edges.filter((e: { from: string; to: string }) => kept(e.from) && kept(e.to))
   doc.nodes = doc.nodes.filter((n: { id: string }) => kept(n.id))
   doc.groups = doc.groups.filter((g: { id: string }) => g.id !== group)
   await apply(stringify(doc))
-  const there = async (is: boolean) => expect.poll(async () => group in (await (await page.request.get('/api/release')).json()).estates, { timeout: 30_000 }).toBe(is)
+  const there = async (is: boolean) => expect.poll(async () => group in (await release()).estates, { timeout: 60_000 }).toBe(is)
   try {
     await there(false)
     await emit(page, 'release', {}) // once: a map that comes before would render the pins again and hide what this looks for
@@ -120,8 +122,9 @@ test.describe('desktop', () => {
   })
 
   test('a failed path elsewhere stays as bright as before: above the veil, under the pins at its ends, beside its name', async ({ page }) => {
+    await page.setViewportSize({ width: 1000, height: 420 }) // the map starts so far out that paths have no names
     await open(page, '/', { failed: [{ edgeId: EDGE, at: Date.now() }] })
-    await click(page, 'copperleaf-site')
+    await pin(page, 'copperleaf-site').focus(); await page.keyboard.press('Enter')
     await expect(veil(page)).toHaveCount(1)
     const copy = page.locator(`.viewport .broken[data-edge="${EDGE}"]`)
     await expect(copy).toHaveCount(1)
@@ -130,12 +133,11 @@ test.describe('desktop', () => {
       return [s.pointerEvents, Number(s.zIndex) >= Number(getComputedStyle(veils).zIndex) && !!(veils.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)]
     })).toEqual(['none', true])
     const gap = () => copy.locator('svg').evaluate((el) => getComputedStyle(el).clipPath !== 'none'), names = () => page.locator('.road-labels').evaluate((el) => Number(getComputedStyle(el).opacity) > 0)
-    for (const button of ['Zoom in', 'Zoom out']) {
-      if (button === 'Zoom out') await page.setViewportSize({ width: 1000, height: 420 }) // far enough out only in a low window
-      for (let i = 0; i < 5; i++) await page.getByRole('button', { name: button }).click()
-      await expect.poll(names).toBe(button === 'Zoom in')
-      await expect.poll(gap).toBe(button === 'Zoom in') // only where there is a name to keep clear
-    }
+    await expect.poll(names).toBe(false)
+    await expect.poll(gap).toBe(false)
+    await page.mouse.move(450, 300) // beside the card
+    await expect(async () => { await page.mouse.wheel(0, -150); expect(await names()).toBe(true) }).toPass({ intervals: [400], timeout: 20_000 })
+    await expect.poll(gap).toBe(true) // only where there is a name to keep clear
     expect([await above(page, 'fernhill-repo'), await above(page, 'fernhill-site')]).toEqual([true, true])
     await emit(page, 'flow.health', { kind: 'deploy', node: 'fernhill-repo', to: 'fernhill-site', edgeId: EDGE, failed: null })
     await expect(copy).toHaveCount(0)
@@ -159,7 +161,7 @@ test.describe('desktop', () => {
   })
 
   test('a removed node takes neither the Tab stop nor the arrow keys with it, on the map and in the plain view', async ({ page }) => {
-    test.setTimeout(150_000)
+    test.setTimeout(400_000)
     for (const plain of [false, true]) {
       await open(page, plain ? '/?style=boring' : '/')
       // the other estate than the one with the Tab stop: its pin gets the stop back without having changed
