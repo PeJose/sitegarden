@@ -110,9 +110,11 @@ export async function loadWorld() {
     addEventListener('online', startOver)
     addEventListener('offline', startOver) // the old stream can look open for long, and a last answer may still get through: a new one has to open
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) hiddenAt = Date.now()
-      else if (Date.now() - hiddenAt > AWAY_MS || !isOpen() || missed || live.getState().link !== 'live') startOver()
-    })
+      if (document.hidden) { hiddenAt = Date.now(); return }
+      const away = Date.now() - hiddenAt > AWAY_MS
+      live.unsure ||= away && !still
+      if (away || !isOpen() || missed || live.getState().link !== 'live') startOver()
+    }, true) // before the map hears of it and draws what was on its way
   }
   await loadRelease()
 }

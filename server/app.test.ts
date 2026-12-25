@@ -275,6 +275,7 @@ test('status: a node with no results is unknown with empty data; every node of t
 test('status: which sitegarden answers and since when', async () => {
   const { server } = await status()
   assert.equal(server.version, JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version)
+  assert.ok(Math.abs(server.now - Date.now()) < 5000)
   assert.ok(server.startedAt <= Date.now() && server.startedAt > Date.now() - 3_600_000)
 })
 

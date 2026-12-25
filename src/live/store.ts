@@ -3,7 +3,7 @@ import { nodeById, nodes } from '../mock/data'
 import type { Deploy, EngineState, FlowResult, Link, NodeState, Words } from '../mock/types'
 
 export const still = typeof location !== 'undefined' && new URLSearchParams(location.search).has('still') // screenshots: snapshot only, no events
-export interface Snapshot { lastEventId: number; demo: boolean; readOnly?: boolean; flows?: Deploy[]; server?: EngineState['server']; words?: Words; nodes: Record<string, Omit<NodeState, 'lastChecked' | 'since'> & { lastChecked: number | null; since: number | null }> }
+export interface Snapshot { lastEventId: number; demo: boolean; readOnly?: boolean; flows?: Deploy[]; server?: { version: string; startedAt: number; now: number }; words?: Words; nodes: Record<string, Omit<NodeState, 'lastChecked' | 'since'> & { lastChecked: number | null; since: number | null }> }
 export interface Reading { snap: Snapshot | null; link: Link; at: number; from: number } // `at`: when the server gave this answer; `from`: how many events had arrived when it was asked
 
 // What happens in a moment and leaves nothing in the state. asked: somebody pressed "Check now" on this page.
@@ -24,6 +24,7 @@ class Live {
   private ears = new Set<(s: Signal) => void>()
   private asked = new Set<string>()
   private replayed = 0 // until then events may be old ones, sent again after a break: those are news, but nothing that happens now
+  unsure = false // back after a long time away and not answered yet: what was on its way may long be over
   say?: (m: string) => void // the toast; set by the fun view (shortcut: the plain view shows none, when it gets a toast)
 
   getState = () => this.state
@@ -43,6 +44,7 @@ class Live {
   load({ snap, link, at, from }: Reading) {
     const now = Date.now()
     this.loads++
+    if (link === 'live') this.unsure = false
     if (snap) this.lastId = this.base = snap.lastEventId
     this.server = Object.fromEntries(nodes.map((n) => {
       const s = snap?.nodes[n.id]
@@ -50,7 +52,8 @@ class Live {
       return [n.id, s ? { ...s, lastChecked: s.lastChecked ?? 0, since: s.since ?? now } : { status: 'unknown', lastChecked: 0, since: now, responseMs: null, history: [], checks: [] }]
     }))
     const demo = link === 'live' && !!snap?.demo, played = demo || !snap ? this.state.deploys.filter((d) => d.played) : []
-    this.set({ link, words: snap?.words ?? this.state.words, readOnly: snap ? !!snap.readOnly : this.state.readOnly, deploys: snap ? [...snap.flows ?? [], ...played] : this.state.deploys, server: snap ? snap.server ?? null : this.state.server, seen: snap ? at : this.state.seen, demo })
+    this.set({ link, words: snap?.words ?? this.state.words, readOnly: snap ? !!snap.readOnly : this.state.readOnly, deploys: snap ? [...snap.flows ?? [], ...played] : this.state.deploys, server: !snap ? this.state.server : snap.server ? { version: snap.server.version, startedAt: at - (snap.server.now - snap.server.startedAt) } : null, // the two clocks may differ
+      seen: snap ? at : this.state.seen, demo })
     if (snap && from < this.count) this.recent.slice(from - this.count).forEach((x) => this.update(...x))
   }
   // The service worker answers with the saved statuses when the server does not, and says when they were saved; `fresh` takes only the server's word.

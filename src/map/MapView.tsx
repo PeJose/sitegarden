@@ -9,7 +9,7 @@ import { endFlight, preloadTiles, startFlight } from './tiles'
 import { PinNode } from './PinNode'
 import { countRender } from './renders'
 import { nearestPin } from './taps'
-import { TOWER, towerAt } from './tower'
+import { onTower, TOWER, towerAt, towerScale } from './tower'
 import { Tower } from './Tower'
 import { bindPane, frames, place, toWorld, useSettledZoom, viewport, type Limits } from './viewport'
 
@@ -78,7 +78,10 @@ export function MapView({ world, scheme, size, collapsed, phone, onSelect }: { w
     const off = frames.onFrame(apply) // the canvas draws in the same frame
     const unbind = bindPane(pane.current!, viewport, limits, {
       start: () => { scene.moved = true; endFlight() }, end: endFlight, click: (pin) => select.current(pin), zoom: zoomBy,
-      hit: (p) => nearestPin([...scene.world!.estates.flatMap((e) => Object.entries(e.pins)), [TOWER, towerPin(scene.world!)]], viewport.current(), p),
+      hit: (p) => {
+        const w = scene.world!, v = viewport.current()
+        return nearestPin([...w.estates.flatMap((e) => Object.entries(e.pins)), [TOWER, towerPin(w)]], v, p) ?? (onTower(towerAt(w), v, p) ? TOWER : null)
+      },
     }) // the user took over mid-flight: show tiles for where it is now
     return () => { off(); unbind() }
   }, [])
@@ -105,7 +108,7 @@ export function MapView({ world, scheme, size, collapsed, phone, onSelect }: { w
     viewport.animateTo(to, ms, (t) => 1 - (1 - t) ** 3).then((arrived) => arrived && endFlight())
   }, [collapsed, size.w, size.h, world.bounds])
   // Level of detail by on-screen size, as CSS variables the pins and chips read: chips (11.5 px text) fade out below ~10 px, pins never shrink under ~24 px.
-  const lod = { '--pin-k': Math.max(1, 24 / (30 * zoom)), '--tower-k': Math.min(1.6, Math.max(1, 30 / (66 * zoom))), '--chip-o': Math.min(1, Math.max(0, (11.5 * zoom - 9) / 1.5)), '--hover-k': Math.min(2.5, Math.max(1, 11 / (11.5 * zoom))) } as CSSProperties
+  const lod = { '--pin-k': Math.max(1, 24 / (30 * zoom)), '--tower-k': towerScale(zoom), '--chip-o': Math.min(1, Math.max(0, (11.5 * zoom - 9) / 1.5)), '--hover-k': Math.min(2.5, Math.max(1, 11 / (11.5 * zoom))) } as CSSProperties
   return (
     <div style={{ display: 'contents', ...lod }}>
       <WorldLayer world={world} scheme={scheme} size={size} />

@@ -45,7 +45,7 @@ export function createStage(host: HTMLElement) {
     if (still) return
     const end = TRIP.travel, n = 40, way = t.path.steps(n).map((p, i): Keyframe => ({ transform: move(p), opacity: i && i < n ? 1 : 0, offset: (i / n) * end }))
     t.run = t.lantern.animate([...way, { ...way[n], offset: 1 }], { duration: t.ms, iterations: Infinity, easing: `steps(${Math.round((t.ms / 1000) * TRIP.fps)})` })
-    t.run.currentTime = phase(t.d.t0, Date.now(), t.ms) * t.ms
+    t.run.startTime = performance.now() - phase(t.d.t0, Date.now(), t.ms) * t.ms // not `currentTime`: that would hold it there until the first frame is ready, and it would stay late
   }
   const hide = (t: Trip) => { t.parts.forEach((el) => el.remove()); t.parts = []; t.lantern = t.run = undefined }
   // In the frame of a pan or a zoom, and only while something is on its way.
@@ -115,7 +115,7 @@ export function createStage(host: HTMLElement) {
     const st = live.getState()
     if (!world || !watched() || (st.deploys === deploys && st.link === link)) return
     deploys = st.deploys; link = st.link
-    trips.sync(deploys, link === 'live')
+    trips.sync(deploys, link === 'live' && !live.unsure)
   }
   // Nothing outlives a hidden tab, a page over the map, another map or another choice about motion: what is still on its way starts again where it is by then.
   function again() {
