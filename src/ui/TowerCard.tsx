@@ -9,7 +9,7 @@ import { COLOR } from './Dots'
 
 // How sitegarden itself is (`GET /api/server`); null: not known.
 interface Health { lag: number | null; disk: { free: number; total: number } | null; memory: { used: number; free: number; total: number } | null; archived: number | null; db: number; map: { n: number; bytes: number }; checks: number; undelivered: { devices: number; why: string | null } | null; update: string | null; backup: { version: string; at: number } | null }
-const MB = 1024 * 1024, size = (b: number) => b >= 1024 * MB ? `${(b / 1024 / MB).toFixed(1)} GB` : b >= 10 * MB ? `${Math.round(b / MB)} MB` : `${(b / MB).toFixed(1)} MB`
+const MB = 1024 * 1024, size = (b: number) => b >= 1024 * MB ? `${(b / 1024 / MB).toFixed(b < 10 * 1024 * MB ? 1 : 0)} GB` : b >= 10 * MB ? `${Math.round(b / MB)} MB` : `${(b / MB).toFixed(1)} MB`
 // Read when the card opens and when a problem comes or goes; an older server says nothing.
 function Itself({ now }: { now: number }) {
   const { data: d, load } = useLoad<Health>('/api/server'), problems = useEngine((s) => s.server?.problems), first = useRef(true)
@@ -38,9 +38,10 @@ export function useTowerCard() {
   const link = useEngine((s) => s.link), seen = useEngine((s) => s.seen), server = useEngine((s) => s.server)
   const last = useEngine((s) => Math.max(0, ...nodes.map((n) => s.nodes[n.id]?.lastChecked ?? 0)))
   const now = statusTime({ link, seen }, useNow(5000))
+  const trouble = useEngine((s) => !!s.server?.problems.length)
   return {
     name: 'Watchtower',
-    bar: <div className="bar" style={{ background: link === 'live' ? COLOR.ok : COLOR.idle }} />,
+    bar: <div className="bar" style={{ background: link !== 'live' ? COLOR.idle : trouble ? COLOR.warn : COLOR.ok }} />,
     head: (
       <div>
         <div className="mono-label accent">SITEGARDEN</div>
