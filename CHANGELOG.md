@@ -31,7 +31,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The theme can also be set in Settings. The button on the map stays.
 - Security shows how you are signed in, as whom, and whether read-only mode is on. Integrations shows which repos have a deploy workflow and leads to them on the map. Advanced shows the server's checks, disk, memory and storage.
 - The command bar finds what is in Settings, for example "notifications", "tokens", "updates" or "reduce motion".
-- An open page finds out that the server has a new version. When you come back to the app, or while nobody looks at it, it loads that by itself, at the same place. Otherwise a line says "A new version is ready" with a Reload button. It never does it over typed text, a new token, an open question or an update under way.
+- An open page finds out that the server has a new version. When you come back to the app, or while nobody looks at it, it loads that by itself, at the same place. Otherwise a line says "A new version is ready" with a Reload button. It never does it over typed text, a new token, an open question or an update under way, and stops when you start to do something.
 - Settings can be refreshed: with a button, and on a touch screen by pulling down from the top. It also reads itself again when you come back to the app, when the connection returns and when the config changes.
 - A problem shows in the category it belongs to. The Settings button gets a small mark when one waits for you, but not for an update.
 
@@ -40,7 +40,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - What cannot be done in read-only mode is not offered in Settings, and the reason stands there.
 - Nobody waits long for a slow line. After four seconds Settings says that it takes long and how old what you see is, and the answer still comes in when it can. A refresh that fails says so too.
 - "Check for updates" and "Send a test" answer within three seconds, also when GitHub or the push service does not. A check for updates goes on in the background and its result shows up when it is there.
-- A reload in the browser waits up to ten seconds for the server before it shows the saved copy. Opening the app still takes two.
+- When nothing answers, for example because the VPN is off, the saved map shows after about two seconds instead of six, opened or reloaded.
+- "Generate" says that it is at work. When the server does not answer in ten seconds, Settings says to look in the list whether the token was made.
+- An update that the updater on the server never picks up is taken back after ten minutes, and Settings says so.
 - Settings says what an API token is for, and what it cannot do.
 - Closing Settings goes back in the browser's history instead of adding to it, so the back gesture on the map does not open Settings again.
 
@@ -50,10 +52,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A look or theme chosen in the app was undone by a reload when the address said another one (`?style=boring`).
 - Pressing Enter twice while a token is made makes one token, not two of which one is never shown.
 - Settings opens by its address, such as `/settings`, even when there is no map yet or the server cannot draw one.
+- Free memory was that of the whole physical machine on small rented servers (LXC), such as 101 GB on a server with 1 GB, so the warning about little memory never came. It is now that of the server, once the new `docker-compose.yml` is there; until then only what sitegarden itself uses is shown.
 - Esc while a "Revoke?" or "Remove?" is open answers no, instead of closing Settings, and the keyboard focus is no longer lost there.
 
 ### Upgrade notes
 - Once, by hand: an app that is still on 1.10.0 cannot find out about new versions, so it has to load 1.11.0 first. After updating the server, close the installed app completely (swipe it away in the list of recent apps) and open it again on a good connection. If Settings still looks the old way, one long page without categories, close and open it once more. From then on it takes care of itself.
+- Optional, for a small rented server (LXC) where Docker shows the memory of the whole physical machine: take the new `docker-compose.yml` once, so sitegarden knows how much memory is free. If you changed that file yourself, `git diff docker-compose.yml` shows it; add the two new lines under `volumes` by hand then.
+
+  ```sh
+  cd /opt/sitegarden
+  sudo git fetch origin
+  sudo git checkout origin/main -- docker-compose.yml
+  sudo SITEGARDEN_VERSION=1.11.0 docker compose up -d --no-deps sitegarden
+  ```
 - Nothing changes in the database.
 
 ## [1.10.0] - 2026-12-25

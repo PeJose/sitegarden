@@ -5,7 +5,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { openDb, type Db } from './core/db'
 import { fill } from './core/full'
-import { createHealth, judge, machine, type Problem, type Sample } from './health'
+import { createHealth, judge, machine, memoryOf, type Problem, type Sample } from './health'
 import type { Message } from './push'
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR, MB = 1024 * 1024, GB = 1024 * MB, T0 = 1_800_000_000_000
@@ -135,6 +135,27 @@ test('a disk that takes nothing more: told once by the server that saw it happen
 
 test('the numbers of this machine are read', async () => {
   const m = await machine('.')
-  assert.ok(m.disk!.total > m.disk!.free && m.disk!.free > 0 && m.memory.total > m.memory.free && m.memory.free > 0 && m.memory.used > MB)
+  assert.ok(m.disk!.total > m.disk!.free && m.disk!.free > 0 && m.memory.used > MB)
   assert.equal((await machine('/nowhere')).disk, null)
+})
+
+test('memory: the server the app runs on, not the physical machine Docker shows on a small rented one', async () => {
+  const lxc = { total: 251 * GB, free: 100 * GB, limit: 0, used: 90 * MB, disk: 9.8 * GB, host: null }
+  assert.deepEqual(memoryOf(lxc), { used: 90 * MB, total: null, free: null }) // not believed
+  assert.deepEqual(memoryOf({ ...lxc, host: { total: GB, free: 821 * MB } }), { used: 90 * MB, total: GB, free: 821 * MB })
+  assert.deepEqual(memoryOf({ ...lxc, limit: 512 * MB }), { used: 90 * MB, total: 512 * MB, free: 422 * MB })
+  assert.deepEqual(memoryOf({ ...lxc, limit: 2 ** 63 }), { used: 90 * MB, total: null, free: null }) // "no limit"
+  assert.deepEqual(memoryOf({ ...lxc, total: GB, free: 300 * MB }), { used: 90 * MB, total: GB, free: 300 * MB }) // an ordinary server
+  assert.deepEqual(ids({ memory: memoryOf(lxc) }), [])
+  assert.deepEqual(ids({ memory: memoryOf({ ...lxc, host: { total: GB, free: 40 * MB } }) }), ['memory'])
+  // As read on such a server, where `free` said 817 MB were available.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-mem-')), at = { meminfo: path.join(dir, 'meminfo'), cgroup: dir }, seen = { total: 251 * GB, free: 100 * GB, limit: 0 }
+  fs.writeFileSync(at.meminfo, 'MemTotal:        1048576 kB\nMemFree:         1047528 kB\nMemAvailable:    1047733 kB\n')
+  const free = async (o = seen) => { const m = (await machine('.', at, o)).memory; return [m.total, m.free === null ? null : Math.round(m.free / MB)] }
+  assert.deepEqual(await free(), [GB, null]) // what it says about free memory is about one container
+  fs.writeFileSync(path.join(dir, 'memory.current'), '772100096\n')
+  fs.writeFileSync(path.join(dir, 'memory.stat'), 'anon 208556032\nfile 507334656\nshmem 438272\ninactive_file 362971136\nactive_file 141987840\nslab_reclaimable 36804616\n')
+  assert.deepEqual(await free(), [GB, 804])
+  assert.deepEqual(await free({ ...seen, limit: 512 * MB }).then(([t]) => t), 512 * MB)
+  assert.deepEqual(await free({ total: GB, free: 300 * MB, limit: 0 }), [GB, 300]) // an ordinary server: what the system says is right
 })

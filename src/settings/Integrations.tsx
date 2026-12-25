@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { nodeById, nodes } from '../mock/data'
 import { askFor } from '../select'
+import { during } from '../version'
 import { Group, NotYet, ReadOnly } from './bits'
 import type { Info, Load, Offer } from './Settings'
 
@@ -10,7 +11,7 @@ function PluginSwitch({ id, offer, on, secrets, readOnly }: Offer & { readOnly?:
   const [busy, setBusy] = useState(false), [err, setErr] = useState('')
   const turn = async (next: boolean) => {
     setBusy(true); setErr('')
-    const r = await fetch(`/api/plugins/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: next }) }).catch(() => null)
+    const r = await during(fetch(`/api/plugins/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: next }) })).catch(() => null)
     if (r?.ok) return location.reload()
     const { error, issues } = (await r?.json().catch(() => null)) as { error?: string; issues?: { line?: number }[] } ?? {}, line = issues?.[0]?.line
     setBusy(false)

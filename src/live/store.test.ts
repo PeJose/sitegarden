@@ -361,3 +361,20 @@ test('a deploy the demo plays does not make the failures of the server its own',
   assert.deepEqual(Object.keys(st().failed), [E])
   live.begin({ id: 'q', node: 'fernhill-repo', to: 'fernhill-site', edgeId: E, t0: 1, played: true }); live.end('q', 'ok')
 })
+
+test('whoever finds out that the statuses are not current, the server is asked again: nothing leaves the app offline for good', async () => {
+  let asked = 0
+  live.away = () => { asked++ }
+  const f = mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify(snap({ lastEventId: 900 }))))
+  await live.resync()
+  assert.equal(asked, 0)
+  f.mock.mockImplementation(async () => new Response('', { status: 503 }))
+  await live.resync()
+  assert.deepEqual([st().link, asked > 0], ['offline', true])
+  asked = 0; load(snap({ lastEventId: 901 }), 'offline')
+  assert.ok(asked)
+  asked = 0; load(snap({ lastEventId: 902 }))
+  assert.equal(asked, 0)
+  live.away = undefined
+  mock.restoreAll()
+})

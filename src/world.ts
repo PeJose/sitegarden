@@ -66,19 +66,20 @@ const again = backoff(() => {
   if (events?.readyState === EventSource.CLOSED || (!isOpen() && Date.now() - connectedAt > STUCK_MS)) connect()
   void sync()
 })
-async function sync() {
+// Whether the server answered. Nobody else calls live.resync.
+export async function sync(): Promise<boolean> {
   const was = live.getState().link
-  if (still && was === 'live') return
+  if (still && was === 'live') return true
   const ok = await live.resync()
   if (ok && isOpen() && !missed) again.reset()
   else again.later()
-  if (!ok) return
+  if (!ok) return false
   if (!world || missed) void loadRelease()
-  if (!world) return
-  if (was === 'live') return
+  if (!world || was === 'live') return true
   start()
   world = { ...world } // tiles that could not be loaded meanwhile are asked for again
   subs.forEach((f) => f())
+  return true
 }
 // After a break in the connection the statuses are read again, even when the browser repaired it by itself.
 const watch = () => { blip ??= setTimeout(() => { blip = undefined; if (live.getState().link === 'live') void sync() }, BLIP_MS) }
@@ -108,6 +109,7 @@ function connect() {
 const startOver = () => { again.reset(); connect(); void sync() }
 export async function loadWorld() {
   if (!events) {
+    live.away = again.later
     connect()
     addEventListener('online', startOver)
     addEventListener('offline', startOver) // the old stream can look open for long, and a last answer may still get through: a new one has to open
