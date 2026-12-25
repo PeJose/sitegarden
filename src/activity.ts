@@ -48,7 +48,7 @@ export function lines(entries: Entry[]): Line[] {
 const MAKES = ['config.apply', 'plugin', 'estate.plant', 'estate.remove', 'deploy-setup'] // actions that store a config revision
 const WHAT: Record<string, string> = {
   deploy: 'Deploy', rerun: 'Run failed jobs again', cancel: 'Cancel a deploy', 'deploy-setup': 'Choose the deploy workflow', 'token.create': 'Create an API token', 'token.revoke': 'Revoke an API token',
-  update: 'Update', 'update.auto': 'Automatic updates', 'config.apply': 'Change the config', plugin: 'Plugin', 'estate.plant': 'Plant an estate', 'estate.remove': 'Remove an estate',
+  update: 'Update', 'update.auto': 'Automatic updates', 'config.apply': 'Change the config', plugin: 'Plugin', 'estate.plant': 'Plant an estate', 'estate.remove': 'Remove an estate', 'map.arrange': 'Arrange the map',
 }
 export const RESULT = { asked: 'no result noted', done: 'done', refused: 'refused', failed: 'failed', unknown: 'result not known' }
 export const doing = (action: string, target: string) => `${WHAT[action] ?? 'Something else'}${target && `: ${target}`}`

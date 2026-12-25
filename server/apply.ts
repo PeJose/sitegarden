@@ -1,6 +1,7 @@
 import os from 'node:os'
 import sharp, { type OutputInfo, type OverlayOptions } from 'sharp'
 import { PAD } from '../src/gen/render'
+import { drawn, holding } from './arrange'
 import { loadConfig, loadPositions, savePositions } from './config'
 import { cores, computePlan, estimateMs, firstWave, missing, order, SCALE, T, THEMES, type Job, type Plan, type TileSpec } from './plan'
 import { art, collect, currentRelease, has, publish, writeAtomic, type Manifest } from './store'
@@ -101,6 +102,7 @@ export async function renderTiles(plan: Plan, tiles: TileSpec[], progress: (done
   try { await Promise.all(Array.from({ length: cores * 2 }, async () => { for (let t = todo.shift(); t; t = todo.shift()) { await renderTile(plan, t, 0); progress(++done, tiles.length) } })) } finally { started.clear(); quads.clear() }
 }
 
+const kept = (p: Plan) => new Set([p.worldName, p.configName, ...p.jobs.map((j) => j.name), ...p.tiles.map((t) => t.name), ...Object.values(p.previews)])
 export interface Summary { rendered: Record<string, number>; tiles: number; ms: number; first: number | null; aborted: boolean }
 
 // Tiles a client is waiting for ("theme/z/x/y"): they jump the queue of the apply that is running.
@@ -118,7 +120,10 @@ export async function apply(log: (m: string) => void = () => {}, stale: () => bo
   for (const [n, d] of [[plan.worldName, plan.worldJson], [plan.configName, plan.configJson]]) if (!has(n)) writeAtomic(art(n), d)
   const todo = missing(plan)
   const cur = currentRelease()
-  if (cur?.id === plan.id && cur.complete && !todo.jobs.length && !todo.tiles.length) return { rendered: {}, tiles: 0, ms: Date.now() - t0, first: 0, aborted: false }
+  if (cur?.id === plan.id && cur.complete && !todo.jobs.length && !todo.tiles.length) {
+    if (holding()) { drawn(); collect(kept(plan)) } // undone before the other map was complete: nothing had changed but files that nobody needs now
+    return { rendered: {}, tiles: 0, ms: Date.now() - t0, first: 0, aborted: false }
+  }
   const sum: Summary = { rendered: {}, tiles: todo.tiles.length, ms: 0, first: null, aborted: false }
   log(`${todo.jobs.length} layers + ${todo.tiles.length} tiles to render (~${(estimateMs(todo.jobs, todo.tiles.length) / 1000).toFixed(1)} s on ${cores} cores)`)
   for (const j of todo.jobs) sum.rendered[j.kind] = (sum.rendered[j.kind] ?? 0) + 1
@@ -136,8 +141,8 @@ export async function apply(log: (m: string) => void = () => {}, stale: () => bo
   const first = new Set(firstWave(plan).filter((t) => pending.has(keyOf(t))).map(keyOf))
   for (const theme of THEMES) if (!left0[theme] && !has(plan.previews[theme])) await preview(plan, theme)
   let lastPublish = 0, timer: ReturnType<typeof setTimeout> | undefined
-  const kick = () => { // at most one release per 250 ms
-    if (timer) return
+  const kick = () => { // at most one release per 250 ms, and none while the map of before has to stay until this one is complete
+    if (timer || holding()) return
     timer = setTimeout(() => { timer = undefined; lastPublish = Date.now(); publish(manifest(plan, false)) }, Math.max(0, 250 - (Date.now() - lastPublish)))
   }
   const worker = async () => {
@@ -156,8 +161,8 @@ export async function apply(log: (m: string) => void = () => {}, stale: () => bo
   for (const theme of THEMES) if (!has(plan.previews[theme]) && !sum.aborted) await preview(plan, theme)
   if (!sum.aborted) {
     publish(manifest(plan, true))
-    const keep = new Set([plan.worldName, plan.configName, ...plan.jobs.map((j) => j.name), ...plan.tiles.map((t) => t.name), ...Object.values(plan.previews)])
-    log(`collected ${collect(keep)} stale files`)
+    drawn()
+    log(`collected ${collect(kept(plan))} stale files`)
   }
   sum.first ??= Date.now() - t0
   sum.ms = Date.now() - t0

@@ -26,7 +26,7 @@ fs.mkdirSync(local)
 fs.writeFileSync(process.env.SITEGARDEN_CONFIG, base)
 fs.writeFileSync(file, base)
 const { app, engine, start } = await import('./app')
-const { db, loadConfig, loadPositions } = await import('./config')
+const { db, loadConfig, loadPositions, savePositions } = await import('./config')
 const { computePlan } = await import('./plan')
 const { publish } = await import('./store')
 // No rendering here: the stub publishes a complete release for the stored config.
@@ -111,6 +111,22 @@ test('when the server render fails, apply prints the message and exits 1 instead
 test('sg plan prints a warning for a declared secret that has no value', async () => {
   fs.writeFileSync(file, db.getRev(db.latestRev())!.yaml.replace('groups:', 'secrets:\n  SG_TEST_UNSET: {}\ngroups:'))
   assert.match((await sg('plan')).out, /warning: secret SG_TEST_UNSET is not set\n/)
+})
+
+test('sg arrange says what will happen, asks for a yes, follows the drawing, and takes it back', async () => {
+  const g1 = { x: 40, y: 0 }
+  savePositions({ g1 })
+  const no = await sg('arrange')
+  assert.equal(no.code, 1)
+  assert.match(no.out, /move to new places[^]*draws the whole map again[^]*aborted/)
+  assert.deepEqual(loadPositions(), { g1 })
+  const yes = await sg('arrange', '--yes', '--no-wait')
+  assert.deepEqual([yes.code, yes.out.trim().split('\n').at(-1)], [0, 'drawing on the server'])
+  assert.deepEqual(loadPositions(), { 'sitegarden:watchtower': { x: 0, y: 0, centre: true } }) // the stub places no estates
+  assert.match((await sg('arrange', '--yes')).out, /being drawn already/)
+  assert.equal((await sg('arrange', '--undo', '--yes', '--no-wait')).code, 0)
+  assert.deepEqual(loadPositions(), { g1 })
+  assert.match((await sg('arrange', '--undo', '--yes')).out, /no earlier arrangement/)
 })
 
 test('against a locked server sg needs SITEGARDEN_TOKEN: without or with a wrong one it exits 4, with the right one plan and apply work', async () => {

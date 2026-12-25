@@ -6,7 +6,7 @@ import path from 'node:path'
 import readline from 'node:readline/promises'
 import { Writable } from 'node:stream'
 
-// pnpm sg plan | apply | pull | schema | hash-password | deploy [--server URL] [--yes] [--no-wait] [--local-render] [--force]
+// pnpm sg plan | apply | pull | schema | hash-password | deploy | arrange [--undo] [--server URL] [--yes] [--no-wait] [--local-render] [--force]
 // plan/apply/pull talk to a server (SITEGARDEN_SERVER, default http://localhost:8787); the server's latest revision is the state.
 const args = process.argv.slice(2), cmd = args[0], flag = (n: string) => args.includes(`--${n}`)
 const CONFIG_FILE = path.resolve(process.env.SITEGARDEN_CONFIG ?? path.join(import.meta.dirname, '../sitegarden.yaml'))
@@ -93,16 +93,19 @@ async function localRenderer() {
   }
 }
 
+async function sure(question: string) {
+  if (flag('yes')) return
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout }), a = await rl.question(`${question} [y/N] `)
+  rl.close()
+  if (!/^y(es)?$/i.test(a.trim())) die(1, 'aborted')
+}
+
 if (cmd === 'plan') {
   if ((await plan()).p.refused) process.exit(1) // a check of a pull request must not pass when the apply will be refused
 } else if (cmd === 'apply') {
   const render = flag('local-render') ? await localRenderer() : null // first: a renderer mismatch stops everything
   const { yaml, p } = await plan()
-  if (!flag('yes') && (p.diff.length || p.render.tiles)) {
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout }), a = await rl.question('Apply? [y/N] ')
-    rl.close()
-    if (!/^y(es)?$/i.test(a.trim())) die(1, 'aborted')
-  }
+  if (p.diff.length || p.render.tiles) await sure('Apply?')
   const ctl = new AbortController(), rel = flag('no-wait') ? null : await release(p.release, ctl)
   const positions = await render?.(yaml)
   const r = await call('/api/apply', { yaml, baseRev: p.rev, planId: p.planId, render: render ? 'client' : 'server', positions })
@@ -131,6 +134,21 @@ if (cmd === 'plan') {
   } else { for await (const chunk of process.stdin) pw += chunk; pw = pw.replace(/\r?\n$/, '') }
   if (!pw) die(1, 'empty password')
   console.log(await (await import('./auth')).hashPassword(pw))
+} else if (cmd === 'arrange') { // the map around the watchtower, or with --undo back as it was; with auth on it wants the server's own token, not a generated one
+  type Now = { around: boolean; undo: boolean; drawing: boolean; stopped: boolean; progress: { done: number; total: number } | null }
+  const undo = flag('undo'), now = async () => (await call('/api/arrange')) as Now, was = await now()
+  if (undo ? !was.undo : was.around && !(was.drawing && was.stopped)) die(1, undo ? 'there is no earlier arrangement to go back to' : was.drawing ? 'the map is being drawn already' : 'the map is already arranged around the watchtower')
+  console.log(`${undo ? 'The estates go back to their earlier places' : 'The estates move to new places around the watchtower'} and the server draws the whole map again, which takes some minutes. The present map stays until the new one is ready.${undo ? '' : ' sg arrange --undo takes it back.'}`)
+  await sure(undo ? 'Go back?' : 'Arrange?')
+  await call('/api/arrange', { to: undo ? 'before' : 'tower' })
+  for (let last = ''; !flag('no-wait');) {
+    const n = await now(), line = n.progress ? `[apply] ${n.progress.done}/${n.progress.total} tiles` : ''
+    if (line && line !== last) console.log((last = line))
+    if (!n.drawing) break
+    if (n.stopped) die(1, 'the drawing stopped, see the log of the server; the earlier map is still shown')
+    await new Promise((r) => setTimeout(r, 2000))
+  }
+  console.log(flag('no-wait') ? 'drawing on the server' : 'the new map is there')
 } else if (cmd === 'schema') {
   const { schemaJson } = await import('./config')
   const file = path.join(path.dirname(CONFIG_FILE), 'schema.json')
@@ -159,6 +177,6 @@ if (cmd === 'plan') {
   if (dry) for (const s of steps) console.log(line(s))
   else for (const s of steps) { const r = spawnSync(s[0], s.slice(1), { stdio: 'inherit' }); if (r.status !== 0) process.exit(r.status ?? 1) } // the host script exits 5 when the app never came up
 } else {
-  die(2, 'usage: pnpm sg plan | apply | pull | schema | hash-password | deploy [--server URL] [--yes] [--no-wait] [--local-render] [--force]')
+  die(2, 'usage: pnpm sg plan | apply | pull | schema | hash-password | deploy | arrange [--undo] [--server URL] [--yes] [--no-wait] [--local-render] [--force]')
 }
 process.exit(0)
