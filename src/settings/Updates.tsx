@@ -30,7 +30,10 @@ export function useUpdates() {
   useHold(busy)
   useEffect(() => {
     if (busy) follow() // somebody watches it, and was told that the page loads again after it
-    else if (info) hear(info.current)
+    else if (info) {
+      if (info.last?.state === 'unheard') follow(false) // it never began
+      hear(info.current)
+    }
   }, [busy, info])
   useEffect(() => {
     if (!busy && !checking) return
@@ -45,10 +48,11 @@ export function useUpdates() {
     return () => { stopped = true; clearTimeout(timer) }
   }, [busy, checking, load])
 
-  const act = async (method: 'POST' | 'PUT', body: unknown, url?: string, signal?: AbortSignal) => {
+  const act = async (method: 'POST' | 'PUT', body: unknown, url?: string, signal?: AbortSignal, refused?: () => void) => {
     setError('')
     const res = await send(method, body, url, signal).catch(() => null)
     const said = res && !res.ok ? ((await res.json().catch(() => null)) as { error?: string } | null)?.error : ''
+    if (!res?.ok) refused?.() // before it looks again: an update that runs all the same is followed then
     if (!res?.ok) setError(said?.includes('read-only') ? said : res?.status === 403 ? 'Sign in to change this.' : 'That did not work. Try again in a while.')
     await load()
   }
@@ -74,7 +78,7 @@ export function Updates({ of: { data: info, problem, slow, load, error, pressed,
     <Group title="Updates" spot="updates">
       <div className="update">
         <p role="status">{message} {available && !busy && <a href={`https://github.com/PeJose/sitegarden/releases/tag/v${latest}`} target="_blank" rel="noreferrer">What is new ↗</a>}</p>
-        {available && agent && !busy && !readOnly && <button key="update" className="btn primary" onClick={() => { follow(); void act('POST', { version: latest }) }}>Update to {latest}</button>}
+        {available && agent && !busy && !readOnly && <button key="update" className="btn primary" onClick={() => { follow(); void act('POST', { version: latest }, undefined, undefined, () => follow(false)) }}>Update to {latest}</button>}
         {!busy && <button key="check" className="btn ghost" aria-disabled={!!pressed} onClick={() => void check()}>{pressed === 'checking' ? 'Checking…' : 'Check for updates'}</button>}
       </div>
       {!busy && checkedAt && <p className="muted note">Last checked {new Date(checkedAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}{pressed === 'pause' && '. You can check again in half a minute'}.</p>}

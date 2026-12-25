@@ -11,10 +11,10 @@ Estimates come from the research agents and are rough. Sources for ideas are in 
 | Mobile design and PWA | Smooth zoom on phones, phone layouts, bottom sheet, touch gestures, install to home screen, real-device test lane | 8 | M2 | |
 | Map v0 | Nodes and edges from YAML, plain theme, pan/zoom, fit-to-project | 1 | M1 | |
 | Side panel | Links, notes/runbook, status, copy buttons; tabs from plugins | 1 | M1 | |
-| Seeded layout | Plots placed on a spiral, stable positions, drag saves a position | 2.5 | M4 | visual.md |
+| Seeded layout | Plots placed on a spiral around the watchtower (since 1.12.0), stable positions, drag saves a position | 2.5 | M4 | visual.md |
 | Focus mode | Click a node, everything unrelated fades | 0.5 | M3 (done in 1.9.0) | |
 | Command palette (⌘K) | Jump to a node, open a link, run an action | 1.5 | M3 (done in 1.9.0) | |
-| Watchtower node | sitegarden itself on the map; check pings start there | 0.5 | M3 (done in 1.8.0) | |
+| Watchtower node | sitegarden itself on the map; check pings start there. The centre of the map since 1.12.0, with an action that arranges an older map around it | 0.5 | M3 (done in 1.8.0) | |
 | Old-map minimap | Downscaled world bitmap, sepia, viewport rectangle, click to pan | 2 | later | |
 | Per-project views | Zoom into one plot as its own page | 1.5 | later | Homelable multi-canvas |
 | Zoom-dependent detail (LOD) | Labels and annexes appear as you zoom in | 3.5 | later | |

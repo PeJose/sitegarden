@@ -12,11 +12,16 @@ export const hash = (s: string | Buffer) => createHash('sha1').update(s).digest(
 export const art = (name: string) => path.join(ART, name)
 export const has = (name: string) => fs.existsSync(art(name))
 
-// Write to a temp name and rename, so a reader never sees half a file.
-export function writeAtomic(file: string, data: string | Buffer) {
+// Write to a temp name and rename, so a reader never sees half a file. safe: also after a power cut, for the few files that cannot be drawn again.
+export function writeAtomic(file: string, data: string | Buffer, safe = false) {
   const tmp = `${file}.${process.pid}.tmp`
-  fs.writeFileSync(tmp, data)
-  fs.renameSync(tmp, file)
+  try {
+    fs.writeFileSync(tmp, data, { flush: safe })
+    fs.renameSync(tmp, file)
+  } catch (e) {
+    try { fs.rmSync(tmp, { force: true }) } catch { /* what went wrong first is what counts */ }
+    throw e
+  }
 }
 
 export interface Manifest {
@@ -35,8 +40,8 @@ export function currentRelease(): Manifest | null {
 }
 export function publish(m: Manifest) {
   const name = `release-${m.id}.json`
-  writeAtomic(path.join(DATA, name), JSON.stringify(m))
-  writeAtomic(CURRENT, name)
+  writeAtomic(path.join(DATA, name), JSON.stringify(m), m.complete)
+  writeAtomic(CURRENT, name, m.complete)
 }
 
 // Drop everything the current release and the current plan no longer reference.

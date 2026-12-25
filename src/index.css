@@ -79,15 +79,20 @@ html.tab-hidden *, html.tab-hidden *::before, html.tab-hidden *::after { animati
 .chip { display: flex; align-items: center; gap: 6px; padding: 3px 10px 3px 8px; background: var(--card-chip); border-radius: 999px; box-shadow: 0 2px 8px var(--shadow-chip); font-size: 11.5px; font-weight: 500; white-space: nowrap; color: var(--ink); }
 .pinbox:focus-visible .pin::after { content: ''; position: absolute; left: 50%; top: 50%; width: 50px; height: 50px; border: 3px solid var(--accent); border-radius: 50%; box-shadow: 0 0 0 2px var(--bg), inset 0 0 0 2px var(--bg); transform: translate(-50%, -50%) scale(var(--pin-k, 1)); }
 
-.tower { position: absolute; left: -26px; top: -54px; width: 52px; height: 70px; padding: 0; border: 0; background: none; pointer-events: all; cursor: pointer; outline: none; } /* its foot stands at 0,0 */
-.tower > * { position: absolute; } .tower svg { left: 0; top: 0; transform-origin: 26px 54px; transform: scale(var(--tower-k, 1)); }
-.tower .ground, .tower span { pointer-events: none; }
-.tower .ground { left: -32px; top: -4px; width: 116px; height: 100px; background: radial-gradient(closest-side, var(--bg) 35%, transparent); opacity: .85; }
-.tower span { left: 26px; top: 71px; transform-origin: 50% 0; transform: translateX(-50%) scale(var(--hover-k, 1)); font: 500 11px Outfit, sans-serif; letter-spacing: .06em; color: var(--muted); opacity: var(--chip-o, 1); text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg), 0 0 6px var(--bg); }
-.tower .alarm circle { fill: #D98A1C; stroke: var(--bg); } .tower .alarm path { stroke: #1F1B16; }
-.tower:hover span, .tower:focus-visible span { opacity: 1; } .tower:focus-visible svg { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 12px; }
-.tower .wood { stroke: #7D6243; } .tower .wall { fill: #D9C49C; stroke: #6B5237; } .tower .roof { fill: #A9634A; stroke: #6E3D2B; } .tower .lamp { fill: #F6D58E; stroke: #6B5237; } .tower .line { stroke: #6B5237; }
-:root[data-theme='night'] .tower .ground { opacity: .45; } :root[data-theme='night'] .tower .wood { stroke: #8A745A; } :root[data-theme='night'] .tower .wall { fill: #8F7F63; stroke: #3A3022; } :root[data-theme='night'] .tower .roof { fill: #87564A; stroke: #3B2821; } :root[data-theme='night'] .tower .lamp { fill: #FFE3A0; } :root[data-theme='night'] .tower .line { stroke: #3A3022; }
+.tower { position: absolute; left: -46px; top: -112px; width: 92px; height: 126px; padding: 0; border: 0; background: none; pointer-events: all; cursor: pointer; outline: none; } /* its foot stands at 0,0; sizes as in map/tower.ts */
+.tower > * { position: absolute; } .tower svg { left: 0; top: 0; overflow: visible; transform-origin: 46px 112px; transform: scale(var(--tower-k, 1)); }
+.tower .paper, .tower span, .tower .ground, .tower .glow { pointer-events: none; }
+.tower .paper { left: -84px; top: 36px; width: 260px; height: 156px; background: radial-gradient(closest-side, var(--bg) 45%, transparent); opacity: .9; }
+.tower span { left: 46px; top: 148px; transform-origin: 50% 0; transform: translateX(-50%) scale(var(--hover-k, 1)); font: 500 11px Outfit, sans-serif; letter-spacing: .06em; color: var(--muted); opacity: var(--chip-o, 1); text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg), 0 0 6px var(--bg); }
+.tower:hover span, .tower:focus-visible span { opacity: 1; } .tower:focus-visible svg { outline: 3px solid var(--accent); outline-offset: 5px; border-radius: 14px; }
+/* its colours: by day, and dimmed at night, when the lookout is lit */
+.tower { --wood: #7D6243; --line: #5E4931; --wall: #E2CFA8; --roof: #A9634A; --roof-line: #6E3D2B; --glass: #F6D58E; --stone: #D9D0BE; --stone-line: #8E826C; --shadow: #4A3A28; --knoll: #A3B67E; --knoll-line: #7F945C; --track: #DCCBA8; --lit: 0; }
+:root[data-theme='night'] .tower { --wood: #94795A; --line: #2F271C; --wall: #A08F70; --roof: #96604F; --roof-line: #3B2821; --glass: #FFE3A0; --stone: #8B8B8A; --stone-line: #3C424B; --shadow: #0A0F18; --knoll: #587463; --knoll-line: #3E5A50; --track: #8F8A78; --lit: 1; }
+.tower .knoll { fill: var(--knoll); opacity: .44; stroke: var(--knoll-line); stroke-opacity: .5; stroke-width: 2; } .tower .track { fill: none; stroke: var(--track); stroke-width: 8; stroke-linecap: round; } .tower .tuft { fill: none; stroke: #6F8A4E; stroke-width: 1.3; stroke-linecap: round; } .tower .rock { fill: var(--stone); stroke: var(--stone-line); }
+.tower .shade, .tower .side { fill: var(--shadow); opacity: .17; } .tower .glow { fill: url(#tower-light); opacity: var(--lit); }
+.tower .stone { fill: var(--stone); stroke: var(--stone-line); stroke-width: 1.6; } .tower .mark { stroke: var(--stone-line); stroke-width: 1.1; opacity: .6; } .tower .wall { fill: var(--wall); stroke: var(--line); stroke-width: 1.6; } .tower .door, .tower .deck { fill: var(--wood); stroke: var(--line); stroke-width: 1.3; } .tower .brace { stroke: var(--wood); stroke-width: 2; }
+.tower .glass { fill: var(--glass); stroke: var(--line); stroke-width: 1.3; } .tower .lines { stroke: var(--line); stroke-width: 1.4; } .tower .roof { fill: var(--roof); stroke: var(--roof-line); stroke-width: 1.7; } .tower .tile { stroke: var(--roof-line); opacity: .5; } .tower .cloth { fill: #5E8F5A; stroke: var(--line); }
+.tower .alarm { transform-origin: 31px -93px; transform: scale(var(--alarm-k, 1)); } .tower .alarm circle { fill: #D98A1C; stroke: var(--bg); stroke-width: 2.6; } .tower .alarm path { fill: none; stroke: #1F1B16; stroke-width: 4; stroke-linecap: round; }
 
 .hero-smear { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; overflow: visible; }
 .hero, .hero-smear, .hero-handle { transition: transform .32s cubic-bezier(.22,.61,.36,1), visibility 0s; }

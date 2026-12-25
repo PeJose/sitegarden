@@ -111,14 +111,16 @@ export type Health = ReturnType<typeof createHealth>
 // On a small rented server (LXC) Docker shows the memory of the whole physical machine, 250 GB instead of 1, and no limit. docker-compose.yml therefore
 // hands in two things of the server itself: its /proc/meminfo, where only the total is right (LXC counts the use of whoever reads it, here one container),
 // and its cgroup, which counts everything that runs on it. Without them, more memory than disk many times over is not believed: better no number than a wrong one.
+// That also hides the memory of an ordinary server with much of it and a small data disk, over 4 times as much memory as disk, until it has the two mounts.
 export const HOST = { meminfo: '/run/host-meminfo', cgroup: '/run/host-cgroup' }
-export async function machine(dir: string, at = HOST, seen = { total: os.totalmem(), free: os.freemem(), limit: process.constrainedMemory() }): Promise<Pick<Sample, 'disk' | 'memory'>> {
+export async function machine(dir: string, at = HOST, seen = { total: os.totalmem(), free: os.freemem(), limit: process.constrainedMemory() }, size?: number): Promise<Pick<Sample, 'disk' | 'memory'>> {
   const d = await fs.promises.statfs(dir).catch(() => null), disk = d && d.blocks ? { free: d.bavail * d.bsize, total: d.blocks * d.bsize } : null
   const read = (f: string) => fs.promises.readFile(f, 'utf8').catch(() => ''), [info, current, stat] = await Promise.all([read(at.meminfo), read(`${at.cgroup}/memory.current`), read(`${at.cgroup}/memory.stat`)])
   const total = Number(/^MemTotal:\s+(\d+) kB/m.exec(info)?.[1] ?? 0) * 1024, part = (k: string) => Number(new RegExp(`^${k} (\\d+)`, 'm').exec(stat)?.[1] ?? 0)
   const back = part('inactive_file') + part('active_file') + part('slab_reclaimable') // given back when somebody needs it
-  const host = total > 0 && total < seen.total ? { total, free: current && stat ? Math.max(0, Math.min(total, total - Number(current) + back)) : null } : null
-  return { disk, memory: memoryOf({ ...seen, used: process.memoryUsage.rss(), disk: disk?.total ?? null, host }) }
+  const host = total > 0 && total < seen.total ? { total, free: current && stat ? Math.max(0, Math.min(total, total - Number(current) + back)) : null }
+    : total > 0 ? { total: seen.total, free: seen.free } : null // the server says the same as Docker: then it is right, however small the disk
+  return { disk, memory: memoryOf({ ...seen, used: process.memoryUsage.rss(), disk: size ?? disk?.total ?? null, host }) }
 }
 export function memoryOf({ total, free, limit, used, disk, host }: { total: number; free: number; limit: number; used: number; disk: number | null; host: { total: number; free: number | null } | null }): Sample['memory'] {
   const all = host ?? (disk !== null && total > 4 * disk ? null : { total, free })

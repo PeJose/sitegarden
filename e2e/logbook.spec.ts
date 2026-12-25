@@ -266,12 +266,14 @@ test('the watchtower has a sign only when sitegarden itself needs a look, and it
   await page.goto('/')
   await expect(page.getByRole('button', { name: 'Watchtower: sitegarden itself', exact: true })).toBeAttached()
   await expect(page.locator('.tower .alarm')).toHaveCount(0)
+  await expect(page.locator('.tower .pennant')).toHaveCount(1) // its state is a shape, not only a colour
   const headline = await page.getByRole('heading', { level: 1 }).textContent()
   const problems = [{ id: 'disk', text: 'The disk is nearly full: 120 MB free of 10.0 GB. Soon nothing can be stored.', since: Date.now() }]
   await page.route('**/api/status', async (r) => { const a = await r.fetch(), j = await a.json(); return r.fulfill({ json: { ...j, server: { ...j.server, problems } } }) })
   await page.goto('/?select=sitegarden:watchtower')
   const tower = page.getByRole('button', { name: 'Watchtower: sitegarden itself, needs a look' })
   await expect(tower.locator('.alarm')).toBeVisible()
+  await expect(tower.locator('.pennant')).toHaveCount(0)
   await shot(page, 'tower-sign')
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(headline!)
   await tower.focus()

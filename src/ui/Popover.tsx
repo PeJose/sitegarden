@@ -116,9 +116,8 @@ export function useNodeCard(nodeId: string) {
 export const known = (id: string) => id === TOWER || !!nodeById(id)
 export const useCard = (id: string) => (id === TOWER ? useTowerCard : () => useNodeCard(id))()
 
-// x/y: the pin's position inside the map box. The card flips below the pin near the top and is clamped to the box.
-export function Popover({ nodeId, x, y, boxW }: { nodeId: string; x: number; y: number; boxW: number }) {
-  const below = y < 430
+// x/y: where the card points to inside the map box, a pin's middle; below: it hangs under that, near the top. It is clamped to the box.
+export function Popover({ nodeId, x, y, below, boxW }: { nodeId: string; x: number; y: number; below: boolean; boxW: number }) {
   const style = { '--x': Math.min(Math.max(x, 147), Math.max(147, boxW - 147)), '--y': y } as React.CSSProperties
   const arrow = { '--x': x, '--y': y } as React.CSSProperties
   const { name, bar, head, facts } = useCard(nodeId)

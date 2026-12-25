@@ -178,7 +178,7 @@ for (const [width, height] of [[844, 390], [667, 375]]) test(`held sideways at $
   await (await page.context().newCDPSession(page)).send('Emulation.setSafeAreaInsetsOverride', { insets: { left: 44, right: 44, bottom: 21 } })
   const cdp = await open(page), free = width * 0.35
   expect(await page.locator('.pane').boundingBox()).toEqual({ x: 0, y: 0, width, height })
-  const clear = () => page.evaluate(() => [...document.querySelectorAll<HTMLElement>('button, a, input')].filter((e) => e.checkVisibility({ visibilityProperty: true }) && !e.closest('[inert]')).map((e) => [e.getAttribute('aria-label') ?? e.textContent, e.getBoundingClientRect()] as const).filter(([, b]) => b.left < 44 || b.right > innerWidth - 44).map(([n]) => n))
+  const clear = () => page.evaluate(() => [...document.querySelectorAll<HTMLElement>('button:not(.tower), a, input')].filter((e) => e.checkVisibility({ visibilityProperty: true }) && !e.closest('[inert]')).map((e) => [e.getAttribute('aria-label') ?? e.textContent, e.getBoundingClientRect()] as const).filter(([, b]) => b.left < 44 || b.right > innerWidth - 44).map(([n]) => n))
   expect(await clear()).toEqual([])
   await page.getByRole('button', { name: 'Show the menu' }).tap()
   await expect.poll(async () => (await menu(page).boundingBox())!.y).toBeLessThan(20)

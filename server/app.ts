@@ -8,8 +8,10 @@ import { bodyLimit } from 'hono/body-limit'
 import { compress } from 'hono/compress'
 import type { ConfigEstate, Positions } from '../src/gen/types'
 import { rngFor } from '../src/gen/rng'
+import { TOWER } from '../src/gen/tower'
 import { createAlerts } from './alerts'
 import { apply, want } from './apply'
+import { arrange, arrangement, NoRoom } from './arrange'
 import { computePlan, estimateMs, missing } from './plan'
 import { createAuth } from './auth'
 import { addEstate, authConfig, bootstrap, canEditConfig, bus, db, flows, forgetPosition, host, http, latestYaml, loadGraph, loadPositions, offered, paths, removeLastEstate, savePositions, schemaJson, secretWarnings, secrets, setNode, setPlugin, TokenError, tokenPins, tokenSections, toRenderConfig, validate } from './config'
@@ -44,6 +46,7 @@ const HARMLESS = /^\/api\/(refresh|want|plan|update\/check|artifacts\/missing|pu
 const ACTIONS: [method: string, path: RegExp, name: string][] = [
   ['POST', /^\/api\/tokens$/, 'token.create'], ['DELETE', /^\/api\/tokens\/\d+$/, 'token.revoke'], ['POST', /^\/api\/update$/, 'update'], ['PUT', /^\/api\/update$/, 'update.auto'],
   ['POST', /^\/api\/apply$/, 'config.apply'], ['PUT', /^\/api\/plugins\/[a-z-]+$/, 'plugin'], ['POST', /^\/api\/estates$/, 'estate.plant'], ['DELETE', /^\/api\/estates\/last$/, 'estate.remove'],
+  ['POST', /^\/api\/arrange$/, 'map.arrange'],
 ]
 export const isOn = (v = '') => !['', '0', 'false', 'off', 'no'].includes(v.trim().toLowerCase())
 export const mode = { readOnly: isOn(process.env.SITEGARDEN_READ_ONLY) } // tests change it
@@ -202,7 +205,7 @@ async function commit(c: Context, yaml: string, source: string, base = db.latest
   if (isToken(c)) { const no = sectionsRefused(yaml) ?? await tokenPins(await validate(yaml)); if (no) throw new TokenError(no) }
   await validate(yaml)
   const rev = db.storeRev(base, yaml, source)
-  if (positions) savePositions(positions) // before the render starts: it must see the positions the client rendered with
+  if (positions) savePositions({ ...(({ [TOWER]: t }) => t && { [TOWER]: t })(loadPositions()), ...positions }) // an `sg` from before 1.12 knows no watchtower; before the render starts: it must see the positions the client rendered with
   bus.emit('config.applied', { rev, source })
   await reloaded()
   return rev
@@ -313,6 +316,26 @@ app.get('/api/deploys', (c) => {
 })
 app.get('/api/audit', manage, (c) => c.json({ readOnly: mode.readOnly, entries: audit.list() }, 200, { 'Cache-Control': 'no-store' }))
 
+// Whether the map is laid out around the watchtower, and the one action that does it for a map from before that, or takes it back. It moves every estate and draws the whole map again, so only a person or the server's own token may ask.
+const estateIds = () => graph.get()?.groups.map((g) => g.id)
+app.get('/api/arrange', (c) => c.json({ ...arrangement(estateIds()), progress: running ? drawing : null, stopped, readOnly: mode.readOnly, may: trusted(c) }, 200, { 'Cache-Control': 'no-store' }))
+app.post('/api/arrange', manage, guard, jsonOnly, async (c) => {
+  const b = (await c.req.json().catch(() => null)) as { to?: unknown } | null
+  if (b?.to !== 'tower' && b?.to !== 'before') return c.json({ error: 'to must be "tower" or "before"' }, 400)
+  c.set('audit', { target: b.to === 'tower' ? 'around the watchtower' : 'as it was before' })
+  let no: string | null
+  try { no = arrange(b.to === 'before', { stopped, ids: estateIds() }) } catch (e) {
+    if (e instanceof NoRoom) no = e.message
+    else if ((e as NodeJS.ErrnoException).code === 'ENOSPC') no = 'The server\'s disk is full, so nothing was changed.'
+    else throw e
+  }
+  if (no) return c.json({ error: no }, 409)
+  log.info(`[map] ${b.to === 'tower' ? 'arranged around the watchtower' : 'put back as it was'} by ${who(c)}`)
+  drawing = null
+  void runApply()
+  return c.json({ ok: true })
+})
+
 app.post('/api/estates', async (c) => {
   // An explicit estate in the body is planted as given; an empty body plants a random one.
   const body = isJson(c) ? (await c.req.json().catch(() => null)) as ConfigEstate | null : null
@@ -335,7 +358,7 @@ app.delete('/api/estates/last', async (c) => {
 // Typed events with stored IDs (see core/events.ts). `release` is emitted whenever `current` moves (this process, or `pnpm sg apply` in another).
 const key = (r: ReturnType<typeof currentRelease>) => r && `${r.id}:${r.rev}`
 app.get('/api/events', eventsHandler(bus, () => key(currentRelease())))
-const graph = createHolder(() => loadGraph(latestYaml()), bus.emit)
+export const graph = createHolder(() => loadGraph(latestYaml()), bus.emit)
 export const scheduler = createScheduler({ db, emit: bus.emit, tell: bus.tell, redact: secrets.redact })
 export const alerts = createAlerts({ db, push, scheduler, held: flows.arriving, redact: secrets.redact, about: (id) => { const g = graph.get(), n = g?.nodes.find((x) => x.id === id); return g?.groups.find((x) => x.id === n?.group)?.label } })
 bus.on(alerts.on)
@@ -390,23 +413,29 @@ const debounce = (ms: number, f: () => void) => { let t: ReturnType<typeof setTi
 // Apply on startup (a no-op when the current release already matches) and after every config change.
 export const engine = { apply } // swapped for a stub in tests
 let running = false, again = false, lastProgress = 0
+let drawing: { done: number; total: number } | null = null, stopped = false // stopped: the last apply failed
 const progress = (done: number, total: number) => { // about four a second, plus the last one
+  drawing = { done, total }
   if (done < total && Date.now() - lastProgress < 250) return
   lastProgress = Date.now()
   bus.emit('apply.progress', { rev: db.latestRev(), done, total })
 }
 async function runApply() {
   if (running) { again = true; return }
-  running = true
+  running = true; stopped = false; drawing = null
   try {
     do {
       again = false
-      const s = await engine.apply((m) => log.info(`[apply] ${m}`), () => again, progress)
-      log.info(`[apply] ${s.aborted ? 'superseded' : 'done'} in ${s.ms} ms`, s.rendered)
+      try {
+        const s = await engine.apply((m) => log.info(`[apply] ${m}`), () => again, progress)
+        log.info(`[apply] ${s.aborted ? 'superseded' : 'done'} in ${s.ms} ms`, s.rendered)
+      } catch (e) {
+        log.error('[apply] failed, still serving the previous release:', (e as Error).message)
+        if (again) continue // something else was asked for meanwhile: that is drawn now
+        stopped = true
+        bus.emit('apply.failed', { rev: db.latestRev(), message: (e as Error).message }) // the CLI is waiting for this rev
+      }
     } while (again)
-  } catch (e) {
-    log.error('[apply] failed, still serving the previous release:', (e as Error).message)
-    bus.emit('apply.failed', { rev: db.latestRev(), message: (e as Error).message }) // the CLI is waiting for this rev
   } finally { running = false }
 }
 // A good reload re-plans the checks (plugins were reloaded first) and re-renders. A deploy under way, or a changed workflow, is looked at right away.

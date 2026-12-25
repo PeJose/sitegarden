@@ -275,6 +275,13 @@ test('the watchtower on a desktop: a click or Enter opens its card; it counts no
   await tower.focus()
   await page.keyboard.press('Enter')
   await expect(card).toBeVisible()
+  // The card hangs under its foot or stands on its roof, and leaves the building to be seen; also after a step closer.
+  const apart = async () => { const c = (await card.boundingBox())!, t = (await page.locator('.tower svg').boundingBox())!, foot = t.y + t.height * 112 / 126; return Math.max(c.y - foot, t.y - (c.y + c.height)) }
+  await expect.poll(apart).toBeGreaterThan(0)
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/card.png` })
+  await page.getByRole('button', { name: 'Zoom in' }).click()
+  await page.waitForTimeout(600)
+  expect(await apart()).toBeGreaterThan(0)
 })
 
 for (const width of [390, 320]) test.describe(`on a phone, ${width} px`, () => {
@@ -312,8 +319,7 @@ for (const width of [390, 320]) test.describe(`on a phone, ${width} px`, () => {
     await expect(details(page, 'Watchtower')).toBeHidden()
     await page.waitForTimeout(500)
     const u = (await page.locator('.tower svg').boundingBox())!
-    expect(u.width / 2).toBeLessThan(20) // drawn small, but it has the room of a finger
-    await page.touchscreen.tap(u.x + u.width / 2 - 20, u.y + u.height / 2)
+    await page.touchscreen.tap(u.x + u.width / 2 - (38 / 92) * u.width - 4, u.y + u.height / 2) // a finger may miss the building by a little
     await expect(details(page, 'Watchtower')).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   })

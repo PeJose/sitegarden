@@ -4,7 +4,7 @@ import type { Deploy } from '../mock/types'
 import { calm, onMotion, watched } from '../motion'
 import type { WorldData } from '../world'
 import { arc, boxOf, inView, phase, placeAt, track, TRIP, tripMs, type Track } from './path'
-import { towerAt } from './tower'
+import { LAMP, towerAt } from './tower'
 import { createPings, createTrips, WAVE } from './trips'
 import { frames, viewport } from './viewport'
 
@@ -145,7 +145,7 @@ export function createStage(host: HTMLElement) {
       roads = new Map(next.estates.flatMap((e) => e.roads.map((r) => [r.id, r])))
       pins = new Map(next.estates.flatMap((e) => Object.entries(e.pins)))
       const [x, y] = towerAt(next)
-      tower = [x, y - 34] // its lamp
+      tower = [x, y - LAMP]
       again()
     },
     destroy() { offs.forEach((f) => f()); world = null; again() },

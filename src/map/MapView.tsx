@@ -157,7 +157,7 @@ export function MapView({ world, scheme, size, collapsed, phone, focus, onSelect
     viewport.animateTo(to, ms, (t) => 1 - (1 - t) ** 3).then((arrived) => arrived && endFlight())
   }, [collapsed, size.w, size.h, world.bounds])
   // Level of detail by on-screen size, as CSS variables the pins and chips read: chips (11.5 px text) fade out below ~10 px, pins never shrink under ~24 px.
-  const lod = { '--pin-k': Math.max(1, 24 / (30 * zoom)), '--tower-k': towerScale(zoom), '--chip-o': Math.min(1, Math.max(0, (11.5 * zoom - 9) / 1.5)), '--hover-k': Math.min(2.5, Math.max(1, 11 / (11.5 * zoom))) } as CSSProperties
+  const lod = { '--pin-k': Math.max(1, 24 / (30 * zoom)), '--tower-k': towerScale(zoom), '--alarm-k': Math.max(1, 13 / (29 * zoom * towerScale(zoom))), '--chip-o': Math.min(1, Math.max(0, (11.5 * zoom - 9) / 1.5)), '--hover-k': Math.min(2.5, Math.max(1, 11 / (11.5 * zoom))) } as CSSProperties
   return (
     <div style={{ display: 'contents', ...lod }}>
       <WorldLayer world={world} scheme={scheme} size={size} />

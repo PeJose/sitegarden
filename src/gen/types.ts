@@ -6,7 +6,8 @@ export interface ConfigNode { id: string; type: string; [k: string]: unknown }
 export interface ConfigEdge { from: string; to: string; type: string; label?: string }
 export interface ConfigEstate { id: string; label: string; nodes: ConfigNode[]; edges: ConfigEdge[] }
 export interface Config { accountSeed: string; estates: ConfigEstate[] }
-export type Positions = Record<string, { x: number; y: number }>
+export interface Seat { x: number; y: number; centre?: boolean } // of the watchtower, its foot; centre: the map is laid out around it
+export type Positions = Record<string, Seat> // by estate id, and the watchtower's (tower.ts)
 
 export interface Tree { x: number; y: number; s: number }
 export interface Patch { x: number; y: number; r: number; fill: string; o: number }
@@ -36,11 +37,12 @@ export interface Cell {
   trees: Tree[]; patches: { d: string; fill: string }[]
 }
 export interface Gate { estate: string; at: Pt; street: Pt; outer: string; d: string } // outer: street end -> gate (grey, like the streets); d: gate -> garden path to the nearest building (coloured)
-export interface Hood { angle: number; pivot: Pt; cells: Cell[]; gates: Gate[] }
+export interface Hood { angle: number; pivot: Pt; cells: Cell[]; gates: Gate[]; lanes?: string[] } // lanes: from the street grid to a watchtower in the centre
 export interface World {
   seed: string
   bounds: { x: number; y: number; w: number; h: number }
   estates: Estate[]
   hood: Hood
   positions: Positions
+  tower: Seat
 }

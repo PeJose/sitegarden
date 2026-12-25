@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
+
+const VERSION = (JSON.parse(readFileSync('package.json', 'utf8')) as { version: string }).version // another one would make the page look for a new version
 
 const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }
 const sheet = (page: Page) => page.getByRole('region', { name: 'Settings', exact: true }), gear = (page: Page) => page.getByRole('button', { name: 'Settings', exact: true })
@@ -7,7 +10,7 @@ const path = (page: Page) => page.evaluate(() => location.pathname)
 const shot = async (page: Page, name: string) => { if (process.env.SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` }) } }
 const ALL = ['General', 'Notifications', 'Integrations', 'Security', 'Advanced']
 const problems = (page: Page, list: { id: string; text: string }[], more: object = {}) => page.route('**/api/status', async (r) => { const a = await r.fetch(), j = await a.json(); return r.fulfill({ json: { ...j, server: { ...j.server, problems: list.map((p) => ({ ...p, since: 1 })) }, ...more } }) })
-const update = (page: Page, more: object = {}) => page.route('**/api/update', (r) => r.fulfill({ json: { enabled: true, current: '1.11.0', latest: '1.12.0', checkedAt: Date.now(), failed: false, available: true, auto: false, agent: true, last: null, ...more } }))
+const update = (page: Page, more: object = {}) => page.route('**/api/update', (r) => r.fulfill({ json: { enabled: true, current: VERSION, latest: '99.0.0', checkedAt: Date.now(), failed: false, available: true, auto: false, agent: true, last: null, ...more } }))
 
 // The server is the same for all files: no tokens that others have made.
 test.beforeEach(async ({ request }) => {
@@ -23,7 +26,7 @@ test.describe('on a phone', () => {
     await gear(page).tap()
     await expect(title(page, 'Settings')).toBeFocused()
     await expect(sheet(page).getByRole('link')).toHaveCount(5)
-    await expect(row(page, 'General')).toContainText('1.12.0 is available')
+    await expect(row(page, 'General')).toContainText('99.0.0 is available')
     await expect(row(page, 'General').locator('.flag.new')).toBeVisible()
     await expect(row(page, 'Security')).toContainText('Sign-in is off, no tokens')
     await expect(row(page, 'Advanced')).toContainText('All well, config revision')
@@ -152,7 +155,7 @@ test('on a desktop a menu stands beside the category; Esc, once, and back lead t
 test('nothing that Settings had is lost', async ({ page }) => {
   await update(page)
   const has: Record<string, (string | RegExp)[]> = {
-    general: ['Fun', 'Boring', 'The garden map.', 'Version 1.12.0 is available.', 'What is new', 'Update to 1.12.0', 'Check for updates', 'Last checked', 'Update automatically'],
+    general: ['Fun', 'Boring', 'The garden map.', 'Version 99.0.0 is available.', 'What is new', 'Update to 99.0.0', 'Check for updates', 'Last checked', 'Update automatically'],
     notifications: ['This device', 'Other devices'],
     integrations: ['essentials', 'loaded', 'GitHub status'],
     security: ['Generate', 'Who did what', 'read statuses and change the map without signing in'],
@@ -329,6 +332,79 @@ test('a problem is said in its category; the gear has a mark only for what waits
   await shot(page, 'problems')
 })
 
+for (const phone of [true, false]) test.describe(phone ? 'the map, on a phone' : 'the map, on a desktop', () => {
+  if (phone) test.use(PHONE)
+  test('a map from before 1.12 can be arranged around the watchtower: it says what that means, asks, follows the drawing, and offers the way back', async ({ page }) => {
+    let now: object = { around: false, undo: false, drawing: false, stopped: false, progress: null, readOnly: false, may: true }
+    const asked: unknown[] = []
+    await page.route('**/api/arrange', (r) => {
+      if (r.request().method() === 'GET') return r.fulfill({ json: now })
+      const { to } = r.request().postDataJSON() as { to: string }
+      asked.push(to)
+      now = to === 'tower' ? { ...now, around: true, undo: true, drawing: true, progress: { done: 12, total: 376 } } : { ...now, around: false, undo: false, drawing: false, progress: null }
+      return r.fulfill({ json: { ok: true } })
+    })
+    await page.goto('/settings/advanced')
+    const map = sheet(page).locator('.group', { has: page.getByRole('heading', { name: 'The map', exact: true }) }), start = map.getByRole('button', { name: 'Arrange the map around the watchtower' })
+    await start.click()
+    await expect(map).toContainText('Every estate gets a new place, and the server draws the whole map again')
+    await expect(map).toContainText('some minutes')
+    await expect(map.getByRole('button', { name: 'No', exact: true })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(start).toBeFocused()
+    await expect(sheet(page)).toBeVisible()
+    expect(asked).toEqual([])
+    await start.click()
+    await shot(page, `arrange-${phone ? 390 : 1280}`)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await map.getByRole('button', { name: 'Yes, go on' }).click()
+    await expect(map).toContainText('12 of 376 pieces are ready')
+    await expect(start).toHaveCount(0)
+    await expect(map.getByRole('button', { name: 'Stop, and keep the earlier map' })).toBeVisible()
+    now = { ...now, drawing: false, progress: null }
+    await expect(map).toContainText('The estates stand around the watchtower')
+    await map.getByRole('button', { name: 'Go back to the earlier map' }).click()
+    await map.getByRole('button', { name: 'Yes, go on' }).click()
+    await expect(start).toBeVisible()
+    expect(asked).toEqual(['tower', 'before'])
+    now = { ...now, readOnly: true }
+    await page.reload()
+    await expect(map).toContainText('Read-only mode is on')
+    await expect(map.getByRole('button')).toHaveCount(0)
+  })
+})
+
+test('going back that failed: it says which map is still shown, and can be tried again or left', async ({ page }) => {
+  let now: object = { around: false, undo: false, drawing: true, back: true, stopped: true, progress: null, readOnly: false, may: true }, full = true
+  const asked: string[] = []
+  await page.route('**/api/arrange', (r) => {
+    if (r.request().method() === 'GET') return r.fulfill({ json: now })
+    asked.push((r.request().postDataJSON() as { to: string }).to)
+    if (full) return r.fulfill({ status: 409, json: { error: 'There is not enough room on the server\'s disk: drawing this map needs about 124 MB, and 60 MB are free. The present map stays.' } })
+    now = asked.at(-1) === 'before' ? { ...now, stopped: false, progress: { done: 3, total: 376 } } : { ...now, around: true, undo: true, drawing: false, back: false }
+    return r.fulfill({ json: { ok: true } })
+  })
+  await page.goto('/settings/advanced')
+  const map = sheet(page).locator('.group', { has: page.getByRole('heading', { name: 'The map', exact: true }) }), again = map.getByRole('button', { name: 'Go back to the earlier map' }), yes = map.getByRole('button', { name: 'Yes, go on' })
+  await expect(map).toContainText('The map around the watchtower is still shown.')
+  await expect(map.getByRole('button', { name: /^Arrange the map/ })).toHaveCount(0)
+  await again.click(); await yes.click()
+  await expect(map.getByRole('alert')).toContainText('needs about 124 MB')
+  full = false
+  await again.click(); await yes.click()
+  await expect(map).toContainText('The earlier map is being drawn, 3 of 376 pieces are ready')
+  await expect(again).toHaveCount(0)
+  await map.getByRole('button', { name: 'Stop, and keep the present map' }).click(); await yes.click()
+  await expect(map).toContainText('The estates stand around the watchtower')
+  expect(asked).toEqual(['before', 'before', 'tower'])
+})
+
+test('the map of a new garden is arranged already', async ({ page }) => {
+  await page.goto('/settings/advanced')
+  await expect(sheet(page)).toContainText('The estates stand around the watchtower')
+  await expect(sheet(page).getByRole('button', { name: /^Arrange the map/ })).toHaveCount(0)
+})
+
 test('Settings opens although there is no map', async ({ page }) => {
   await page.route('**/api/release', (r) => r.fulfill({ status: 503, json: { pending: true } }))
   await page.goto('/settings/advanced')
@@ -337,12 +413,12 @@ test('Settings opens although there is no map', async ({ page }) => {
 
 for (const [width, height] of [[320, 568], [390, 844], [844, 390], [568, 320], [1280, 800]]) test(`fits ${width}x${height}: nothing sticks out, everything to tap is 44 px high`, async ({ browser, baseURL }) => {
   const touch = width < 1000, page = await browser.newPage({ baseURL, viewport: { width, height }, hasTouch: touch, isMobile: touch }), night = width === 390 || width === 1280
-  await update(page, { last: { state: 'rolledback', version: '1.12.0' } })
+  await update(page, { last: { state: 'rolledback', version: '99.0.0' } })
   await page.route('**/api/tokens', (r) => r.fulfill({ json: [{ id: 1, name: 'a-token-with-a-name-that-is-as-long-as-anybody-would-ever-want-it', created: 1, last_used: Date.now() }] }))
   await page.route('**/api/settings', async (r) => { const a = await r.fetch(); return r.fulfill({ json: { ...await a.json(), demo: false, offers: [{ id: 'github', offer: 'GitHub status', on: true, secrets: [{ name: 'GITHUB_DEPLOY', state: 'set' }] }], deploys: [{ node: 'fernhill-repo', workflow: 'deploy-to-production-with-a-long-name.yml', ref: 'main' }], signIn: { mode: 'tailscale', user: 'somebody.with.a.long.name@example.com', by: 'tailscale' } } }) })
   for (const c of ['', ...ALL]) {
     await page.goto(`/settings${c && `/${c.toLowerCase()}`}?theme=${night ? 'night' : 'light'}`)
-    await expect(sheet(page)).toContainText(c === 'Advanced' ? 'Backup' : c === 'Security' ? 'Who did what' : c === 'Notifications' ? 'Other devices' : c === 'Integrations' ? 'essentials' : 'The update to 1.12.0 failed'.slice(0, c ? 0 : undefined))
+    await expect(sheet(page)).toContainText(c === 'Advanced' ? 'Backup' : c === 'Security' ? 'Who did what' : c === 'Notifications' ? 'Other devices' : c === 'Integrations' ? 'essentials' : 'The update to 99.0.0 failed'.slice(0, c ? 0 : undefined))
     await shot(page, `${width}-${c || 'list'}`)
     expect(await sheet(page).evaluate((s) => {
       const out: string[] = [], inner = s.querySelector('.inner')!

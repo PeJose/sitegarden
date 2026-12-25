@@ -22,6 +22,7 @@ services:
       - sg-data:/data
       - ./sitegarden.yaml:/app/sitegarden.yaml:ro
       # How much memory this server has and uses: on a small rented one Docker itself shows that of the whole physical machine.
+      # Without these two lines Settings does not show the server's memory when it is more than 4 times the data disk, also when it is right: much memory, small disk.
       - /proc/meminfo:/run/host-meminfo:ro
       - /sys/fs/cgroup:/run/host-cgroup:ro
     # secrets: SITEGARDEN_API_TOKEN_FILE, SITEGARDEN_PASSWORD_HASH_FILE (or the plain names) and any plugin secrets

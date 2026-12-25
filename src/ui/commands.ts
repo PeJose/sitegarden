@@ -25,7 +25,8 @@ const SETTINGS: [title: string, sub: string, words: string, to: Category, spot?:
   ['Integrations', 'Settings: plugins, GitHub, deploys', 'plugin plugins github secrets workflow', 'integrations'],
   ['Security', 'Settings: sign-in, tokens, who did what', 'login read-only audit', 'security'],
   ['API tokens', 'Settings, Security', 'token key ci sg generate revoke', 'security', 'tokens'],
-  ['Advanced', 'Settings: versions, config, the server', 'server health storage disk memory config revision demo dev tools', 'advanced'],
+  ['Arrange the map', 'Settings, Advanced', 'watchtower tower centre layout estates places around', 'advanced', 'map'],
+  ['Advanced', 'Settings: versions, config, the server, the map', 'server health storage disk memory config revision demo dev tools', 'advanced'],
 ]
 
 // Everything that can be typed for, as things are now. `first`: what is offered before anything is typed.

@@ -12,7 +12,7 @@ import { createHttp } from './core/http'
 import { log, sink } from './core/log'
 import { createSecrets } from './core/secrets'
 import { createHost, offers, withDemo } from './core/plugins'
-import { DATA, writeAtomic } from './store'
+import { art, currentRelease, DATA, writeAtomic } from './store'
 
 export const CONFIG_FILE = path.resolve(process.env.SITEGARDEN_CONFIG ?? path.join(import.meta.dirname, '../sitegarden.yaml'))
 const POSITIONS = path.join(DATA, 'positions.json') // layout results live apart from the YAML so it stays human
@@ -106,10 +106,22 @@ export function toRenderConfig(g: Graph): Config {
   }
 }
 export const loadConfig = async () => toRenderConfig(await loadGraph(latestYaml()))
-export function loadPositions(): Positions {
-  try { return JSON.parse(fs.readFileSync(POSITIONS, 'utf8')) } catch { return {} }
+// The places in a file; null when there are none, because it is missing, cut off or something else.
+function placesIn(file: string, of: (json: any) => unknown = (x) => x): Positions | null {
+  try {
+    const p = of(JSON.parse(fs.readFileSync(file, 'utf8')))
+    const all = p && typeof p === 'object' && !Array.isArray(p) ? Object.entries(p as Positions).filter(([, at]) => Number.isFinite(at?.x) && Number.isFinite(at?.y)) : []
+    return all.length ? Object.fromEntries(all) : null
+  } catch { return null }
 }
-export const savePositions = (p: Positions) => writeAtomic(POSITIONS, JSON.stringify(p))
+// Without the file the published map still knows where everything stands. Only when there is none either is it a new map: else a lost file would move every estate and draw all of it again.
+export function loadPositions(): Positions {
+  const own = placesIn(POSITIONS)
+  if (own) return own
+  const r = currentRelease()
+  return (r?.world ? placesIn(art(r.world), (w) => w.positions) : null) ?? {}
+}
+export const savePositions = (p: Positions) => writeAtomic(POSITIONS, JSON.stringify(p), true)
 
 // Edits take and give YAML text and keep its comments and layout.
 function edit<T extends object | null>(text: string, f: (doc: YAML.Document) => T): { yaml: string; out: T } {
