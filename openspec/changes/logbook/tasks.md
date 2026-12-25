@@ -7,5 +7,6 @@
 - [x] 1.5 Live entries wait behind a button; nothing is asked for on a timer. Verify: e2e.
 - [x] 1.6 Self-monitoring and its two notifications. Verify: unit tests for thresholds and the rate; e2e for the sign.
 - [x] 1.7 Docs, changelog, version 1.10.0.
+- [x] 1.10 A full disk, a paused machine, a slow service, an update that cannot load the config. Verify: unit tests with a database that takes nothing, `update.sh` with a made-up docker, once on a full tmpfs.
 - [ ] 1.8 On the owner's server and phone: real deploys, and how the thresholds hold on 1 GB.
 - [ ] 1.9 With a real screen reader.

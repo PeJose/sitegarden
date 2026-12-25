@@ -15,7 +15,7 @@ Homelab mappers think in servers and racks, link dashboards are tiles, and uptim
 - **Find and do from the keyboard.** `Ctrl+K`, `⌘K` or `/` opens a command bar that finds nodes, links and actions, arrow keys walk over the map, and `?` lists the keys. On a phone the command bar is in the menu.
 - **GitHub status.** A repo shows whether its CI passes, its recent runs, the latest commits and the pull requests waiting to ship. Read only, off until you turn it on.
 - **Deploy from the map.** Start a repo's deploy workflow, run its failed jobs again or cancel it, and follow that run to its end. Every action is written down.
-- **Deploys and Activity.** A list of the deploys of all repos, and one time line of what happened: outages, deploys, who did what, config revisions. Every list has a filter.
+- **Deploys and Activity.** A list of the deploys of all repos, and one time line of what happened: outages, deploys, who did what, config revisions. Every list has a filter. Deploys follows the latest runs of each workflow: running a very old one again on GitHub does not bring it back, and after a repo is renamed its list begins anew.
 - **Rendered on the server.** The map is rendered once into content-addressed image tiles; the browser only downloads them. Unchanged config renders nothing.
 - **Config in git.** One `sitegarden.yaml` describes your projects. `plan` shows what would change on the server, `apply` stores it as the next revision and renders it.
 
@@ -290,16 +290,18 @@ Once a minute the server looks at itself. When something is wrong the watchtower
 
 | What | When |
 |---|---|
-| Checks late | one waited more than 2 minutes for its turn; "stopped" from 10 minutes |
+| Checks late | one waits more than 2 minutes for its turn |
+| Checks stopped | none has begun for 10 minutes although some should have, or the config could not be loaded. This is the one you are notified of. A config without checks is fine |
+| A slow service | checks that ask one service in turn, such as GitHub, are 10 minutes behind; the others are not affected |
 | Disk | under 1 GB free (or 10 % of a small disk): an update may not fit. Under 200 MB (or 2 %): nearly full |
 | Memory | under 64 MB free for 5 minutes |
 | Database | old rows were not archived for 3 days |
 | GitHub | unreachable, token refused or request limit reached, for 10 minutes |
-| Plugins, notifications | a plugin did not load; the last notification to a device was not delivered |
+| Plugins, notifications | a plugin did not load; the last notification to a device was not delivered; forgotten after a day without another failure |
 
 The details also show the last backup, but only the ones the updater makes: sitegarden knows nothing of backups you make yourself.
 
-**What this does not cover:** a server that is off, has no power or no network, or whose app does not start, cannot tell you anything, and neither can a map that nobody opens. A full disk may also keep the notification about it from being sent, which is why it comes early. If you need to know that the server is gone, let something outside of it ask for `/api/health` (it needs no login), for example a free uptime service or a second machine in your tailnet.
+**What this does not cover:** a server that is off, has no power or no network, or whose app does not start, cannot tell you anything, and neither can a map that nobody opens. A full disk may also keep the notification about it from being sent, which is why it comes early. With a full disk the app goes on and the open map shows what the checks find, but nothing is kept: a restart forgets it, "down" and "back up" notifications may not arrive, and nothing can be changed. Once there is room it stores again by itself. If you need to know that the server is gone, let something outside of it ask for `/api/health` (it needs no login), for example a free uptime service or a second machine in your tailnet.
 
 ### Updating
 
@@ -309,7 +311,7 @@ The details also show the last backup, but only the ones the updater makes: site
 sudo ./deploy/update.sh install     # uninstall removes it; logs: journalctl -u sitegarden-update-<folder name>
 ```
 
-Settings then offers new versions with an Update button and a switch for automatic updates (off by default, never to a new major version). The updater looks for a request every minute, downloads the image, stops the app for the time of a backup, and starts the new version. When that does not answer within two minutes, the previous version and its data come back. The last two backups stay in `/var/backups/<folder name>`. It updates the app image only: changes to `docker-compose.yml`, `deploy/` and the Tailscale image are still yours to pull.
+Settings then offers new versions with an Update button and a switch for automatic updates (off by default, never to a new major version). The updater looks for a request every minute, downloads the image, stops the app for the time of a backup, and starts the new version. When that does not answer within two minutes, or cannot load the config that the version before it could, the previous version and its data come back. The last two backups stay in `/var/backups/<folder name>`. It updates the app image only: changes to `docker-compose.yml`, `deploy/` and the Tailscale image are still yours to pull.
 
 **From your machine.** Every release publishes a multi-arch image (`ghcr.io/pejose/sitegarden:<version>` and `:latest`). `pnpm sg deploy` updates the server over SSH and prints the running version, or the last 30 log lines (exit 5) when the app does not come up. You choose where the image is built:
 

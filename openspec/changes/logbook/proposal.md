@@ -28,6 +28,7 @@ The map shows now. It does not say what was deployed last week, what happened du
 - **The server looks at itself once a minute and stores no measurements.** 0.04 ms of CPU each time. Sizes of the map files are counted when somebody opens the watchtower, at most every ten minutes.
 - **Few and plain thresholds**, each with its reason next to it in `server/health.ts`: late is more than the shortest check interval, low is where an update no longer fits, short breaks are not shown.
 - **The sign is still**, it differs in shape and is part of the button's name, and never changes how many nodes grow well: sitegarden is not one of them.
+- **`/api/health` stays 200 without a config** and says `map: false`: a failing answer would make a wrong config look like a broken version. The updater compares with what the version before said, so a mistake that was there already never takes an update back.
 - **Two notifications, no more**: checks stopped, disk nearly full. Once a day for each, also over a restart. The rest can wait until somebody opens the map.
 - **Nothing for a dead server.** It cannot report itself; the README says what can.
 

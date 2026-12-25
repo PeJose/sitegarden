@@ -13,6 +13,10 @@ The app SHALL list the deploys of all followed workflows, newest first with runn
 - **WHEN** a running deploy ends while the list is open
 - **THEN** its row says how it ended, where it was
 
+#### Scenario: GitHub gives a new deploy its id
+- **WHEN** the run of a deploy just started becomes known
+- **THEN** its row stays where it is
+
 ### Requirement: Activity list
 The app SHALL show status changes, deploys, actions of people, config revisions and app updates as one time line, page by page without gaps or duplicates, and SHALL filter it by kind and by estate or node. Repeated changes of one node SHALL be one line that can be opened.
 
@@ -26,7 +30,7 @@ The app SHALL show status changes, deploys, actions of people, config revisions 
 
 #### Scenario: Something happens while the list is open
 - **WHEN** new entries arrive
-- **THEN** no row moves until "Show new" is pressed
+- **THEN** no row moves and none is covered until the button for them is pressed
 
 ### Requirement: Lists
 Every list SHALL have a text filter, SHALL be reachable from the menu, the command bar and the plain view, and a row SHALL lead to its node. At 320 px nothing SHALL scroll sideways and every target SHALL be at least 44 px high.
