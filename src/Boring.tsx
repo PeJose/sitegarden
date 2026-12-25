@@ -16,6 +16,8 @@ import { next } from './map/walk'
 import type { Style } from './prefs'
 import { Stale } from './ui/Stale'
 import { onAsk } from './select'
+import { onOpenList } from './lists'
+import { extConfig, registry } from './ext/registry'
 import { plantEstate } from './world'
 
 // Boring.dc.html: same data, no ornaments. Estates are cards in a 2-column board; nodes sit in flow order inside their card.
@@ -98,7 +100,10 @@ function Side({ n }: { n: MockNode }) {
 export function Boring({ page, setStyle, showKeys }: { page: SettingsPage; setStyle: (s: Style) => void; showKeys: () => void }) {
   const [sel, setSel] = useState(new URLSearchParams(location.search).get('select') ?? nodes[0].id)
   const { leave } = page
-  useEffect(() => onAsk((id) => { leave(); setSel(id) }), [leave])
+  const [panel, setPanel] = useState<string | null>(() => { const p = new URLSearchParams(location.search).get('panel'); return p && `tab:essentials:${p}` })
+  const tabs = registry.resolve('sidepanel', 'tabs', extConfig.extensions)
+  useEffect(() => onAsk((id) => { leave(); setPanel(null); setSel(id) }), [leave])
+  useEffect(() => onOpenList((tab) => { leave(); setPanel(tab) }), [leave])
   const bd = board(), side = useRef<HTMLDivElement>(null), [toast, say] = useToast()
   const [stop, setStop] = useState(sel) // all nodes together are one stop of the Tab key
   const show = (id: string) => { setSel(id); setStop(id); requestAnimationFrame(() => side.current?.querySelector('.b-side')?.scrollIntoView({ block: 'nearest' })) }
@@ -107,6 +112,7 @@ export function Boring({ page, setStyle, showKeys }: { page: SettingsPage; setSt
     const s = shortcut(e), at = document.activeElement?.closest<HTMLElement>('[data-node]')?.dataset.node
     if (!s || location.pathname === '/settings') return
     if (s === 'palette') { e.preventDefault(); openPalette() }
+    if (s === 'escape' && panel) return setPanel(null)
     if ((s !== 'left' && s !== 'right' && s !== 'up' && s !== 'down') || !(at || document.activeElement === document.body)) return
     const to = at ? next(at, s, Object.entries(bd.pos)) : stop
     if (to) { e.preventDefault(); boxOf(to)?.focus() }
@@ -137,6 +143,9 @@ export function Boring({ page, setStyle, showKeys }: { page: SettingsPage; setSt
         </button>
         <button className="b-sq to-settings" aria-label="Settings" onClick={page.show}>{gear}</button>
       </header>
+      <nav key="lists" className="b-lists" aria-label="Lists">{tabs.map((t) => <button key={t.id} className="b-btn" aria-expanded={panel === t.id} onClick={() => setPanel(panel === t.id ? null : t.id)}>{t.title ?? t.id}</button>)}</nav>
+      {!!st.server?.problems.length && <div key="server" className="b-warn" role="status"><b>sitegarden itself needs a look</b>{st.server.problems.map((p) => <span key={p.id}>{p.text}</span>)}</div>}
+      {panel && <div key="panel">{tabs.find((t) => t.id === panel)?.render({ onClose: () => setPanel(null), onPick: (id: string) => { setPanel(null); show(id); boxOf(id)?.focus() } })}</div>}
       {toast && <div key="toast" /* else it takes over the element after it, with the focus in there */ className="toast" role="status">{toast}</div>}
       <div key="main" className="b-main" ref={side}>
         <div className="b-board"><div className="b-stage" style={{ height: bd.height }}>

@@ -3,7 +3,7 @@ import { nodeById, nodes } from '../mock/data'
 import type { Deploy, EngineState, FlowResult, Link, NodeState, Words } from '../mock/types'
 
 export const still = typeof location !== 'undefined' && new URLSearchParams(location.search).has('still') // screenshots: snapshot only, no events
-export interface Snapshot { lastEventId: number; demo: boolean; readOnly?: boolean; flows?: Deploy[]; failed?: { edgeId: string; at: number }[]; server?: { version: string; startedAt: number; now: number }; words?: Words; nodes: Record<string, Omit<NodeState, 'lastChecked' | 'since'> & { lastChecked: number | null; since: number | null }> }
+export interface Snapshot { lastEventId: number; demo: boolean; readOnly?: boolean; flows?: Deploy[]; failed?: { edgeId: string; at: number }[]; server?: { version: string; startedAt: number; now: number; problems?: { id: string; text: string; since: number }[] }; words?: Words; nodes: Record<string, Omit<NodeState, 'lastChecked' | 'since'> & { lastChecked: number | null; since: number | null }> }
 export interface Reading { snap: Snapshot | null; link: Link; at: number; from: number } // `at`: when the server gave this answer; `from`: how many events had arrived when it was asked
 
 // What happens in a moment and leaves nothing in the state. asked: somebody pressed "Check now" on this page.
@@ -23,6 +23,7 @@ class Live {
   private syncing: Promise<boolean> | null = null
   private subs = new Set<() => void>()
   private ears = new Set<(s: Signal) => void>()
+  private readers = new Set<(type: string, check?: string) => void>()
   private asked = new Set<string>()
   private replayed = 0 // until then events may be old ones, sent again after a break: those are news, but nothing that happens now
   unsure = false // back after a long time away and not answered yet: what was on its way may long be over
@@ -32,6 +33,9 @@ class Live {
   subscribe = (fn: () => void) => (this.subs.add(fn), () => void this.subs.delete(fn))
 
   onSignal = (fn: (s: Signal) => void) => (this.ears.add(fn), () => void this.ears.delete(fn))
+  // For the open lists: something came that may be in them, of this type (`load`: everything was read again). They ask the server for it themselves.
+  onNews = (fn: (type: string, check?: string) => void) => (this.readers.add(fn), () => void this.readers.delete(fn))
+  news(type: string, check?: string) { if (!still) this.readers.forEach((f) => f(type, check)) }
   private tell(s: Signal) { this.ears.forEach((f) => f(s)) }
   opened() { this.replayed = Date.now() + REPLAY_MS }
   pulse(edgeId: string) { if (!still) this.tell({ is: 'pulse', edgeId }) }
@@ -53,9 +57,10 @@ class Live {
       return [n.id, s ? { ...s, lastChecked: s.lastChecked ?? 0, since: s.since ?? now } : { status: 'unknown', lastChecked: 0, since: now, responseMs: null, history: [], checks: [] }]
     }))
     const demo = link === 'live' && !!snap?.demo, played = demo || !snap ? this.state.deploys.filter((d) => d.played) : []
-    this.set({ link, words: snap?.words ?? this.state.words, readOnly: snap ? !!snap.readOnly : this.state.readOnly, deploys: snap ? [...snap.flows ?? [], ...played] : this.state.deploys, server: !snap ? this.state.server : snap.server ? { version: snap.server.version, startedAt: at - (snap.server.now - snap.server.startedAt) } : null, // the two clocks may differ
+    this.set({ link, words: snap?.words ?? this.state.words, readOnly: snap ? !!snap.readOnly : this.state.readOnly, deploys: snap ? [...snap.flows ?? [], ...played] : this.state.deploys, server: !snap ? this.state.server : snap.server ? { version: snap.server.version, startedAt: at - (snap.server.now - snap.server.startedAt), problems: snap.server.problems ?? [] } : null, // the two clocks may differ
       failed: snap ? { ...Object.fromEntries((snap.failed ?? []).map((f) => [f.edgeId, f.at])), ...(demo ? this.lost : {}) } : this.state.failed, seen: snap ? at : this.state.seen, demo })
     if (snap && from < this.count) this.recent.slice(from - this.count).forEach((x) => this.update(...x))
+    this.news('load')
   }
   // The service worker answers with the saved statuses when the server does not, and says when they were saved; `fresh` takes only the server's word.
   snapshot = async (fresh = false): Promise<Reading> => {
@@ -84,11 +89,12 @@ class Live {
     this.set(this.state.link === 'live' ? { seen: now } : {})
     this.ping(node)
   }
-  apply(type: string, e: { id?: string; to?: string | null; edgeId?: string | null; t0?: number; node: string; status?: NodeState['status']; result?: FlowResult; ms?: number; check?: string; detail?: string; since?: number; failed?: number | null }, id: number) {
+  apply(type: string, e: { id?: string; to?: string | null; edgeId?: string | null; t0?: number; node: string; status?: NodeState['status']; result?: FlowResult; ms?: number; check?: string; detail?: string; since?: number; failed?: number | null; problems?: { id: string; text: string; since: number }[] }, id: number) {
     this.count++
     this.recent.push([type, e, id])
     if (this.recent.length > 1000) this.recent.splice(0, 500)
     this.update(type, e, id)
+    this.news(type, e.check)
   }
   private update(...[type, e, id]: Parameters<Live['apply']>) {
     const cur = this.server[e.node]
@@ -96,6 +102,10 @@ class Live {
     if (type === 'flow.started' || type === 'flow.finished') {
       this.lastId = id
       return type === 'flow.finished' ? this.end(e.id!, e.result) : this.begin({ id: e.id!, node: e.node, to: e.to ?? null, edgeId: e.edgeId ?? null, t0: e.t0 ?? Date.now() })
+    }
+    if (type === 'server.health') {
+      this.lastId = id
+      return this.state.server ? this.set({ server: { ...this.state.server, problems: e.problems ?? [] } }) : undefined
     }
     if (type === 'flow.health') { this.lastId = id; return this.health(e.edgeId!, e.failed ?? null) }
     if (!cur || !e.status) return

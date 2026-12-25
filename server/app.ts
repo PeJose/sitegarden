@@ -304,7 +304,7 @@ app.get('/api/deploys', (c) => {
   const on = scheduler.active(), kinds = host.checks().filter((k) => k.deploys), all = graph.get()?.nodes.flatMap((n) => kinds.filter((k) => on.has(`${k.id}@${n.id}`)).map((k) => ({ n, k }))) ?? []
   const rows = all.flatMap(({ n, k }) => k.deploys!(n, { token: isToken(c) }).map((d) => ({ ...d, node: n.id }))).sort((a, b) => +b.live - +a.live || b.at - a.at)
   const quiet = all.flatMap(({ n, k }) => db.nodeSnapshots(n.id).filter((s) => s.check_id === k.id && s.status === 'unknown').map((s) => ({ node: n.id, why: s.detail })))
-  return c.body(secrets.redact(JSON.stringify({ possible: kinds.length > 0, watched: all.length, quiet, rows: rows.slice(0, DEPLOYS) })), 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+  return c.body(secrets.redact(JSON.stringify({ checks: kinds.map((k) => k.id), watched: all.length, quiet, rows: rows.slice(0, DEPLOYS) })), 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
 })
 app.get('/api/audit', manage, (c) => c.json({ readOnly: mode.readOnly, entries: audit.list() }, 200, { 'Cache-Control': 'no-store' }))
 

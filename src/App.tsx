@@ -12,6 +12,7 @@ import { viewport } from './map/viewport'
 import { heroInset } from './lib/view'
 import { usePhone } from './lib/usePhone'
 import { onAsk } from './select'
+import { onOpenList } from './lists'
 import { Hero } from './ui/Hero'
 import { StatusStrip } from './ui/StatusStrip'
 import { CommandBar, openPalette } from './ui/CommandBar'
@@ -159,6 +160,8 @@ function Fun({ scheme, toggleScheme, setStyle, page, world, current, showKeys }:
   const jump = (id: string) => { if (nodeById(id)) { setMenu(false); pickFromPanel(id, true) } }
   askedRef.current = (id) => { if (nodeById(id)) page.leave(); jump(id) }
   useEffect(() => onAsk((id) => askedRef.current(id)), [])
+  const { leave } = page
+  useEffect(() => onOpenList((tab) => { leave(); setMenu(false); setPicked(null); setPanel(tab) }), [leave])
 
   const openMenu = (open: boolean) => { if (open) pick(null); setMenu(open) } // what would lie over it
   const go: Go = {

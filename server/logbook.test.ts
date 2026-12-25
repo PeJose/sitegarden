@@ -46,7 +46,7 @@ test('a deploy from here is in both lists, with who started it, but not for a ge
   await call('POST', '/api/refresh', { node: 'r' })
   await until(async () => (await call('GET', '/api/deploys')).json.rows.length === 2)
   const asked = gh.log.length, { json } = await call('GET', '/api/deploys')
-  assert.deepEqual([json.possible, json.watched, json.quiet], [true, 1, []])
+  assert.deepEqual([json.checks, json.watched, json.quiet], [['deploy'], 1, []])
   assert.deepEqual(json.rows.map((r: any) => [r.node, r.state, r.live, r.branch]), [['r', 'waiting', true, 'main'], ['r', 'passed', false, 'main']])
   assert.match(json.rows[0].url, /^https:\/\/github\.com\/acme\/fernhill\/actions\/runs\/\d+$/)
   const all = (await call('GET', '/api/activity')).json

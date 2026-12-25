@@ -302,7 +302,11 @@ test('signals: how a deploy ended is said before it leaves the list; a webhook f
 
 test('the server says its version and start; one that does not leaves nothing old behind', () => {
   load(snap({ server: { version: '1.8.0', startedAt: 5000, now: 65_000 } }), 'live', 1_000_000) // this device's clock is elsewhere: it has run for a minute all the same
-  assert.deepEqual(st().server, { version: '1.8.0', startedAt: 940_000 })
+  assert.deepEqual(st().server, { version: '1.8.0', startedAt: 940_000, problems: [] })
+  const news: string[] = [], off = live.onNews((t) => news.push(t))
+  live.apply('server.health', { node: '', problems: [{ id: 'disk', text: 'full', since: 1 }] }, 10)
+  assert.deepEqual([st().server?.problems.map((p) => p.id), st().server?.startedAt, news], [['disk'], 940_000, ['server.health']])
+  off()
   load(null, 'offline')
   assert.equal(st().server?.version, '1.8.0')
   load(snap())

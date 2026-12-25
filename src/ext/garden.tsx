@@ -1,3 +1,5 @@
+import { Activity } from '../ui/Activity'
+import { Deploys } from '../ui/Deploys'
 import { Panel } from '../ui/Panels'
 import { TileLayer } from '../map/TileLayer'
 import { Edges } from '../map/Edges'
@@ -14,3 +16,5 @@ registry.add({ id: 'layer:garden:flows', slot: 'map', input: 'layers', order: 40
 for (const [kind, title, order] of [['inventory', 'All services', 10], ['links', 'All links', 20]] as const) {
   registry.add({ id: `tab:essentials:${kind}`, slot: 'sidepanel', input: 'tabs', order, title, render: ({ onClose, onPick }) => <Panel kind={kind} onClose={onClose} onPick={onPick} /> })
 }
+registry.add({ id: 'tab:essentials:deploys', slot: 'sidepanel', input: 'tabs', order: 40, title: 'Deploys', render: ({ onClose, onPick }) => <Deploys onClose={onClose} onPick={onPick} /> })
+registry.add({ id: 'tab:essentials:activity', slot: 'sidepanel', input: 'tabs', order: 50, title: 'Activity', render: ({ onClose, onPick }) => <Activity onClose={onClose} onPick={onPick} /> })
