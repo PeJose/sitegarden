@@ -301,7 +301,7 @@ Once a minute the server looks at itself. When something is wrong the watchtower
 
 The details also show the last backup, but only the ones the updater makes: sitegarden knows nothing of backups you make yourself.
 
-**What this does not cover:** a server that is off, has no power or no network, or whose app does not start, cannot tell you anything, and neither can a map that nobody opens. A full disk may also keep the notification about it from being sent, which is why it comes early. With a full disk the app goes on and the open map shows what the checks find, but nothing is kept: a restart forgets it, "down" and "back up" notifications may not arrive, and nothing can be changed. Once there is room it stores again by itself. If you need to know that the server is gone, let something outside of it ask for `/api/health` (it needs no login), for example a free uptime service or a second machine in your tailnet.
+**What this does not cover:** a server that is off, has no power or no network, or whose app does not start, cannot tell you anything, and neither can a map that nobody opens. A full disk may also keep the notification about it from being sent, which is why it comes early. With a full disk the app goes on and the open map shows what the checks find, but nothing is kept: a restart in that time forgets it and may tell you of an outage twice, and nothing can be changed. Once there is room it stores again by itself. If you need to know that the server is gone, let something outside of it ask for `/api/health` (it needs no login), for example a free uptime service or a second machine in your tailnet.
 
 ### Updating
 
@@ -311,7 +311,15 @@ The details also show the last backup, but only the ones the updater makes: site
 sudo ./deploy/update.sh install     # uninstall removes it; logs: journalctl -u sitegarden-update-<folder name>
 ```
 
-Settings then offers new versions with an Update button and a switch for automatic updates (off by default, never to a new major version). The updater looks for a request every minute, downloads the image, stops the app for the time of a backup, and starts the new version. When that does not answer within two minutes, or cannot load the config that the version before it could, the previous version and its data come back. The last two backups stay in `/var/backups/<folder name>`. It updates the app image only: changes to `docker-compose.yml`, `deploy/` and the Tailscale image are still yours to pull.
+Settings then offers new versions with an Update button and a switch for automatic updates (off by default, never to a new major version). The updater looks for a request every minute, downloads the image, stops the app for the time of a backup, and starts the new version. When that does not answer within two minutes, or cannot load the config that the version before it could, the previous version and its data come back. An automatic update that failed, for example because there is no room for the backup, is tried again after a day; the button tries at once. The last two backups stay in `/var/backups/<folder name>`. It updates the app image only: changes to `docker-compose.yml`, `deploy/` and the Tailscale image are still yours to pull.
+
+The updater itself is `deploy/update.sh` in that folder. To get its newest version, run these one at a time. It is optional, updates work with the old one too. Do not use `git pull`: `sitegarden.yaml` is part of the repo, and yours may be edited.
+
+```sh
+cd /opt/sitegarden
+sudo git fetch origin
+sudo git checkout origin/main -- deploy/update.sh
+```
 
 **From your machine.** Every release publishes a multi-arch image (`ghcr.io/pejose/sitegarden:<version>` and `:latest`). `pnpm sg deploy` updates the server over SSH and prints the running version, or the last 30 log lines (exit 5) when the app does not come up. You choose where the image is built:
 

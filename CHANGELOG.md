@@ -20,13 +20,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 - A failure while old rows are moved to the archive is logged and no longer stops the server.
-- A full disk no longer stops the server. The map goes on showing what the checks find, and everything is stored again once there is room.
+- A full disk no longer stops the server. The map goes on showing what the checks find, outages are still told, and everything is stored again once there is room.
+- An automatic update that failed was tried again every ten minutes, and each time the app was stopped and started. It now waits a day.
 - The server keeps idle connections for 65 seconds instead of 5, so a request is not lost when it is sent just as the connection closes.
 
 ### Upgrade notes
 - The database gets four indexes at the first start: under a second for a year of data, and about 7 % more space. Going back to 1.9.0 works with the same database.
 - Deploys starts with what GitHub's answers hold: the latest runs of each workflow. Activity starts with what the database already has.
-- The updater also goes back when a new version cannot load the config that the old one could. This needs the new `deploy/update.sh` on the server, and works for updates from 1.10.0 on.
+- The updater also goes back when a new version cannot load the config that the old one could. It also looks for the disk space a backup needs before it stops the app. Both need the new `deploy/update.sh` on the server, and going back works for updates from 1.10.0 on. This is optional, updates work without it. Run these one at a time, and not `git pull`, as your `sitegarden.yaml` may be edited:
+
+  ```sh
+  cd /opt/sitegarden
+  sudo git fetch origin
+  sudo git checkout origin/main -- deploy/update.sh
+  ```
 - A list you do not want can be turned off: `extensions: { "tab:essentials:deploys": { disabled: true } }`, the other one is `tab:essentials:activity`.
 
 ## [1.9.0] - 2026-12-25

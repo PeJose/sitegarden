@@ -1,4 +1,4 @@
-import type { Db, NodeStatus, Snapshot } from './db'
+import { isStorageError, type Db, type NodeStatus, type Snapshot } from './db'
 import { log } from './log'
 import type { CheckDef, CheckNode, CheckResult, Status } from './sdk'
 
@@ -85,7 +85,7 @@ export function createScheduler({ db, emit, tell = () => {}, limit = 4, redact =
     let res: CheckResult | undefined
     try { res = await i.check.run(i.node, { asked: !!i.asked }) } catch (e) {
       // Our own database, not what the check looks at: it says nothing about the node.
-      if ((e as { code?: string }).code === 'ERR_SQLITE_ERROR') db.attempt(() => { throw e })
+      if (isStorageError(e)) db.attempt(() => { throw e })
       else res = { status: 'down', detail: (e as Error).message }
     }
     i.queued = i.asked = false

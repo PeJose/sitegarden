@@ -29,13 +29,16 @@ healthy() {
   return 1
 }
 volume_tool() { docker run --rm -i --network none --user root --volumes-from "$1" --entrypoint sh "$image:$2" -c "$3"; }
-backup() {
-  local old=$1 out=$2
-  mkdir -p "$backups" && chmod 700 "$backups"
-  local need free
+room() {
+  local old=$1 need free
+  mkdir -p "$backups" && chmod 700 "$backups" || return 1
   need=$(volume_tool "$(container)" "$old" 'du -sk /data | cut -f1' </dev/null)
   free=$(df -Pk "$backups" | awk 'NR==2 {print $4}')
+  [[ $need =~ ^[0-9]+$ && $free =~ ^[0-9]+$ ]] || { say "could not tell how much disk space a backup needs"; return 1; }
   ((free > need + 512000)) || { say "not enough disk space for a backup: ${need} KB needed, ${free} KB free"; return 1; }
+}
+backup() {
+  local old=$1 out=$2
   (umask 077; volume_tool "$(container)" "$old" 'tar -C /data -cf - . | gzip -1' </dev/null > "$out.part") && gzip -t "$out.part" && mv "$out.part" "$out"
 }
 restore() {
@@ -63,7 +66,10 @@ update() {
 
   status updating "$new"
   docker tag "$(docker inspect -f '{{.Image}}' "$(container)")" "$image:$old"
+  # While the app still runs, and again when the image has taken its part.
+  room "$old" || { status failed "$new"; return 1; }
   compose "$new" pull -q sitegarden || { status nopull "$new"; return 1; }
+  room "$old" || { status failed "$new"; return 1; }
 
   file=$backups/before-$new-$(date -u +%Y%m%dT%H%M%SZ).tar.gz
   compose "$old" stop sitegarden

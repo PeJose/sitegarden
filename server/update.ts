@@ -8,7 +8,7 @@ const RELEASE = 'https://github.com/PeJose/sitegarden/releases/latest'
 const TOKEN = 'https://ghcr.io/token?scope=repository:pejose/sitegarden:pull'
 const MANIFEST = 'https://ghcr.io/v2/pejose/sitegarden/manifests/'
 const MINUTE = 60_000
-const CHECK_EVERY = 30 * MINUTE, RETRY_AFTER = 10 * MINUTE, BY_HAND = 30_000, AGENT_SILENT = 5 * MINUTE, STUCK = 40 * MINUTE
+const CHECK_EVERY = 30 * MINUTE, RETRY_AFTER = 10 * MINUTE, BY_HAND = 30_000, AGENT_SILENT = 5 * MINUTE, STUCK = 40 * MINUTE, AGAIN = 1440 * MINUTE
 const VERSION = /^\d+\.\d+\.\d+$/
 
 export const newer = (a: string, b: string) => {
@@ -95,7 +95,8 @@ export function createUpdates({ db, dir, current, enabled, now = Date.now, get =
       if (!enabled || !auto() || !agent() || busy()) return
       const found = await latest(), previous = last()
       if (!found || !newer(found, current) || major(found) !== major(current)) return
-      if (previous?.state === 'rolledback' && previous.version === found) return
+      // What failed, for example for lack of disk space, most likely fails again, and each try may stop the app: by itself only once a day. The button always may.
+      if (previous?.version === found && (previous.state === 'rolledback' || (previous.state === 'failed' && Math.abs(now() - previous.at) < AGAIN))) return
       request(found)
     },
   }

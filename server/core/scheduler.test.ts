@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { openDb } from './db'
 import { createBus } from './events'
@@ -365,6 +366,35 @@ test('a slow line is not the server: its wait is told apart, and the others go o
   assert.deepEqual([b.late, b.idle, b.slow?.check], [0, 0, 'github'])
   assert.ok(b.slow!.ms > 5 * MIN)
   s.stop()
+})
+
+test('only our own database is no outage: a check that fails at a database it opened itself has failed', async () => {
+  const { c, s, db } = setup(() => 0), theirs = new DatabaseSync(':memory:')
+  s.set([node('n')], [{ id: 'c', every: '1m', run: () => { theirs.exec('SELECT * FROM missing'); return { status: 'ok' } } }])
+  await c.advance(MIN)
+  assert.deepEqual(db.nodeSnapshots('n').map((x) => [x.status, x.detail]), [['down', 'no such table: missing']])
+  s.stop()
+})
+
+test('a change that could not be stored keeps its time when it is, also when it is over by then', async () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sg-late-')), 'sg.db')
+  let t = 1000
+  const db = openDb(file, () => t), save = (at: number, status: string) => { t = at; db.saveSnapshot('n', 'c', status) }, since = (d = openDb(file)) => nodeStatus(d, 'n', d.nodeSnapshots('n'))!.since
+  save(1000, 'ok')
+  let room = fill(file)
+  save(2000, 'down'); save(3000, 'down')
+  assert.equal(since(db), 2000)
+  room(); save(4000, 'down')
+  assert.deepEqual([since(), since(db)], [2000, 2000])
+  room = fill(file)
+  save(5000, 'ok'); save(6000, 'down')
+  room(); save(7000, 'down')
+  assert.deepEqual([since(), since(db)], [6000, 6000], 'down again, as the stored one was')
+  room = fill(file)
+  save(8000, 'ok')
+  room(); save(9000, 'degraded')
+  assert.deepEqual([...openDb(file).statusChanges('n')].slice(0, 2).map((x) => [x.prev, x.at]), [['ok', 9000], ['down', 8000]])
+  assert.deepEqual(openDb(file).history('n', 20).map((x) => x.at), [1000, 2000, 4000, 6000, 7000, 8000, 9000])
 })
 
 test('a full disk: results and statuses go on in memory, nothing is taken for an outage, and all is stored again once there is room', async () => {

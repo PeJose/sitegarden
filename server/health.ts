@@ -56,7 +56,7 @@ const TTL = 7200 // seconds: a phone that was off for longer sees it on the map
 const URGENT: Record<string, string> = { checks: 'The checks have stopped', disk: 'The server’s disk is nearly full' }
 
 interface Deps {
-  db: Pick<Db, 'kv' | 'attempt'>
+  db: Pick<Db, 'kv' | 'attempt' | 'settle'>
   dir: string
   sample: () => Omit<Sample, 'disk' | 'memory'>
   push: { any(): boolean; send(m: Message): void }
@@ -80,6 +80,7 @@ export function createHealth({ db, dir, sample, push, changed, redact = (s) => s
     save()
   }
   async function look() {
+    db.settle()
     const s = (last = { ...sample(), ...await measure() }), t = now(), found = judge(s, t, startedAt).map((p) => ({ ...p, text: redact(p.text) }))
     for (const id of Object.keys(URGENT)) if (!found.some((p) => p.id === id)) calm.add(id)
     for (const id of seen.keys()) if (!found.some((p) => p.id === id)) seen.delete(id)

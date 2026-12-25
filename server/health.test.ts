@@ -26,7 +26,7 @@ test('thresholds: nothing when all is well, and each cause just past its line', 
   assert.deepEqual(ids({ plugins: ['x'], sources: [{ name: 'GitHub', text: 'no' }], undelivered: true }), ['plugin:x', 'source:GitHub', 'push'])
 })
 
-function setup(db: Pick<Db, 'kv' | 'attempt'> = openDb(':memory:'), any = true) {
+function setup(db: Pick<Db, 'kv' | 'attempt' | 'settle'> = openDb(':memory:'), any = true) {
   const s = fine(), sent: Message[] = [], told: Problem[][] = []
   let t = T0, broken = false
   const h = createHealth({ db, redact: (x) => x.replace('tok-1', '[secret:T]'), dir: '.', now: () => t, sample: () => s, measure: async () => ({ disk: s.disk, memory: s.memory }), push: { any: () => any, send: (m) => { if (broken) throw new Error('disk full'); sent.push(m) } }, changed: (p) => told.push(p) })
@@ -124,7 +124,13 @@ test('a disk that takes nothing more: told once by the server that saw it happen
   await x.pass(5 * HOUR)
   assert.equal(x.sent.length, 1)
   for (let i = 0; i < 3; i++) { const y = setup(openDb(file)); y.s.disk = x.s.disk; await y.pass(HOUR); assert.equal(y.sent.length, 0) }
+  const real = openDb(file), stored = () => { const d = openDb(file), a = d.alerts(); d.close(); return a.length }, z = setup(real)
+  real.setAlert({ node: 'a', state: 'sent', at: 1, grp: null })
+  await z.pass(MIN)
+  assert.deepEqual([real.alerts().length, stored()], [1, 0])
   room()
+  await z.pass(MIN)
+  assert.equal(stored(), 1, 'what was owed is written within a minute')
 })
 
 test('the numbers of this machine are read', async () => {

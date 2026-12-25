@@ -20,6 +20,10 @@ The server SHALL look once a minute at the lateness of the checks, disk, memory,
 ### Requirement: Full disk
 With a full disk the server SHALL keep running its checks and show their results on open pages, and SHALL store again once there is room.
 
+#### Scenario: An outage begins while the disk is full
+- **WHEN** a node goes down and comes back, whether there is room again in between or not
+- **THEN** there is exactly one notification for each, as long as the server is not restarted while the disk is full
+
 #### Scenario: Room again
 - **WHEN** space is freed
 - **THEN** the next results are stored without a restart
