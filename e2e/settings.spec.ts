@@ -258,6 +258,16 @@ test('Esc answers an open question with no before it closes anything; the focus 
   await expect(row(page, 'Security')).toContainText('no tokens')
 })
 
+test('a question asked the moment its row appears takes the focus too', async ({ page }) => {
+  await page.route('**/api/tokens', (r) => r.fulfill({ json: [{ id: 1, name: 'mine', created: 1, last_used: null }] }))
+  await page.addInitScript(() => {
+    const seen = new MutationObserver(() => { const b = document.querySelector<HTMLElement>('[aria-label="Revoke mine"]'); if (b) { seen.disconnect(); b.click() } }) // before the browser has drawn it
+    seen.observe(document, { childList: true, subtree: true })
+  })
+  await page.goto('/settings/security')
+  await expect(sheet(page).getByRole('button', { name: 'no', exact: true })).toBeFocused()
+})
+
 test('read-only, a generated token, signed out and offline are explained in place', async ({ page, context }) => {
   let more: object = { readOnly: true, signIn: { mode: 'password', user: 'owner', by: 'password' } }
   await page.route('**/api/settings', async (r) => { const a = await r.fetch(); return r.fulfill({ json: { ...await a.json(), ...more } }) })
