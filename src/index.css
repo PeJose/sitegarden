@@ -17,7 +17,7 @@
   --round-bg: #18202C; --round-line: #34404F; --cmd-line: rgba(224,168,114,.35); --send: #E0A872; --theme-icon: #E0A872;
   --ok-bg: #1C3027; --ok-text: #6FD08F; --warn-bg: #3A2F1C; --warn-text: #F0B65A; --down-bg: #3A2224; --down-text: #FF8A80;
   --shadow-chip: rgba(0,0,0,.14); --shadow-1: rgba(0,0,0,.06); --shadow-pop: rgba(0,0,0,.16); --shadow-strip: rgba(0,0,0,.12); --shadow-cmd: rgba(0,0,0,.14);
-  --est: #EDE6D6; --est-halo: #121925; --road: #2B261E; --road-halo: #CFC6B0;
+  --est: #EDE6D6; --est-halo: #121925; --road: #2B261E; --road-halo: #CFC6B0; --link-hover: #E0A872;
 }
 * { box-sizing: border-box; }
 html, body, #root { margin: 0; height: 100%; }
@@ -32,7 +32,7 @@ button { font: inherit; color: inherit; }
 .ink { animation: ink 1s steps(15) infinite; }
 html.tab-hidden *, html.tab-hidden *::before, html.tab-hidden *::after { animation-play-state: paused !important; }
 /* `calm` is set by motion.ts: less motion was asked for */
-.calm .chipbox, .calm .road-labels { transition: none !important; } .calm .ink, .calm .hero-tab { animation: none; } .calm .wash-fade, .calm .hero, .calm .hero-smear, .calm .cmd, .calm .pop { transition: none !important; }
+.calm .chipbox, .calm .road-labels { transition: none !important; } .calm .ink, .calm .hero-tab { animation: none; } .calm .wash-fade, .calm .hero, .calm .hero-smear, .calm .hero-handle, .calm .cmd, .calm .pop { transition: none !important; }
 
 /* what travels along the paths (map/stage.ts): --glow is its light, --line its outline */
 .stage { --glow: #E8A33A; --line: #7A4A17; --check: #84500F; --hook: #3F8296; --good: #2F8F4E; --bad: #D0342C; }
@@ -217,7 +217,7 @@ html.tab-hidden *, html.tab-hidden *::before, html.tab-hidden *::after { animati
 .log .irow { flex-wrap: nowrap; justify-content: space-between; cursor: default; padding: 8px 0; } .log .irow:hover b { color: inherit; } .log .entry { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; } .log .irow > .muted { flex: none; } .log .irow .odd { color: var(--warn-text); }
 .irow .link { padding: 6px 4px; background: none; border: none; cursor: pointer; font: inherit; font-size: 11.5px; color: var(--link-hover); text-decoration: underline; }
 .irow { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 0; background: none; border: none; border-bottom: 1px solid var(--hair); text-align: left; cursor: pointer; text-decoration: none; font-size: 13px; }
-.irow:hover b { color: var(--link-hover); }
+@media (hover: hover) { .irow:hover b { color: var(--link-hover); } }
 .irow b { font-weight: 500; } .irow .muted { font-size: 11.5px; color: var(--muted); } .irow .grow { flex: 1; } .irow .mono { font-family: 'JetBrains Mono', monospace; font-size: 10.5px; }
 
 /* lists: the filters over them, and lines of what happened */

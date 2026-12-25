@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useLoad } from '../lib/load'
 import { ago } from '../lib/time'
 import { Activity } from './Activity'
@@ -15,7 +15,13 @@ export function useTokens() {
   const [copied, setCopied] = useState(false) // the app's toast sits under this page, so the button says it
   const [err, setErr] = useState('')
   const refused = async (r: Response | null, text: string) => { const { error } = (await r?.json().catch(() => null)) as { error?: string } ?? {}; setErr(error?.includes('read-only') ? error : text) }
+  const sending = useRef(false) // two presses of Enter would make two, and the value of the first would never be seen
   const generate = async (name: string) => {
+    if (sending.current) return false
+    sending.current = true
+    try { return await make(name) } finally { sending.current = false }
+  }
+  const make = async (name: string) => {
     setErr('')
     const r = await fetch('/api/tokens', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) }).catch(() => null)
     if (!r?.ok) { await refused(r, r?.status === 400 ? 'Name it with 1 to 64 characters.' : 'Could not generate a token.'); return false }

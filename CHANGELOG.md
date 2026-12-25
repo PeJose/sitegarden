@@ -7,7 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 - Settings has five categories: General, Notifications, Integrations, Security and Advanced. On a phone it opens as a list where each says how it is, such as "On for this phone", "1.12.0 is available" or "2 tokens". On a wider screen the list stays beside the category.
-- Each category has its own address, such as `/settings/security`. The back gesture, the back button and Esc go up one level: from the category to the list, then to the map.
+- Each category has its own address, such as `/settings/security`. The back gesture, the back button and Esc go up one level: on a phone held upright from the category to the list, then to the map; beside the menu straight to the map.
 - "Reduce motion" in General: as the device asks, or always. It works at once and is kept in this browser, like the look and the theme.
 - The theme can also be set in Settings. The button on the map stays.
 - Security shows how you are signed in, as whom, and whether read-only mode is on. Integrations shows which repos have a deploy workflow and leads to them on the map. Advanced shows the server's checks, disk, memory and storage.
@@ -21,7 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Closing Settings goes back in the browser's history instead of adding to it, so the back gesture on the map does not open Settings again.
 
 ### Fixed
-- Settings opens even when there is no map yet, or the server cannot draw one.
+- Settings opens by its address, such as `/settings`, even when there is no map yet or the server cannot draw one.
 - Esc while a "Revoke?" or "Remove?" is open answers no, instead of closing Settings, and the keyboard focus is no longer lost there.
 
 ## [1.10.0] - 2026-12-25

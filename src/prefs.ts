@@ -19,6 +19,13 @@ function load(): { scheme: Scheme; style: Style } {
   return { scheme: scheme === 'night' ? 'night' : 'light', style: style === 'boring' ? 'boring' : 'fun' }
 }
 
+// The address wins on a load, so once something else is chosen it must not say the old thing any more, or a reload would bring that back.
+export function without(url: string, prefs: { scheme: Scheme; style: Style }) {
+  const u = new URL(url)
+  for (const [k, v] of [['theme', prefs.scheme], ['style', prefs.style]]) if (u.searchParams.has(k) && u.searchParams.get(k) !== v) u.searchParams.delete(k)
+  return u.href
+}
+
 export type Prefs = ReturnType<typeof usePrefs>
 export function usePrefs() {
   const [prefs, setPrefs] = useState(load)
@@ -31,6 +38,10 @@ export function usePrefs() {
     } catch {
       /* private mode: fine */
     }
+    const tidy = () => { const url = without(location.href, prefs); if (url !== location.href) history.replaceState(history.state, '', url) }
+    tidy()
+    addEventListener('popstate', tidy) // the entry under Settings has an address of its own
+    return () => removeEventListener('popstate', tidy)
   }, [prefs])
   return {
     ...prefs,

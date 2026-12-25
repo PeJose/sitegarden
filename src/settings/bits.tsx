@@ -29,7 +29,7 @@ export function Sure({ word, of, busy, yes }: { word: string; of: string; busy?:
       {asking ? (
         <>
           <span key="ask" className="muted">{word}?</span>
-          <button key="yes" className="link" disabled={busy} onClick={(e) => { e.currentTarget.closest('.group')?.querySelector<HTMLElement>('h3')?.focus({ preventScroll: true }); setAsking(false); yes() }}>yes</button>
+          <button key="yes" className="link" disabled={busy} onClick={(e) => { e.currentTarget.closest('.group')?.querySelector<HTMLElement>('h3')?.focus({ preventScroll: true }); follow.current = false; setAsking(false); yes() }}>yes</button>
           <button key="no" className="link" onClick={() => turn(false)}>no</button>
         </>
       ) : <button key="word" className="link" aria-label={`${word} ${of}`} onClick={() => turn(true)}>{word}</button>}

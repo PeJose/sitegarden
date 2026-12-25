@@ -62,3 +62,11 @@ test('beside a menu the categories take each other’s place; turning the phone 
   r.openRoute('general', false); r.up(false); await wait()
   assert.deepEqual([i, r.settingsRoute()], [0, null])
 })
+
+test('a category opened in the same moment as the way up is there once', async () => {
+  const r = await open('/', 6)
+  r.openRoute('list', true); r.openRoute('security', true)
+  r.up(true); r.settle(true); r.openRoute('general', true); r.settle(true)
+  await wait()
+  assert.deepEqual([urls(), i], [['/', '/settings', '/settings/general'], 2])
+})

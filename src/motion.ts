@@ -26,5 +26,6 @@ export const onMotion = (f: () => void) => { subs.add(f); return () => { subs.de
 export function watchMotion() {
   query?.addEventListener('change', changed)
   document.addEventListener('visibilitychange', changed)
+  globalThis.addEventListener?.('storage', (e) => { if (e.key === KEY) { always = e.newValue === 'always'; changed() } }) // switched in another tab
   changed()
 }

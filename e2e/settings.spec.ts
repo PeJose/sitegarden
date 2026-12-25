@@ -177,6 +177,42 @@ test('the theme in Settings and the button on the map are one switch', async ({ 
   await expect(dark).toHaveAttribute('aria-pressed', 'false')
 })
 
+test('a look and a theme chosen in Settings win over those of the address, also after a reload', async ({ page }) => {
+  await page.goto('/?style=boring&theme=night&still=1')
+  await gear(page).click()
+  await sheet(page).getByRole('button', { name: 'Fun' }).click()
+  await sheet(page).getByRole('button', { name: 'Light' }).click()
+  await page.keyboard.press('Escape')
+  await expect(sheet(page)).toHaveCount(0)
+  await expect.poll(() => page.evaluate(() => location.search)).toBe('?still=1')
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-style', 'fun')
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+})
+
+test('two presses of Enter make one token', async ({ page }) => {
+  let made = 0
+  await page.route('**/api/tokens', async (r) => { if (r.request().method() === 'POST') { made++; await new Promise((done) => setTimeout(done, 300)); return r.fulfill({ status: 201, json: { id: 1, name: 'twice', token: 'sg_x' } }) } return r.fulfill({ json: [] }) })
+  await page.goto('/settings/security')
+  await page.getByLabel('Token name').fill('twice')
+  await page.evaluate(() => { const f = document.querySelector<HTMLFormElement>('.tokform')!; f.requestSubmit(); f.requestSubmit() })
+  await expect(sheet(page).locator('.once')).toContainText('twice: shown once')
+  expect(made).toBe(1)
+})
+
+test('at night a row under the mouse can be read, and with “Always” nothing slides on the map', async ({ page }) => {
+  await page.goto('/settings/integrations?theme=night')
+  await sheet(page).locator('.irow').first().hover()
+  await expect.poll(() => sheet(page).locator('.irow b').first().evaluate((e) => {
+    const lum = (c: string) => { const [r, g, b] = c.match(/[\d.]+/g)!.map((x) => { const v = Number(x) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
+    const [a, b] = [lum(getComputedStyle(e).color), lum(getComputedStyle(e.closest('.sheet')!).backgroundColor)].sort((x, y) => y - x)
+    return (a + 0.05) / (b + 0.05)
+  })).toBeGreaterThan(4.5)
+  await row(page, 'General').click()
+  await sheet(page).getByRole('group', { name: 'Reduce motion' }).getByRole('button', { name: 'Always' }).click()
+  expect(await page.locator('.hero-handle').evaluate((e) => getComputedStyle(e).transitionDuration)).toMatch(/^0s(, 0s)*$/)
+})
+
 test('the command bar finds what is in Settings and opens the place, in both views', async ({ page }) => {
   for (const [view, typed, option, at, focus] of [
     ['/', 'notifications', /^Notifications/, 'notifications', 'Notifications'], ['/', 'tokens', /^API tokens/, 'security', 'API tokens'], ['/', 'updates', /^Updates/, 'general', 'Updates'],

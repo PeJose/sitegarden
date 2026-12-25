@@ -45,7 +45,7 @@ export function openRoute(r: Route, deep: boolean, to: string | null = null) {
   set(r)
   later(() => {
     if (from === null) pagesTo(r, deep).slice(1).forEach((p, i) => put('pushState', p, i + 1, ''))
-    else if (deep && from === 'list' && r !== 'list') put('pushState', r, at + 1)
+    else if (deep && from === 'list' && r !== 'list') put(at === 1 ? 'pushState' : 'replaceState', r, 2) // 2 already: `settle` put it there while this waited
     else put('replaceState', r, at)
   })
 }
