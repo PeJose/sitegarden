@@ -15,6 +15,7 @@ Homelab mappers think in servers and racks, link dashboards are tiles, and uptim
 - **Find and do from the keyboard.** `Ctrl+K`, `⌘K` or `/` opens a command bar that finds nodes, links and actions, arrow keys walk over the map, and `?` lists the keys. On a phone the command bar is in the menu.
 - **GitHub status.** A repo shows whether its CI passes, its recent runs, the latest commits and the pull requests waiting to ship. Read only, off until you turn it on.
 - **Deploy from the map.** Start a repo's deploy workflow, run its failed jobs again or cancel it, and follow that run to its end. Every action is written down.
+- **Deploys and Activity.** A list of the deploys of all repos, and one time line of what happened: outages, deploys, who did what, config revisions. Every list has a filter. Deploys follows the latest runs of each workflow: running a very old one again on GitHub does not bring it back, and after a repo is renamed its list begins anew.
 - **Rendered on the server.** The map is rendered once into content-addressed image tiles; the browser only downloads them. Unchanged config renders nothing.
 - **Config in git.** One `sitegarden.yaml` describes your projects. `plan` shows what would change on the server, `apply` stores it as the next revision and renders it.
 
@@ -92,7 +93,7 @@ Nodes can have `checks:`, run on their own `every` (default `5m`). `essentials` 
 
 A failing check is `degraded` until it has failed `alert_after` times in a row (default 1), then `down`; one success is `ok` again. The detail says what happened: `200 in 182 ms`, `expected 200, got 503 (95 ms)`, `text "Fernhill" not found (200, 182 ms)`, or the request error, and the result carries the time as `ms` (a plugin's check returns `{ status, detail?, ms? }`). Requests go through `ctx.http`, so the address rules in the next section apply.
 
-The map, popover, status strip, Inventory and Links show the server's statuses: `GET /api/status` once, then `node.status` and `check.result` events over SSE. "Check now" and "Check everything" run the checks immediately (`POST /api/refresh`). A node without checks shows as not checked. A deploy travels its path as a lantern, and the watchtower (sitegarden itself, tap it for the version and uptime) sends a dot to a node when its check ran; with "reduce motion" set on the device, paths glow instead.
+The map, popover, status strip, Inventory and Links show the server's statuses: `GET /api/status` once, then `node.status` and `check.result` events over SSE. "Check now" and "Check everything" run the checks immediately (`POST /api/refresh`). A node without checks shows as not checked. A deploy travels its path as a lantern, and the watchtower (sitegarden itself, tap it for the version, the uptime and how the server is) sends a dot to a node when its check ran; with "reduce motion" set on the device, paths glow instead.
 
 ### Mock plugin and demo mode
 
@@ -214,7 +215,7 @@ edges:
 - Refused: deploys, re-runs and cancels, choosing a deploy workflow, updates of the app (automatic ones wait), changes to the config (`sg apply`, plugins, projects), and making or revoking API tokens.
 - Still works: looking at everything, "Check now", checking for updates, `sg plan` and `sg pull`, signing in and out, and notifications on your own device.
 
-Settings, "Who did what", lists the latest actions, refused ones included, and says when the mode is on.
+Settings says when the mode is on and shows the last actions; the Activity list has all of them under "Who did what", refused ones included.
 
 ### Secrets
 
@@ -281,6 +282,27 @@ Settings has a NOTIFICATIONS section that tells this device when something goes 
 - The server makes its own keys and keeps them in its database. To bring your own, set the secrets `SITEGARDEN_VAPID_PUBLIC_KEY` and `SITEGARDEN_VAPID_PRIVATE_KEY` (or their `_FILE` forms; `npx web-push generate-vapid-keys` prints a pair). With new keys, each device subscribes again the next time the app is opened on it.
 - Signing out does not turn notifications off; use the switch, or remove the device from another one. A login taken out of `auth.users` gets nothing more.
 
+- You also get one when sitegarden can no longer do its job: the checks have stopped, or the disk is nearly full. At most once a day for each.
+
+### When sitegarden itself has a problem
+
+Once a minute the server looks at itself. When something is wrong the watchtower on the map gets a sign, and its details say what; the plain view says it above the map. It never changes how many of your nodes are "growing well".
+
+| What | When |
+|---|---|
+| Checks late | one waits more than 2 minutes for its turn |
+| Checks stopped | none has begun for 10 minutes although some should have, or the config could not be loaded. This is the one you are notified of. A config without checks is fine |
+| A slow service | checks that ask one service in turn, such as GitHub, are 10 minutes behind; the others are not affected |
+| Disk | under 1 GB free (or 10 % of a small disk): an update may not fit. Under 200 MB (or 2 %): nearly full |
+| Memory | under 64 MB free for 5 minutes |
+| Database | old rows were not archived for 3 days |
+| GitHub | unreachable, token refused or request limit reached, for 10 minutes |
+| Plugins, notifications | a plugin did not load; the last notification to a device was not delivered; forgotten after a day without another failure |
+
+The details also show the last backup, but only the ones the updater makes: sitegarden knows nothing of backups you make yourself.
+
+**What this does not cover:** a server that is off, has no power or no network, or whose app does not start, cannot tell you anything, and neither can a map that nobody opens. A full disk may also keep the notification about it from being sent, which is why it comes early. With a full disk the app goes on and the open map shows what the checks find, but nothing is kept: a restart in that time forgets it and may tell you of an outage twice, and nothing can be changed. Once there is room it stores again by itself. If you need to know that the server is gone, let something outside of it ask for `/api/health` (it needs no login), for example a free uptime service or a second machine in your tailnet.
+
 ### Updating
 
 **From Settings.** Install the updater once, in the sitegarden folder on the server (needs systemd):
@@ -289,7 +311,15 @@ Settings has a NOTIFICATIONS section that tells this device when something goes 
 sudo ./deploy/update.sh install     # uninstall removes it; logs: journalctl -u sitegarden-update-<folder name>
 ```
 
-Settings then offers new versions with an Update button and a switch for automatic updates (off by default, never to a new major version). The updater looks for a request every minute, downloads the image, stops the app for the time of a backup, and starts the new version. When that does not answer within two minutes, the previous version and its data come back. The last two backups stay in `/var/backups/<folder name>`. It updates the app image only: changes to `docker-compose.yml`, `deploy/` and the Tailscale image are still yours to pull.
+Settings then offers new versions with an Update button and a switch for automatic updates (off by default, never to a new major version). The updater looks for a request every minute, downloads the image, stops the app for the time of a backup, and starts the new version. When that does not answer within two minutes, or cannot load the config that the version before it could, the previous version and its data come back. An automatic update that failed, for example because there is no room for the backup, is tried again after a day; the button tries at once. The last two backups stay in `/var/backups/<folder name>`. It updates the app image only: changes to `docker-compose.yml`, `deploy/` and the Tailscale image are still yours to pull.
+
+The updater itself is `deploy/update.sh` in that folder. To get its newest version, run these one at a time. It is optional, updates work with the old one too. Do not use `git pull`: `sitegarden.yaml` is part of the repo, and yours may be edited.
+
+```sh
+cd /opt/sitegarden
+sudo git fetch origin
+sudo git checkout origin/main -- deploy/update.sh
+```
 
 **From your machine.** Every release publishes a multi-arch image (`ghcr.io/pejose/sitegarden:<version>` and `:latest`). `pnpm sg deploy` updates the server over SSH and prints the running version, or the last 30 log lines (exit 5) when the app does not come up. You choose where the image is built:
 

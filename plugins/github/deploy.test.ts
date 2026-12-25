@@ -433,6 +433,54 @@ test('how the last deploy went is said also when it was over before anybody look
   assert.equal(last(), null)
 })
 
+test('the list of all deploys keeps what GitHub no longer lists, also over a restart, but not without end, and asks GitHub nothing', async () => {
+  const s = setup(), ids = () => s.d.deploys(NODE).map((r) => Number(r.id.split(':')[1]))
+  await s.look()
+  await s.start('wren')
+  assert.deepEqual(s.d.deploys(NODE).map((r) => [r.id, r.live, r.by, r.at]), [['acme/fernhill:1000', true, 'wren', T0], ['acme/fernhill:20', false, undefined, s.d.deploys(NODE)[1].at]])
+  assert.equal(s.d.deploys(NODE, true)[0].by, undefined, 'not for a generated token')
+  await s.pass(MIN)
+  s.end(1000)
+  await s.pass(MIN)
+  for (let id = 1001; id < 1070; id++) { s.r.runs = [run(id, DEPLOY), ...s.r.runs].slice(0, 10); s.clock(HOUR); await s.look() }
+  const asked = s.gh.log.length
+  assert.deepEqual(ids(), Array.from({ length: 50 }, (_, i) => 1069 - i))
+  s.restart()
+  assert.equal(ids().length, 50)
+  assert.equal(s.gh.log.length, asked)
+  assert.ok(JSON.stringify(s.kv.get('runs:deploy:acme/fernhill|deploy.yml|main')).length < 25_000)
+})
+
+test('the row of a deploy just started: the id of its run at once, or a word on which run took its place', async () => {
+  const s = setup(), row = () => s.d.deploys(NODE)[0]
+  await s.look(); s.gh.hide = true; await s.start()
+  assert.deepEqual([row().id, row().title], ['acme/fernhill:1000', 'Just started, GitHub has not shown it yet'])
+  s.gh.hide = false; await s.pass(MIN)
+  assert.deepEqual([row().id, row().live, row().was], ['acme/fernhill:1000', true, undefined])
+
+  const q = setup(), top = () => q.d.deploys(NODE)[0]
+  await q.look(); q.gh.write = 'quiet'; q.gh.hide = true; await q.start()
+  const before = top().id
+  assert.match(before, /^acme\/fernhill:asked \d+$/)
+  q.gh.hide = false; await q.pass(MIN)
+  assert.deepEqual([top().id, top().was, top().live], ['acme/fernhill:1000', before, true])
+  q.restart()
+  assert.equal(top().was, before)
+})
+
+test('who started a deploy here stays in the list, a new attempt takes the place of the old one, and a run that was deleted while it went on is gone', async () => {
+  const s = setup()
+  await s.look(); await s.start('wren'); await s.pass(MIN); s.end(1000, 'failure'); await s.pass(MIN)
+  s.clock(HOUR); await s.look()
+  assert.deepEqual(s.d.deploys(NODE).map((r) => [r.id, r.state, r.by]), [['acme/fernhill:1000', 'failed', 'wren'], ['acme/fernhill:20', 'passed', undefined]])
+  Object.assign(s.r.runs.find((r) => r.id === 1000), { run_attempt: 2, status: 'in_progress', conclusion: null })
+  s.clock(HOUR); await s.look()
+  assert.deepEqual(s.d.deploys(NODE).map((r) => [r.live, r.by, /attempt 2/.test(r.name)]), [[true, undefined, true], [false, undefined, false]])
+  s.r.runs = s.r.runs.filter((r) => r.id !== 1000)
+  s.clock(HOUR); await s.look()
+  assert.deepEqual(s.d.deploys(NODE).map((r) => r.id), ['acme/fernhill:20'])
+})
+
 test('a failed path is taken back when GitHub refuses or has been away for a day, not for a short outage, and is back with its answer', async () => {
   const s = setup({ runs: [old({ conclusion: 'failure' })] }), last = () => s.said.at(-1)?.ok
   await s.look()

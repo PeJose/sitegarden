@@ -46,12 +46,14 @@ export function createAlerts({ db, push, scheduler, about = () => undefined, hel
   const failures = new Map<string, number>() // check@node -> failures in a row seen by this process
   const waiting = new Map<string, () => void>() // timers by name
   const once = (name: string, ms: number, f: () => void) => { if (!waiting.has(name)) waiting.set(name, timers.set(() => { waiting.delete(name); guarded(f) }, ms)) }
-  const guarded = (f: () => void) => { try { f() } catch (e) { log.error(`[alerts] ${(e as Error).message}`) } } // the check that called must go on
+  let said = -Infinity
+  // The check that called must go on. Said now and then: what fails once often fails at every check.
+  const guarded = (f: () => void) => { try { f() } catch (e) { if (Math.abs(now() - said) > 10 * MINUTE) { said = now(); log.error(`[alerts] ${(e as Error).message}`) } } }
   const current = (node: string) => { const on = scheduler.active(); return db.nodeSnapshots(node).filter((s) => on.has(`${s.check_id}@${node}`)) }
   const failing = (node: string) => current(node).filter((s) => s.status === 'down')
   const tag = (node: string) => `node:${createHash('sha256').update(node).digest('base64url').slice(0, 12)}` // short whatever the id, so that a message can name many
   const project = (node: string) => short(about(node) ?? '', 80)
-  const kv = db.kv('_alerts'), groups = () => (kv.get('groups') ?? {}) as Record<string, Group>, setGroups = (g: Record<string, Group>) => kv.set('groups', g)
+  const kv = db.kv('_alerts'), groups = () => (kv.get('groups') ?? {}) as Record<string, Group>, setGroups = (g: Record<string, Group>) => kv.keep('groups', g)
   const lately = (at: number) => Math.abs(now() - at) < TOGETHER_MS
 
   const confirmSoon = (key: string, node: string) => once(`confirm:${key}`, CONFIRM_MS, () => { if (db.alert(node)?.state === 'pending' && failures.get(key) === 1) scheduler.recheck(key) })

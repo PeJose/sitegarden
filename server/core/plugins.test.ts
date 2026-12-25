@@ -32,7 +32,7 @@ test('plugins load in dependsOn order, whatever the list order; registrations ar
 test('a plugin for a newer apiVersion is refused with both versions, others load', async () => {
   const h = createHost({ baseDir })
   await h.load(['./newer-api', './base'])
-  assert.match(status(h)['newer-api']!, /\^2.*1\.7\.0/)
+  assert.match(status(h)['newer-api']!, /\^2.*1\.8\.0/)
   assert.equal(status(h).base, 'loaded')
 })
 
@@ -143,4 +143,18 @@ test('an action needs its name in permissions.actions, is found by it, and goes 
   assert.deepEqual(['deploy', 'rerun', 'cancel', 'deploy-options', 'deploy-setup'].map((a) => real.action(a)?.person ?? false), [false, false, false, true, true])
   await real.unloadAll()
   assert.equal(real.action('deploy'), undefined)
+})
+
+test('what a plugin cannot use counts while one of its checks runs, and goes with the plugin', async () => {
+  const h = createHost({ baseDir, importModule: async () => ({ default: { id: 'base', register(ctx) {
+    ctx.registerNodeType('widget')
+    ctx.registerCheck({ id: 'w', every: '1m', run: () => undefined })
+    ctx.registerSource({ name: 'Shop', problem: () => 'It is closed.' }); ctx.registerSource({ name: 'Fine', problem: () => null }); ctx.registerSource({ name: 'Broken', problem: () => { throw new Error('oh') } })
+  } } }) })
+  await h.load(['./base'])
+  assert.deepEqual(h.problems(new Set()), [])
+  assert.deepEqual(h.problems(new Set(['other@n'])), [])
+  assert.deepEqual(h.problems(new Set(['w@n'])), [{ name: 'Shop', text: 'It is closed.' }, { name: 'Broken', text: 'Broken could not be looked at: oh' }])
+  await h.unloadAll()
+  assert.deepEqual(h.problems(new Set(['w@n'])), [])
 })

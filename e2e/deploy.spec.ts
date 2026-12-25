@@ -133,7 +133,7 @@ test('a failed deploy is shown plainly and its failed jobs run again; an answer 
   expect((await writes()).filter((w) => w.path.endsWith('/rerun-failed-jobs'))).toHaveLength(1)
 })
 
-test('Settings lists who did what, and neither token is in any answer', async ({ page }) => {
+test('Settings shows the last of who did what and leads to the rest, and neither token is in any answer', async ({ page }) => {
   const bodies: Promise<string>[] = []
   page.on('response', (r) => { if (r.url().includes('/api/') && !r.url().includes('/api/events')) bodies.push(r.text().catch(() => '')) })
   await expect((await show(page, REPO)).deploy).toContainText('deploy.yml')
@@ -141,10 +141,14 @@ test('Settings lists who did what, and neither token is in any answer', async ({
   const log = page.locator('.log')
   await expect(log.locator('.irow').first()).toContainText('Run failed jobs again: acme/fernhill deploy.yml on main, run 1001')
   await expect(log.locator('.irow').first()).toContainText('result not known')
-  await expect(log).toContainText('Choose the deploy workflow: acme/fernhill deploy.yml on main')
+  await expect(log.locator('.irow')).toHaveCount(3)
   await expect(page.getByText('GITHUB_DEPLOY is set')).toBeVisible()
   await log.scrollIntoViewIfNeeded()
   await shot(page, 'log-390')
+  await log.getByRole('button', { name: 'All of it is in Activity →' }).tap()
+  await expect(page.getByRole('region', { name: 'Activity' })).toContainText('Choose the deploy workflow: acme/fernhill deploy.yml on main')
+  await page.goto('/?panel=deploys')
+  await expect(page.getByRole('region', { name: 'Deploys' }).getByRole('listitem').first()).toBeVisible()
   const seen = (await Promise.all(bodies)).join()
   expect(seen).toContain('GITHUB_DEPLOY')
   expect(seen).toMatch(/"id":1001,/)
@@ -197,6 +201,7 @@ test('Deploy… in the command bar opens the question in the details and starts 
     await page.waitForTimeout(400)
     await option.tap()
     await expect(ask).toContainText('Start workflow deploy.yml')
+    await page.waitForTimeout(350) // see `show`
     await page.getByRole('button', { name: 'Not now' }).tap()
     await expect(ask).toHaveCount(0)
   }

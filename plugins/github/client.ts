@@ -211,7 +211,7 @@ export function createGithub(ctx: Pick<PluginContext, 'http' | 'secret' | 'store
       const turn = queue.then(() => visit(repo, r, asked))
       queue = turn.catch(() => {})
       const looked = await turn, after = all()
-      if (JSON.stringify(r) !== stored) ctx.store.cache.set(k, r)
+      if (JSON.stringify(r) !== stored) try { ctx.store.cache.set(k, r) } catch { /* a full disk; it is asked for again after a restart */ }
       told.set(node.id, after)
       if (asked || before !== after) return status(r, pinned())
       return looked || first ? { ...status(r, pinned()), same: true } : undefined
@@ -220,6 +220,8 @@ export function createGithub(ctx: Pick<PluginContext, 'http' | 'secret' | 'store
       const r = get(repo), waits = r.problem?.kind === 'limit' || r.problem?.kind === 'offline'
       return { ...facts(repo, r, but), at: r.at || null, retryAt: waits && now() < hold.until ? hold.until : null }
     },
+    // Why GitHub cannot be asked at all, until an answer comes again. What it says about one repo is not here.
+    problem: () => hold.problem?.text ?? null,
     // For deploy.ts: the same queue, limit and read token. `expect`: one more request each time, so that it is part of the share.
     shared: {
       expect(k: string) { seen.set(k, now()); cost.set(k, 1) },

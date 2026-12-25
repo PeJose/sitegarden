@@ -3,10 +3,12 @@ import type { HttpInit, HttpResponse } from './http'
 import type { FlowResult, FlowStart, Outcome, Pulse } from './flows'
 import type { SecretState } from './secrets'
 
-export const SDK_VERSION = '1.7.0'
+export const SDK_VERSION = '1.8.0'
 
 export type Disposer = () => void
 export type Status = 'ok' | 'degraded' | 'down' | 'working' | 'paused' | 'unknown'
+// One run of a deploy, for the list of all deploys. `state` ends as passed, failed or something else in one word; `live`: it is not over. ms: how long it took. url: where to read more. by: who started it here. id: its own in the plugin. was: the id it had before the service gave it one, so that its row stays where it is.
+export interface DeployRow { id: string; title: string; name: string; branch: string; who: string; state: string; live: boolean; at: number; ms: number | null; url: string; by?: string; was?: string }
 export interface CheckNode { id: string; type: string; [k: string]: unknown }
 // soon: run again in this many milliseconds, when that is earlier than `every` says.
 // ms: response time, when the check measured one. same: nothing changed since the last result, so with the same status and detail only its time is stored.
@@ -27,6 +29,8 @@ export interface CheckDef {
   run(node: CheckNode, info: { asked: boolean }): Maybe<CheckResult>
   // What the node's card shows, as JSON for the web part's `useDetails`. Read from memory or the store: it runs while someone waits.
   details?(node: CheckNode, to: { token: boolean }): unknown // token: a generated API token asks, so leave out who did what
+  // The deploys of the node this check knows, for the list of all deploys. Also from memory or the store.
+  deploys?(node: CheckNode, to: { token: boolean }): DeployRow[]
 }
 
 // Something a person may start on a node (`POST /api/actions/<id>`). The host lets in who may, refuses it in read-only and demo mode and writes the audit log.
@@ -61,6 +65,9 @@ export interface PluginContext {
   registerShorthand(def: ShorthandDef): Disposer
   registerCheckType(def: CheckTypeDef): Disposer
   registerAction(def: ActionDef): Disposer
+  // A service the plugin's checks depend on. `problem`: one plain sentence while it cannot be used, else null; asked once a minute, so it answers from memory.
+  // The watchtower shows it when it lasts and a check of the plugin runs.
+  registerSource(def: { name: string; problem(): string | null }): Disposer
   // Something under way at a node, shown on the map along its `deploy` edges until it is finished. Starting or finishing it again does nothing.
   // `open`: the ids of what is on its way from a node; it is kept over a restart, and ends by itself when the check is gone from the config.
   // `pulse`: something that is over at once, such as a webhook that arrived: a short flash along the node's edges of that type, for whoever looks at the map now. Nothing is stored.

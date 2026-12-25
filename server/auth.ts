@@ -56,7 +56,7 @@ export function createAuth({ db, secrets, cfg, now = Date.now, addr = (c) => { t
     if (!token || !secrets.value(HASH)) return null // no password configured: no session is honoured
     const id = sha(token).digest('hex'), s = db.session(id, now())
     if (!s) return null
-    if (s.expires - now() < LIFE - DAY) { db.extendSession(id, now() + LIFE); cookie(c, token) } // sliding, at most once a day
+    if (s.expires - now() < LIFE - DAY) { if (db.attempt(() => db.extendSession(id, now() + LIFE))) cookie(c, token) } // sliding, at most once a day
     return s.user
   }
   // A user name, a ready response (wrong token, unknown tailnet login), or null for nobody.
@@ -67,7 +67,7 @@ export function createAuth({ db, secrets, cfg, now = Date.now, addr = (c) => { t
       if (want && same(given, want)) return 'api'
       const t = db.tokenByHash(sha(given).digest('hex')) // a generated token: found by its hash only
       if (!t) return c.json({ error: 'unauthorized' }, 401)
-      if (t.last_used === null || now() - t.last_used > 60_000) db.touchToken(t.id, now())
+      if (t.last_used === null || now() - t.last_used > 60_000) db.attempt(() => db.touchToken(t.id, now()))
       return `token:${t.name}`
     }
     const login = c.req.header('tailscale-user-login')

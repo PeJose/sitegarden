@@ -27,6 +27,9 @@ export function score(query: string, item: Pick<Item, 'title' | 'sub' | 'words'>
   return q ? sum + (whole === q ? 8 : whole.startsWith(q) ? 3 : 0) : 0
 }
 
+// For the text filter of a list: every word that is typed is somewhere in the texts.
+export const fits = (query: string, ...texts: (string | null | undefined)[]) => { const all = fold(texts.join(' ')); return fold(query).split(/\s+/).every((w) => all.includes(w)) }
+
 const KIND = ['node', 'estate', 'do', 'link']
 export const SHOWN = 12
 // Best first; between equals what was used last, then places before actions before links, then the order they came in. With nothing typed: what was used last, then `first`.

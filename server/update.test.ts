@@ -120,6 +120,18 @@ test('automatic updates: off by default, no major versions, no retry of a versio
   await minor.updates.tick()
   assert.equal(minor.asked(), '1.3.0')
 
+  minor.put('request'); fs.rmSync(path.join(minor.dir, 'update/request'))
+  minor.put('status', 'failed 1.3.0')
+  const tick = async (ms: number) => { minor.state.now += ms; minor.put('agent'); fs.utimesSync(path.join(minor.dir, 'update/agent'), new Date(minor.state.now), new Date(minor.state.now)); await minor.updates.tick(); return minor.asked() }
+  assert.equal(await tick(0), null)
+  assert.equal(await tick(23 * 3_600_000), null, 'what failed waits a day')
+  assert.equal(await minor.updates.ask('1.3.0'), null, 'but the button may')
+  fs.rmSync(path.join(minor.dir, 'update/request'))
+  assert.equal(await tick(3_600_000 + 1000), '1.3.0')
+  fs.rmSync(path.join(minor.dir, 'update/request'))
+  minor.put('status', 'failed 1.2.9')
+  assert.equal(await tick(0), '1.3.0', 'another version did')
+
   const next = setup({ tag: 'v2.0.0' })
   next.put('agent')
   next.updates.setAuto(true)
@@ -149,4 +161,43 @@ case "$*" in *"ps -"*) echo box ;; *"/data/update/request"*) printf %s "$ASKED" 
   }
   assert.deepEqual(run(''), { code: 0, pulled: false })
   for (const bad of ['1.2.0', '1.1.9', 'latest', '1.3.0; touch /tmp/x', '$(id)', '1.3.0\n2.0.0', '../x', '-v']) assert.deepEqual(run(bad), { code: 1, pulled: false }, bad)
+})
+
+test('a version that cannot load the config the one before could is taken back; one that never could stays', () => {
+  const go = (before: string, after: string) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-updater-')), log = path.join(dir, 'log')
+    fs.writeFileSync(path.join(dir, 'docker'), `#!/bin/sh
+echo "$@" >> ${log}
+case "$*" in
+  *"ps -"*) echo box ;; *"/data/update/request"*) echo 1.3.0 ;; *package.json*) echo 1.2.0 ;; *"/data/update/status"*) ;;
+  *api/health*) if grep -q "up -d" ${log}; then echo "${after}"; else echo "${before}"; fi ;;
+  *"du -sk"*) echo 1 ;; *"tar -C /data -cf"*) echo x | gzip ;; run*) cat > /dev/null ;;
+esac
+`, { mode: 0o755 })
+    const r = spawnSync(path.join(import.meta.dirname, '../deploy/update.sh'), [], { env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, SITEGARDEN_BACKUPS: path.join(dir, 'backups'), SITEGARDEN_UPDATE_WAIT: '1' }, encoding: 'utf8' })
+    return [r.status, /\bdone 1\.3\.0/.test(r.stdout), /rolledback 1\.3\.0/.test(r.stdout)]
+  }
+  const kept = [0, true, false], back = [1, false, true]
+  assert.deepEqual(go('1.2.0 map', '1.3.0 map'), kept)
+  assert.deepEqual(go('1.2.0 map', '1.3.0'), back)
+  assert.deepEqual(go('1.2.0', '1.3.0'), kept, 'the config was wrong before, or the old version does not say')
+  assert.deepEqual(go('', '1.3.0'), kept)
+  assert.deepEqual(go('1.2.0', '1.2.0'), back, 'not the version asked for')
+})
+
+test('without room for a backup the app is never stopped, whether it is missing at once or after the download', () => {
+  for (const after of [false, true]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-updater-')), log = path.join(dir, 'log')
+    fs.writeFileSync(path.join(dir, 'docker'), `#!/bin/sh
+echo "$@" >> ${log}
+case "$*" in
+  *"ps -"*) echo box ;; *"/data/update/request"*) echo 1.3.0 ;; *package.json*) echo 1.2.0 ;;
+  *"du -sk"*) if ${after} && ! grep -q "pull -q" ${log}; then echo 1; else echo 999999999999; fi ;;
+esac
+`, { mode: 0o755 })
+    const r = spawnSync(path.join(import.meta.dirname, '../deploy/update.sh'), [], { env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, SITEGARDEN_BACKUPS: path.join(dir, 'backups') }, encoding: 'utf8' }), did = fs.readFileSync(log, 'utf8')
+    assert.equal(r.status, 1)
+    assert.match(r.stdout, /not enough disk space[^]*failed 1\.3\.0/)
+    assert.deepEqual([/ stop | up -d/.test(did), /pull -q/.test(did)], [false, after])
+  }
 })

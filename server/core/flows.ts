@@ -18,14 +18,14 @@ interface Deps { db: Db; emit: (type: string, data: unknown) => void; tell?: (ty
 export function createFlows({ db, emit, tell = () => {}, edges, now = Date.now, ended = () => {}, followed = () => true }: Deps) {
   const kv = db.kv('_flows')
   let on = (kv.get('active') ?? []) as Kept[]
-  const save = (next: Kept[]) => { on = next; kv.set('active', next) }
+  const save = (next: Kept[]) => { on = next; db.attempt(() => kv.set('active', next)) }
   let bad = (kv.get('failed') ?? []) as Fail[]
   const along = (kind: string, node: string) => [...new Set(edges().filter((e) => e.type === kind && e.from === node).map((e) => e.to))].map((to) => ({ kind, node, to, edgeId: `${node}>${to}` }))
   function last({ kind, node, check, ok, at }: Outcome) {
     const was = bad.find((f) => f.kind === kind && f.node === node), failed = ok === false ? at : null
     if ((was?.at ?? null) === failed || (failed !== null && !followed(`${check}@${node}`))) return
     bad = [...bad.filter((f) => f !== was), ...(failed === null ? [] : [{ kind, node, check, at: failed }])]
-    kv.set('failed', bad)
+    db.attempt(() => kv.set('failed', bad))
     for (const e of along(kind, node)) emit('flow.health', { ...e, failed: failed && Math.min(failed, now()) })
   }
   const flashed = new Map<string, number>()

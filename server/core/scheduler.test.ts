@@ -2,9 +2,12 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { openDb } from './db'
-import { createScheduler, parseEvery, type Planned } from './scheduler'
+import { createBus } from './events'
+import { fill } from './full'
+import { createScheduler, nodeStatus, parseEvery, type Planned } from './scheduler'
 import type { CheckDef, CheckResult } from './sdk'
 
 // Virtual time: timers fire in order as `advance` moves the clock, with a tick between them so awaited check runs settle.
@@ -29,7 +32,7 @@ function clock() {
 const setup = (random = () => 0.5, limit?: number, redact?: (s: string) => string) => {
   const c = clock(), events: { type: string; data: any }[] = []
   const db = openDb(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sg-sch-')), 'sg.db'), c.now)
-  const s = createScheduler({ db, emit: (type, data) => events.push({ type, data }), limit, redact, random, timers: c.timers })
+  const s = createScheduler({ db, emit: (type, data) => events.push({ type, data }), limit, redact, random, timers: c.timers, mono: c.now })
   return { c, events, db, s }
 }
 const node = (id: string) => ({ id, type: 'site' })
@@ -98,7 +101,7 @@ test('a result is stored and a status change emits node.status', async () => {
   res = { status: 'down', detail: 'timeout' }
   await c.advance(6 * MIN)
   assert.deepEqual(events.map((e) => e.type), ['check.result', 'node.status', 'check.result', 'node.status'])
-  assert.deepEqual(events[3].data, { node: 'a', status: 'down', from: 'ok', since: 5 * MIN * 0.9 })
+  assert.deepEqual(events[3].data, { node: 'a', status: 'down', from: 'ok', since: 5 * MIN * 0.9, check: 'c' })
   assert.deepEqual(db.snapshots().map((x) => [x.node, x.check_id, x.status, x.detail]), [['a', 'c', 'down', 'timeout']])
 })
 
@@ -230,7 +233,7 @@ test('a check added or removed: the start follows the checks that count, never l
   assert.equal(s.state()![0], 'unknown') // unknown is worse than ok
   assert.ok((s.state()![1] as number) > ok)
   s.set('x') // y removed: announced at once, x was ok all along
-  assert.deepEqual([s.state(), events.at(-1)!.data], [['ok', ok], { node: 'a', status: 'ok', from: 'unknown', since: ok }])
+  assert.deepEqual([s.state(), events.at(-1)!.data], [['ok', ok], { node: 'a', status: 'ok', from: 'unknown', since: ok, check: 'x' }])
   s.set()
   assert.deepEqual([s.state(), events.at(-1)!.data.status], [undefined, 'unknown'])
   s.stop()
@@ -335,4 +338,93 @@ test('a result that says nothing new is told to open pages only', async () => {
   await c.advance(5 * MIN)
   assert.deepEqual([told, events.length], [[['check.same', { node: 'a', check: 'c' }]], 2])
   s.stop()
+})
+
+test('what waits now: nothing when on time, never a wait that is over, and whether anything at all begins', async () => {
+  const { c, s } = setup(() => 0, 1)
+  let free: () => void = () => {}
+  const none = { late: 0, idle: 0, slow: null }
+  assert.deepEqual(s.behind(), none)
+  s.set([node('a'), node('b')], [{ id: 'c', every: '5m', run: (n) => n.id === 'a' ? new Promise((r) => { free = () => r({ status: 'ok' }) }) : { status: 'ok' } }])
+  await c.advance(12 * MIN)
+  assert.deepEqual(s.behind(), { late: 12 * MIN, idle: 12 * MIN, slow: null }, 'b waits for a')
+  free()
+  await c.advance(0)
+  assert.deepEqual(s.behind(), none, 'it ran late, and that is over')
+  s.refresh()
+  assert.deepEqual(s.behind(), none, 'asked for now is due now')
+  s.stop()
+})
+
+test('a slow line is not the server: its wait is told apart, and the others go on', async () => {
+  const { c, s } = setup(() => 0), repos = Array.from({ length: 40 }, (_, i) => ({ id: `r${i}`, type: 'repo' }))
+  s.set([...repos, node('s')], [
+    { id: 'github', every: '2m', serial: 'github', nodeTypes: ['repo'], run: () => new Promise((r) => void c.timers.set(() => r({ status: 'ok' }), 20_000)) },
+    { id: 'http', every: '1m', nodeTypes: ['site'], run: () => ({ status: 'ok' }) }])
+  await c.advance(30 * MIN)
+  const b = s.behind()
+  assert.deepEqual([b.late, b.idle, b.slow?.check], [0, 0, 'github'])
+  assert.ok(b.slow!.ms > 5 * MIN)
+  s.stop()
+})
+
+test('only our own database is no outage: a check that fails at a database it opened itself has failed', async () => {
+  const { c, s, db } = setup(() => 0), theirs = new DatabaseSync(':memory:')
+  s.set([node('n')], [{ id: 'c', every: '1m', run: () => { theirs.exec('SELECT * FROM missing'); return { status: 'ok' } } }])
+  await c.advance(MIN)
+  assert.deepEqual(db.nodeSnapshots('n').map((x) => [x.status, x.detail]), [['down', 'no such table: missing']])
+  s.stop()
+})
+
+test('a change that could not be stored keeps its time when it is, also when it is over by then', async () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sg-late-')), 'sg.db')
+  let t = 1000
+  const db = openDb(file, () => t), save = (at: number, status: string) => { t = at; db.saveSnapshot('n', 'c', status) }, since = (d = openDb(file)) => nodeStatus(d, 'n', d.nodeSnapshots('n'))!.since
+  save(1000, 'ok')
+  let room = fill(file)
+  save(2000, 'down'); save(3000, 'down')
+  assert.equal(since(db), 2000)
+  room(); save(4000, 'down')
+  assert.deepEqual([since(), since(db)], [2000, 2000])
+  room = fill(file)
+  save(5000, 'ok'); save(6000, 'down')
+  room(); save(7000, 'down')
+  assert.deepEqual([since(), since(db)], [6000, 6000], 'down again, as the stored one was')
+  room = fill(file)
+  save(8000, 'ok')
+  room(); save(9000, 'degraded')
+  assert.deepEqual([...openDb(file).statusChanges('n')].slice(0, 2).map((x) => [x.prev, x.at]), [['ok', 9000], ['down', 8000]])
+  assert.deepEqual(openDb(file).history('n', 20).map((x) => x.at), [1000, 2000, 4000, 6000, 7000, 8000, 9000])
+})
+
+test('a full disk: results and statuses go on in memory, nothing is taken for an outage, and all is stored again once there is room', async () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sg-full-')), 'sg.db'), c = clock(), db = openDb(file, c.now), bus = createBus(db), told: [string, any][] = [], heard: number[] = []
+  bus.onTell((type, data) => told.push([type, data])); bus.on((e) => heard.push(e.id))
+  const s = createScheduler({ db, emit: bus.emit, tell: bus.tell, random: () => 0.5, timers: c.timers, mono: c.now }), kv = db.kv('x')
+  let is: CheckResult = { status: 'ok', ms: 5 }, runs = 0
+  s.set([node('n')], [{ id: 'c', every: '1m', run: () => { runs++; return is } }, { id: 'k', every: '1m', run: () => { kv.set('a', runs); return { status: 'ok', same: true } } }])
+  await c.advance(MIN)
+  const since = c.now()
+  await c.advance(5 * MIN)
+  const before = db.lastEventId(), room = fill(file)
+  assert.equal(told.length > 0, true); told.length = 0; heard.length = 0
+  is = { status: 'down', detail: 'gone' }
+  const was = runs
+  await c.advance(4 * MIN)
+  assert.ok(runs > was + 1, 'it runs again')
+  assert.deepEqual(db.nodeSnapshots('n').map((x) => [x.check_id, x.status, x.detail]), [['c', 'down', 'gone'], ['k', 'ok', null]], 'the plugin that cannot write is no outage')
+  const down = s.known('n')!
+  assert.equal(down.status, 'down')
+  assert.ok(down.since > since && down.since > 5 * MIN)
+  assert.equal(nodeStatus(db, 'n', db.nodeSnapshots('n'))!.since, down.since, 'worked out anew')
+  assert.ok(told.some(([t, d]) => t === 'node.status' && d.status === 'down' && d.unsaved) && told.some(([t]) => t === 'check.result'))
+  assert.ok(heard.length > 1 && heard.every((id) => id === 0), 'those that listen on the server hear of it too')
+  assert.equal(db.lastEventId(), before)
+  room()
+  is = { status: 'ok' }
+  await c.advance(10 * MIN)
+  s.stop(); db.close()
+  const again = openDb(file)
+  assert.deepEqual([again.nodeSnapshots('n').map((x) => x.status), again.announced().get('n')], [['ok', 'ok'], 'ok'])
+  assert.ok(again.lastEventId() > before)
 })

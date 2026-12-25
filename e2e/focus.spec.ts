@@ -35,7 +35,7 @@ const status = (page: Page, node: string, s: string) => emit(page, 'node.status'
 const renders = (page: Page) => page.evaluate(() => window.__sgRenders)
 const pin = (page: Page, id: string) => page.locator(`[data-pin="${id}"]`)
 const details = (page: Page, name = 'fernhill.example') => page.getByRole('complementary', { name: `${name} details` })
-const veil = (page: Page) => page.locator('.veil'), bar = (page: Page) => page.getByRole('combobox', { name: 'Command' }), options = (page: Page) => page.getByRole('option')
+const veil = (page: Page) => page.locator('.veil'), bar = (page: Page) => page.getByRole('combobox', { name: 'Command' }), options = (page: Page) => page.locator('[role=option]') // not those of a list's sorting
 const click = async (page: Page, id: string) => { const b = (await pin(page, id).locator('.pin').boundingBox())!; await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2) }
 const above = (page: Page, id: string) => pin(page, id).evaluate((el) => Number(getComputedStyle(el).zIndex) > 1) // than the veil
 const empty = (page: Page) => page.evaluate(() => {

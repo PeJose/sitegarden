@@ -8,7 +8,7 @@ const RELEASE = 'https://github.com/PeJose/sitegarden/releases/latest'
 const TOKEN = 'https://ghcr.io/token?scope=repository:pejose/sitegarden:pull'
 const MANIFEST = 'https://ghcr.io/v2/pejose/sitegarden/manifests/'
 const MINUTE = 60_000
-const CHECK_EVERY = 30 * MINUTE, RETRY_AFTER = 10 * MINUTE, BY_HAND = 30_000, AGENT_SILENT = 5 * MINUTE, STUCK = 40 * MINUTE
+const CHECK_EVERY = 30 * MINUTE, RETRY_AFTER = 10 * MINUTE, BY_HAND = 30_000, AGENT_SILENT = 5 * MINUTE, STUCK = 40 * MINUTE, AGAIN = 1440 * MINUTE
 const VERSION = /^\d+\.\d+\.\d+$/
 
 export const newer = (a: string, b: string) => {
@@ -76,6 +76,9 @@ export function createUpdates({ db, dir, current, enabled, now = Date.now, get =
       const found = enabled ? await latest() : null
       return { enabled, current, latest: found, checkedAt: known()?.fetched_at ?? null, failed, available: !!found && newer(found, current), auto: auto(), agent: agent(), last: last() }
     },
+    // For the watchtower, from what is known already: the version that waits, and the backup the updater made before the last update.
+    waiting: () => { const v = enabled ? known()?.value as string | undefined : undefined; return v && newer(v, current) ? v : null },
+    backup: () => { const l = last(); return l && (l.state === 'done' || l.state === 'rolledback') ? { version: l.version, at: l.at } : null },
     // The button in Settings: asks at most once in 30 s, whoever presses it.
     async check() { if (enabled) await latest(true) },
     async ask(version: unknown): Promise<string | null> {
@@ -92,7 +95,8 @@ export function createUpdates({ db, dir, current, enabled, now = Date.now, get =
       if (!enabled || !auto() || !agent() || busy()) return
       const found = await latest(), previous = last()
       if (!found || !newer(found, current) || major(found) !== major(current)) return
-      if (previous?.state === 'rolledback' && previous.version === found) return
+      // What failed, for example for lack of disk space, most likely fails again, and each try may stop the app: by itself only once a day. The button always may.
+      if (previous?.version === found && (previous.state === 'rolledback' || (previous.state === 'failed' && Math.abs(now() - previous.at) < AGAIN))) return
       request(found)
     },
   }

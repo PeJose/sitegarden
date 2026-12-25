@@ -36,14 +36,14 @@ Estimates come from the research agents and are rough. Sources for ideas are in 
 
 ## 3. Lists and insight
 
-Every list: filters, grouping, sorting, column picker, CSV export; clicking a row highlights the node on the map.
+Every list: text filter, sorting where it makes sense; clicking a row highlights the node on the map (done in 1.10.0). Later, if asked for: column picker, CSV export.
 
 | Feature | What | Days | When | Inspired by |
 |---|---|---|---|---|
 | Inventory | Every node: type, project, host, status, last check | 1 | M1 | |
 | Links | All links by project, searchable: the bookmarks page | 0.5 | M1 | |
-| Activity | Events and audit log as one feed | 0.5 | M3 | |
-| Deploys | Timeline across repos: commit, duration, result, who | 1 | M3 | |
+| Activity | Events and audit log as one feed | 0.5 | M3 (done in 1.10.0) | |
+| Deploys | Timeline across repos: commit, duration, result, who | 1 | M3 (done in 1.10.0) | |
 | Health | Uptime 24 h / 7 d / 30 d, p50/p95, sparkline, last failure | 1 | M5 | Gatus |
 | ★ Expiries | Certificates, domains, tokens, renewals, sorted by days left | 1 | M5 | |
 | Incidents | Auto-created from status changes, with notes | 1 | M5 | Kener |
@@ -169,7 +169,7 @@ All actions: confirm, audit log, disabled in read-only mode.
 | Status = colour + shape + text | Colour-blind safe from day one | (in M1) | M1 | |
 | Reduced motion and calm mode | Static flows, fps caps, pause when tab hidden | 0.5 | M4 | |
 | Keyboard navigation | Move between nodes, open panels, run actions | 1 | M3 (done in 1.9.0) | |
-| Self-monitoring | Scheduler lag, failed sources, storage size on the watchtower | 0.5 | M3 | |
+| Self-monitoring | Scheduler lag, failed sources, storage size on the watchtower | 0.5 | M3 (done in 1.10.0) | |
 | Backups | SQLite snapshot download; Litestream recipe | 0.5 | M5 | |
 
 ## Top 10

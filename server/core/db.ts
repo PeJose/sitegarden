@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import { log } from './log'
 
 export interface StoredEvent { id: number; at: number; type: string; data: unknown }
 export interface Rev { rev: number; at: number; source: string; yaml: string }
@@ -21,9 +22,22 @@ export interface Alert { node: string; state: 'pending' | 'confirmed' | 'sent' |
 export interface AuditRow { id: number; at: number; who: string; action: string; target: string; result: string; detail: string | null; times: number }
 export interface Snapshot { node: string; check_id: string; status: string; at: number; detail: string | null; ms: number | null }
 
+// The events the Activity list is made of. The indexes of version 10 hold only these: next to them `events` has every check result of a month. A query must repeat the same words, or SQLite does not use them.
+const LOGGED = "type IN ('node.status', 'flow.started', 'flow.finished', 'config.applied', 'app.updated')", NODE = "json_extract(data, '$.node')"
+// Of the status changes only what went wrong and what became of it.
+const TROUBLE = "(type != 'node.status' OR json_extract(data, '$.status') IN ('down', 'degraded') OR (json_extract(data, '$.from') IN ('down', 'degraded') AND json_extract(data, '$.status') != 'working'))"
+
+// Errors of our own database, as opposed to one that a plugin opened itself.
+const ours = new WeakSet<object>()
+export const isStorageError = (e: unknown) => typeof e === 'object' && e !== null && ours.has(e)
+function own<T>(f: () => T): T {
+  try { return f() } catch (e) { if ((e as { code?: string }).code === 'ERR_SQLITE_ERROR') ours.add(e as object); throw e }
+}
+
 // Everything the server remembers besides render artifacts. One writer, WAL; `user_version` is for later migrations.
 export function openDb(file: string, now = Date.now) {
   const db = new DatabaseSync(file)
+  const undo = () => { try { db.exec('ROLLBACK') } catch { /* SQLite has done it already, as it does when the disk is full */ } }
   db.exec('PRAGMA journal_mode=WAL')
   if ((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version < 1) {
     db.exec(`
@@ -95,7 +109,7 @@ export function openDb(file: string, now = Date.now) {
         END;
         PRAGMA user_version=7;
         COMMIT`)
-    } catch (e) { db.exec('ROLLBACK'); throw e }
+    } catch (e) { undo(); throw e }
   }
   if ((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version < 8) {
     // Phone notifications. A device removed in Settings leaves the hash of its endpoint in push_removed, so it does not sign up again by itself.
@@ -110,14 +124,21 @@ export function openDb(file: string, now = Date.now) {
       CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, who TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, result TEXT NOT NULL, detail TEXT, times INTEGER NOT NULL DEFAULT 1);
       PRAGMA user_version=9`)
   }
+  if ((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version < 10) {
+    // Indexes only: an older version that runs on this file keeps them up to date by itself.
+    db.exec(['events', 'archive_events'].map((t) => `
+      CREATE INDEX IF NOT EXISTS ${t}_logged ON ${t}(type, at) WHERE ${LOGGED};
+      CREATE INDEX IF NOT EXISTS ${t}_of_node ON ${t}(${NODE}, type, at) WHERE ${LOGGED};`).join('') + 'PRAGMA user_version=10')
+  }
   for (const t of ['snapshots', 'snapshot_history']) if (!(db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).some((c) => c.name === 'ms')) db.exec(`ALTER TABLE ${t} ADD COLUMN ms INTEGER`)
-  const q = <T>(sql: string) => { const s = db.prepare(sql); return { all: (...a: any[]) => s.all(...a) as T[], get: (...a: any[]) => s.get(...a) as T | undefined, run: (...a: any[]) => s.run(...a) } }
+  const q = <T>(sql: string) => { const s = db.prepare(sql); return { all: (...a: any[]) => own(() => s.all(...a)) as T[], get: (...a: any[]) => own(() => s.get(...a)) as T | undefined, run: (...a: any[]) => own(() => s.run(...a)) } }
   const insEvent = q('INSERT INTO events(at, type, data) VALUES(?, ?, ?)'), after = q<{ id: number; at: number; type: string; data: string }>('SELECT * FROM events WHERE id > ? ORDER BY id'), idBefore = q<{ m: number | null }>('SELECT MAX(id) AS m FROM events WHERE at < ?')
   const upsert = q('INSERT INTO snapshots(node, check_id, status, at, detail, ms) VALUES(?, ?, ?, ?, ?, ?) ON CONFLICT(node, check_id) DO UPDATE SET status=excluded.status, at=excluded.at, detail=excluded.detail, ms=excluded.ms')
   const hist = q('INSERT INTO snapshot_history(node, check_id, status, at, detail, ms) VALUES(?, ?, ?, ?, ?, ?)')
   const touch = q('UPDATE snapshots SET at = ? WHERE node = ? AND check_id = ?')
   const recent = q<HistoryRow>('SELECT check_id, status, at, ms FROM snapshot_history WHERE node = ? ORDER BY rowid DESC LIMIT ?')
   const changes = db.prepare('SELECT check_id, prev, at FROM status_changes WHERE node = ? ORDER BY id DESC')
+  const addChange = q('INSERT INTO status_changes(node, check_id, prev, status, at) VALUES(?, ?, ?, ?, ?)')
   const ofNode = q<Snapshot>('SELECT * FROM snapshots WHERE node = ? ORDER BY check_id'), putStatus = q('INSERT OR REPLACE INTO node_status(node, status) VALUES(?, ?)'), delStatus = q('DELETE FROM node_status WHERE node = ?')
   const getCache = q<{ value: string; fetched_at: number }>('SELECT value, fetched_at FROM cache WHERE key = ?'), putCache = q('INSERT OR REPLACE INTO cache(key, value, fetched_at) VALUES(?, ?, ?)')
   const getKv = q<{ value: string }>('SELECT value FROM kv WHERE plugin = ? AND key = ?'), putKv = q('INSERT OR REPLACE INTO kv(plugin, key, value) VALUES(?, ?, ?)'), delKv = q('DELETE FROM kv WHERE plugin = ? AND key = ?')
@@ -135,12 +156,78 @@ export function openDb(file: string, now = Date.now) {
   const oneAudit = q<AuditRow>('SELECT * FROM audit WHERE id = ?'), delAudit = q('DELETE FROM audit WHERE id = ?'), countAudit = q('UPDATE audit SET times = times + 1, at = ? WHERE id = ?')
   const likeAudit = q<{ id: number }>('SELECT id FROM audit WHERE id < ? AND result = ? AND who = ? AND action = ? AND target = ? AND detail IS ? AND at >= ? ORDER BY id DESC LIMIT 1')
   const trimRefused = q("DELETE FROM audit WHERE result = 'refused' AND id NOT IN (SELECT id FROM audit WHERE result = 'refused' ORDER BY at DESC, id DESC LIMIT ?)"), trimRest = q("DELETE FROM audit WHERE result != 'refused' AND id NOT IN (SELECT id FROM audit WHERE result != 'refused' ORDER BY at DESC, id DESC LIMIT ?)")
+  const olderAudit = q<AuditRow>('SELECT * FROM audit WHERE (at, id) < (?, ?) ORDER BY at DESC, id DESC LIMIT ?')
+  const logged = (['', `AND ${NODE} = ?`, `AND ${NODE} = ? AND json_extract(data, '$.to') = ?`]).map((of) => ['events', 'archive_events'].map((t) => q<{ id: number; at: number; type: string; data: string }>(`SELECT id, at, type, data FROM ${t} WHERE ${LOGGED} AND type = ? ${of} AND ${TROUBLE} AND (at, id) < (?, ?) ORDER BY at DESC, id DESC LIMIT ?`)))
+  // For what may be lost: with a full disk the server goes on and says so in the log, now and then. False: it was not stored.
+  let said = -Infinity
+  function attempt(f: () => void): boolean {
+    try { f() } catch (e) {
+      if (Math.abs(now() - said) > 600_000) { said = now(); log.error(`[db] could not store something, going on without it: ${(e as Error).message}`) }
+      return false
+    }
+    settleDebts()
+    return true
+  }
+  // What must not be lost while the process runs: read as if it were stored, and written after the next thing that could be. null: removed.
+  const alertsOwed = new Map<string, Alert | null>(), kvOwed = new Map<string, { plugin: string; key: string; value: unknown }>()
+  const writeAlert = (node: string, a: Alert | null) => void (a ? putAlert.run(a.node, a.state, a.at, a.grp) : delAlert.run(node))
+  function settleDebts() {
+    if (!alertsOwed.size && !kvOwed.size) return
+    try {
+      db.exec('BEGIN') // all or nothing: an alert and its group belong together
+      alertsOwed.forEach((a, node) => writeAlert(node, a))
+      kvOwed.forEach(({ plugin, key, value }) => putKv.run(plugin, key, JSON.stringify(value)))
+      db.exec('COMMIT')
+      alertsOwed.clear(); kvOwed.clear()
+    } catch { undo() } // still no room
+  }
+  function keepAlert(node: string, a: Alert | null) {
+    alertsOwed.set(node, a) // first, so that what is stored next cannot bring back an older one
+    attempt(() => { writeAlert(node, a); alertsOwed.delete(node) })
+  }
+  // Results that could not be stored, one for each check, until a later one can: the map shows them all the same. change: when it became this status, for `statusChanges`.
+  const loose = new Map<string, { row: Snapshot; change?: StatusChange }>()
+  function withLoose(rows: Snapshot[], node?: string) {
+    const mine = [...loose.values()].map((l) => l.row).filter((r) => node === undefined || r.node === node)
+    return mine.length ? [...rows.filter((r) => !loose.has(`${r.check_id}@${r.node}`)), ...mine].sort((a, b) => a.node < b.node ? -1 : a.node > b.node ? 1 : a.check_id < b.check_id ? -1 : 1) : rows
+  }
+  function keepLoose(row: Snapshot) {
+    const key = `${row.check_id}@${row.node}`, before = withLoose(ofNode.all(row.node), row.node).find((r) => r.check_id === row.check_id)
+    loose.set(key, { row, change: before?.status === row.status ? loose.get(key)?.change : { check_id: row.check_id, prev: before?.status ?? null, at: row.at } })
+  }
+  function saveSnapshot(node: string, checkId: string, status: string, detail?: string | null, ms?: number | null) {
+    const at = now(), stored = attempt(() => {
+      db.exec('BEGIN')
+      try {
+        const l = loose.get(`${checkId}@${node}`)
+        if (l?.change) { // it changed while nothing could be stored: that is when it did, not now
+          const { status: was, detail, ms } = l.row, stored = ofNode.all(node).find((r) => r.check_id === checkId)
+          if (stored?.status === was) addChange.run(node, checkId, l.change.prev, was, l.change.at) // it went and came back
+          else upsert.run(node, checkId, was, l.change.at, detail, ms)
+          hist.run(node, checkId, was, l.change.at, detail, ms)
+        }
+        upsert.run(node, checkId, status, at, detail ?? null, ms ?? null) // its triggers fill status_changes
+        hist.run(node, checkId, status, at, detail ?? null, ms ?? null)
+        db.exec('COMMIT')
+      } catch (e) { undo(); throw e }
+    })
+    if (stored) loose.delete(`${checkId}@${node}`)
+    else keepLoose({ node, check_id: checkId, status, at, detail: detail ?? null, ms: ms ?? null })
+  }
   return {
+    attempt,
+    settle: settleDebts, // once a minute, as it may be a while until something else is stored
     append(type: string, data: unknown): StoredEvent {
       const at = now(), r = insEvent.run(at, type, JSON.stringify(data))
       return { id: Number(r.lastInsertRowid), at, type, data }
     },
     eventsAfter: (id: number): StoredEvent[] => after.all(id).map((e) => ({ ...e, data: JSON.parse(e.data) })),
+    // Stored events of one type that are older than (at, id), newest first; `of`: only those of a node, or of what went from it to another. The archive holds what is older than all of `events`.
+    logged(type: string, of: [node: string, to?: string] | [], at: number, id: number, limit: number): { id: number; at: number; type: string; data: string }[] {
+      const args = of.filter((x) => x !== undefined), [now, archive] = logged[args.length], rows = now.all(type, ...args, at, id, limit)
+      if (rows.length < limit) rows.push(...archive.all(type, ...args, at, id, limit - rows.length))
+      return rows // `data` as stored: most of them do not make it onto the page
+    },
     lastEventIdBefore: (at: number) => idBefore.get(at)!.m ?? 0,
     lastEventId: () => q<{ m: number | null }>('SELECT MAX(id) AS m FROM events').get()!.m ?? 0,
     // Moves events and check history older than `olderThan` to the archive tables, in one transaction. `check.result` events are
@@ -155,7 +242,7 @@ export function openDb(file: string, now = Date.now) {
         q('DELETE FROM push_removed WHERE at < ?').run(now() - 365 * 86_400_000)
         db.exec('COMMIT')
         return n
-      } catch (e) { db.exec('ROLLBACK'); throw e }
+      } catch (e) { undo(); throw e }
     },
     addSession: (idHash: string, user: string, expires: number) => void insSession.run(idHash, user, now(), expires),
     session: (idHash: string, at: number) => getSession.get(idHash, at), // undefined when unknown or expired
@@ -174,10 +261,11 @@ export function openDb(file: string, now = Date.now) {
     removePushDevice: (id: number) => void delDevice.run(id),
     pushRemoved: (hash: string) => !!isRemoved.get(hash),
     setPushRemoved: (hash: string, removed: boolean) => void (removed ? addRemoved.run(hash, now()) : delRemoved.run(hash)),
-    alerts: () => listAlerts.all(), // oldest outage first
-    alert: (node: string) => oneAlert.get(node),
-    setAlert: (a: Alert) => void putAlert.run(a.node, a.state, a.at, a.grp),
-    removeAlert: (node: string) => void delAlert.run(node),
+    // Oldest outage first. Alerts are kept in memory while they cannot be stored, or an outage that begins then would never be told.
+    alerts: () => alertsOwed.size ? [...listAlerts.all().filter((a) => !alertsOwed.has(a.node)), ...[...alertsOwed.values()].filter((a) => a !== null)].sort((a, b) => a.at - b.at || (a.node < b.node ? -1 : 1)) : listAlerts.all(),
+    alert: (node: string) => alertsOwed.has(node) ? alertsOwed.get(node) ?? undefined : oneAlert.get(node),
+    setAlert: (a: Alert) => keepAlert(a.node, a),
+    removeAlert: (node: string) => keepAlert(node, null),
     addAudit: (r: Pick<AuditRow, 'at' | 'who' | 'action' | 'target'>) => Number(insAudit.run(r.at, r.who, r.action, r.target).lastInsertRowid),
     endAudit: (id: number, result: string, target: string | null, detail: string | null) => void setAudit.run(result, target, detail, id),
     // Counts the entry on an equal one since `since`, when there is one.
@@ -187,30 +275,34 @@ export function openDb(file: string, now = Date.now) {
     },
     trimAudit: (refused: number, rest: number) => { trimRefused.run(refused); trimRest.run(rest) },
     audit: (limit: number) => listAudit.all(limit), // newest first
-    saveSnapshot(node: string, checkId: string, status: string, detail?: string, ms?: number) {
-      const at = now()
-      db.exec('BEGIN')
-      try {
-        upsert.run(node, checkId, status, at, detail ?? null, ms ?? null) // its triggers fill status_changes
-        hist.run(node, checkId, status, at, detail ?? null, ms ?? null)
-        db.exec('COMMIT')
-      } catch (e) { db.exec('ROLLBACK'); throw e }
-    },
+    auditBefore: (at: number, id: number, limit: number) => olderAudit.all(at, id, limit),
+    saveSnapshot,
     // The same result again: only its time changes, no history row and no status change.
-    touchSnapshot: (node: string, checkId: string) => void touch.run(now(), node, checkId),
+    touchSnapshot(node: string, checkId: string) {
+      const l = loose.get(`${checkId}@${node}`)?.row
+      if (l) return saveSnapshot(node, checkId, l.status, l.detail, l.ms)
+      if (attempt(() => touch.run(now(), node, checkId))) return
+      const row = ofNode.all(node).find((r) => r.check_id === checkId)
+      if (row) keepLoose({ ...row, at: now() })
+    },
     history: (node: string, limit: number) => recent.all(node, limit).reverse(), // oldest first
-    snapshots: () => q<Snapshot>('SELECT * FROM snapshots ORDER BY node, check_id').all(),
-    nodeSnapshots: (node: string) => ofNode.all(node),
-    statusChanges: (node: string) => changes.iterate(node) as Iterable<unknown> as Iterable<StatusChange>, // newest first, read as far as the caller goes
+    snapshots: () => withLoose(q<Snapshot>('SELECT * FROM snapshots ORDER BY node, check_id').all()),
+    nodeSnapshots: (node: string) => withLoose(ofNode.all(node), node),
+    *statusChanges(node: string): Iterable<StatusChange> { // newest first, read as far as the caller goes
+      yield* [...loose.values()].flatMap((l) => l.row.node === node && l.change ? [l.change] : []).sort((a, b) => b.at - a.at)
+      yield* changes.iterate(node) as Iterable<unknown> as Iterable<StatusChange>
+    },
     // The status each node was last announced with.
     announced: () => new Map(q<{ node: string; status: string }>('SELECT node, status FROM node_status').all().map((r) => [r.node, r.status])),
     setAnnounced: (node: string, status?: string) => void (status ? putStatus.run(node, status) : delStatus.run(node)),
     cacheGet: (key: string) => { const r = getCache.get(key); return r && { value: JSON.parse(r.value) as unknown, fetched_at: r.fetched_at } },
     cacheSet: (key: string, value: unknown) => void putCache.run(key, JSON.stringify(value), now()),
     kv: (plugin: string) => ({
-      get: (key: string) => { const r = getKv.get(plugin, key); return r && (JSON.parse(r.value) as unknown) },
-      set: (key: string, value: unknown) => void putKv.run(plugin, key, JSON.stringify(value)),
-      delete: (key: string) => void delKv.run(plugin, key),
+      get: (key: string) => { const o = kvOwed.get(`${plugin}:${key}`); if (o) return o.value; const r = getKv.get(plugin, key); return r && (JSON.parse(r.value) as unknown) },
+      set: (key: string, value: unknown) => { putKv.run(plugin, key, JSON.stringify(value)); kvOwed.delete(`${plugin}:${key}`) },
+      delete: (key: string) => { delKv.run(plugin, key); kvOwed.delete(`${plugin}:${key}`) },
+      // Never throws: what cannot be stored now is kept in memory until it can.
+      keep: (key: string, value: unknown) => { const k = `${plugin}:${key}`; kvOwed.set(k, { plugin, key, value }); attempt(() => { putKv.run(plugin, key, JSON.stringify(value)); kvOwed.delete(k) }) },
     }),
     latestRev: latest,
     getRev: (rev: number) => getRev.get(rev),
@@ -223,7 +315,7 @@ export function openDb(file: string, now = Date.now) {
         insRev.run(l + 1, now(), source, yaml)
         db.exec('COMMIT')
         return l + 1
-      } catch (e) { db.exec('ROLLBACK'); throw e }
+      } catch (e) { undo(); throw e }
     },
     close: () => db.close(),
   }

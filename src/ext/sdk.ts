@@ -7,10 +7,12 @@ import type { CheckState, NodeState, Status } from '../mock/types'
 import type { Extension, Render } from './tree'
 
 // What a web plugin may import (as `@sitegarden/web-sdk`); nothing else under src/ is stable.
-export const WEB_SDK_VERSION = '1.3.0'
+export const WEB_SDK_VERSION = '1.4.0'
 // useWish(node, what, f): `what` was chosen for the node elsewhere, such as "Deploy…" in the command bar. `f` runs once, to ask the question that a button here asks: it must start nothing by itself.
 // The extension says in `takes` what it knows and the check a node must have for it (`{ deploy: 'github' }`), else it is not offered.
 export { useWish } from '../select'
+// The sheet every list is in, with its text filter: `children` gets `fits(...texts)`, which says whether a row stays, and the chosen one of `sorts`.
+export { ListSheet, type ListView } from '../ui/ListSheet'
 export type { CheckState, Extension, Render, Status }
 export interface WebPluginContext { id: string; add(ext: Extension): void; override(id: string, wrap: (original: Render) => Render): void }
 export interface WebPlugin { id: string; register(ctx: WebPluginContext): void }

@@ -12,6 +12,7 @@ import { viewport } from './map/viewport'
 import { heroInset } from './lib/view'
 import { usePhone } from './lib/usePhone'
 import { onAsk } from './select'
+import { cameFrom, goBack, onOpenList } from './lists'
 import { Hero } from './ui/Hero'
 import { StatusStrip } from './ui/StatusStrip'
 import { CommandBar, openPalette } from './ui/CommandBar'
@@ -113,6 +114,7 @@ function Fun({ scheme, toggleScheme, setStyle, page, world, current, showKeys }:
     return () => ro.disconnect()
   }, [])
 
+  const closePanel = () => { const tab = panel!; setPanel(null); goBack(tab) }
   const press = (e: KeyboardEvent) => {
     const s = shortcut(e)
     if (!s || s === 'keys' || location.pathname === '/settings') return // a page over the map has its own Esc
@@ -133,7 +135,7 @@ function Fun({ scheme, toggleScheme, setStyle, page, world, current, showKeys }:
     }
     if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur()
     const top = topmost({ panel, card: picked, menu, focus })
-    if (top === 'panel') setPanel(null)
+    if (top === 'panel') closePanel()
     else if (top === 'card') { // the estate stays in focus for one more press, now without the card over it
       if (document.activeElement?.closest('.pop') && !phone) focusPin(picked!.id)
       setPicked(null)
@@ -159,6 +161,8 @@ function Fun({ scheme, toggleScheme, setStyle, page, world, current, showKeys }:
   const jump = (id: string) => { if (nodeById(id)) { setMenu(false); pickFromPanel(id, true) } }
   askedRef.current = (id) => { if (nodeById(id)) page.leave(); jump(id) }
   useEffect(() => onAsk((id) => askedRef.current(id)), [])
+  const { leave } = page
+  useEffect(() => onOpenList((tab) => { leave(); setMenu(false); setPicked(null); setPanel(tab) }), [leave])
 
   const openMenu = (open: boolean) => { if (open) pick(null); setMenu(open) } // what would lie over it
   const go: Go = {
@@ -174,13 +178,13 @@ function Fun({ scheme, toggleScheme, setStyle, page, world, current, showKeys }:
   return (
     <div className={`app${collapsed ? ' collapsed' : ''}${current ? '' : ' stale'}`} ref={app} style={{ '--inset': `${heroInset(size?.w ?? 1440, collapsed, phone)}px` } as CSSProperties}>
       <HeroSmear scheme={scheme} seed={world.seed} appRef={app} />
-      <Hero onPanel={(id) => { setMenu(false); setPanel(id) }} say={say} collapsed={collapsed} onToggle={toggle} phone={phone} go={go} menu={menu} setMenu={openMenu} />
+      <Hero onPanel={(id) => { cameFrom(); setMenu(false); setPanel(id) }} say={say} collapsed={collapsed} onToggle={toggle} phone={phone} go={go} menu={menu} setMenu={openMenu} />
       <div className="mapbox" ref={box} inert={phone && menu}>
         {size && <MapView world={world} scheme={scheme} size={size} collapsed={collapsed} phone={phone} focus={focus} onSelect={(id, keys) => pick(id ? { id, keys } : null)} />}
         <StatusStrip onPick={pickFromPanel} onSettings={page.show} />
         {phone ? size && <NodeSheet picked={picked && known(picked.id) ? picked : null} size={size} onClose={() => pick(null)} />
           : selected && known(selected) && <Anchored key={selected} picked={picked} boxW={size?.w ?? 1440} />}
-        {panel && registry.resolve('sidepanel', 'tabs', extConfig.extensions).find((t) => t.id === panel)?.render({ onClose: () => setPanel(null), onPick: pickFromPanel })}
+        {panel && registry.resolve('sidepanel', 'tabs', extConfig.extensions).find((t) => t.id === panel)?.render({ onClose: closePanel, onPick: pickFromPanel })}
         {!phone && said}
         {!phone && <CommandBar say={say} go={go} />}
         <Controls scheme={scheme} toggleScheme={toggleScheme} />

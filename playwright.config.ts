@@ -28,7 +28,7 @@ export default defineConfig({
     { name: 'app', testMatch: ['app.spec.ts', 'touch.spec.ts', 'lanterns.spec.ts', 'focus.spec.ts', 'pwa.spec.ts', 'push.spec.ts'], use: { browserName: 'chromium', baseURL: `http://127.0.0.1:${port}` } },
     { name: 'auth', testMatch: 'auth.spec.ts', use: { browserName: 'chromium', baseURL: `http://127.0.0.1:${authPort}` } },
     { name: 'github', testMatch: 'github.spec.ts', use: { browserName: 'chromium', baseURL: `http://127.0.0.1:${githubPort}` } },
-    { name: 'deploy', testMatch: 'deploy.spec.ts', use: { browserName: 'chromium', baseURL: `http://127.0.0.1:${deployPort}` } },
+    { name: 'deploy', testMatch: ['deploy.spec.ts', 'logbook.spec.ts'], use: { browserName: 'chromium', baseURL: `http://127.0.0.1:${deployPort}` } },
   ],
   webServer: [server('server/index.ts', port, 'sitegarden.yaml'), server('e2e/auth-server.ts', authPort, 'sitegarden.auth.yaml'), server('e2e/github-server.ts', githubPort, 'sitegarden.github.yaml'), server('e2e/github-server.ts', deployPort, 'sitegarden.deploy.yaml')],
 })

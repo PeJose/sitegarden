@@ -5,7 +5,15 @@ export function ago(ts: number, now = Date.now()): string {
   const s = Math.max(0, Math.round((now - ts) / 1000))
   if (s < 60) return `${s}s ago`
   if (s < 3600) return `${Math.floor(s / 60)}m ago`
-  return `${Math.floor(s / 3600)}h ago`
+  if (s < 172_800) return `${Math.floor(s / 3600)}h ago`
+  return `${Math.floor(s / 86_400)} days ago`
+}
+
+// The exact time in few letters: the date only when it is another day, the year only when it is another year.
+export function clock(ts: number, now = Date.now()): string {
+  const d = new Date(ts), n = new Date(now), time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  if (d.toDateString() === n.toDateString()) return time
+  return `${d.toLocaleDateString([], { day: 'numeric', month: 'short', year: d.getFullYear() === n.getFullYear() ? undefined : 'numeric' })}, ${time}`
 }
 
 // How long something has gone on: the two largest units.

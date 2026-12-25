@@ -5,6 +5,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { createAlerts, plain } from './alerts'
 import { openDb, type Alert } from './core/db'
+import { fill } from './core/full'
 import { createScheduler } from './core/scheduler'
 import type { CheckResult } from './core/sdk'
 import { payload, type Message } from './push'
@@ -16,7 +17,8 @@ const ids = (n: number) => Array.from({ length: n }, (_, i) => `n${i + 1}`)
 // The real scheduler and database with a fake clock; `res` is what each node's check says at that moment (`node/check` for one of several).
 function setup(o: { every?: string; checks?: string[]; random?: () => number } = {}) {
   const c = clock(START), sent: (Message & { at: number })[] = [], ran: { node: string; at: number }[] = [], res: Record<string, CheckResult | CheckResult['status']> = {}
-  const db = openDb(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sg-alerts-')), 'sg.db'), c.now)
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sg-alerts-')), 'sg.db')
+  let db = openDb(file, c.now)
   const env = { listening: true, held: new Set<string>() }
   let latest!: ReturnType<typeof createAlerts>
   const start = (nodes: string[], checks = o.checks ?? ['c']) => {
@@ -33,7 +35,7 @@ function setup(o: { every?: string; checks?: string[]; random?: () => number } =
     return { s, alerts, set, stop: () => { s.stop(); alerts.stop() } }
   }
   const titles = () => sent.map((m) => m.title)
-  return { c, db, sent, res, ran, env, start, titles, s: () => ({ alerts: latest }) }
+  return { c, get db() { return db }, file, reopen: () => { db.close(); db = openDb(file, c.now) }, sent, res, ran, env, start, titles, s: () => ({ alerts: latest }) }
 }
 
 test('down is sent after a second failure 30 s after the first, recovered once it is ok again, each once', async () => {
@@ -262,8 +264,39 @@ test('an error while alerting does not reach the check', async () => {
   const s = createAlerts({ db: { ...t.db, alert: () => { throw new Error('disk full') } }, push: { any: () => true, send() {} }, scheduler: { active: () => new Set(), recheck() {} } })
   const error = console.error, lines: string[] = []
   console.error = (m: string) => void lines.push(m)
-  try { s.on({ type: 'check.result', data: { node: 'a', check: 'c', status: 'down' } }) } finally { console.error = error }
-  assert.deepEqual(lines, ['[alerts] disk full'])
+  try { for (let i = 0; i < 50; i++) s.on({ type: 'check.result', data: { node: 'a', check: 'c', status: 'down' } }) } finally { console.error = error }
+  assert.deepEqual(lines, ['[alerts] disk full'], 'and not once for each check')
+})
+
+// Each step: minutes to wait, or what happens.
+type Step = number | 'down' | 'ok' | 'full' | 'room' | 'restart'
+for (const [name, n, steps, told] of [
+  ['begins while full, ends after there is room', 1, [10, 'full', 2, 'down', 20, 'room', 60, 'ok', 20], ['n1 is down', 'n1 is back up']],
+  ['short, all of it while full', 1, [10, 'full', 2, 'down', 20, 'ok', 10, 'room', 30, 'restart', 30], ['n1 is down', 'n1 is back up']],
+  ['the disk fills between the first failure and the second', 1, [10, 'down', 5.2, 'full', 30, 'room', 30, 'ok', 20], ['n1 is down', 'n1 is back up']],
+  ['told before, ends while full', 1, [10, 'down', 20, 'full', 'ok', 30, 'room', 10, 'restart', 30], ['n1 is down', 'n1 is back up']],
+  ['six, all of it while full', 6, [10, 'full', 'down', 60, 'ok', 60, 'room', 10, 'restart', 30], ['6 nodes are down', '6 nodes are back up']],
+  ['six, begins while full', 6, [10, 'full', 'down', 60, 'room', 10, 'restart', 30, 'ok', 60, 'restart', 30], ['6 nodes are down', '6 nodes are back up']],
+  ['six, ends while full', 6, [10, 'down', 60, 'full', 'ok', 60, 'room', 10, 'restart', 30], ['6 nodes are down', '6 nodes are back up']],
+  ['two in a row while full', 1, [10, 'full', 'down', 20, 'ok', 20, 'down', 20, 'room', 10, 'restart', 10, 'ok', 20], ['n1 is down', 'n1 is back up', 'n1 is down', 'n1 is back up']],
+] as [string, number, Step[], string[]][]) test(`a full disk hides no outage and repeats none: ${name}`, async () => {
+  const t = setup(), error = console.error, lines: string[] = []
+  console.error = (m: string) => void lines.push(m)
+  try {
+    let run = t.start(ids(n)), room = () => {}
+    for (const s of steps) {
+      if (typeof s === 'number') for (let left = s; left > 0; left--) { await t.c.advance(Math.min(left, 1) * MIN); t.db.settle() } // as the server does
+      else if (s === 'full') room = fill(t.file)
+      else if (s === 'room') room()
+      else if (s === 'restart') { run.stop(); t.reopen(); run = t.start(ids(n)) }
+      else for (const id of ids(n)) t.res[id] = s
+    }
+    run.stop()
+  } finally { console.error = error }
+  assert.deepEqual(t.titles(), told)
+  const again = openDb(t.file)
+  assert.deepEqual([again.alerts(), Object.keys((again.kv('_alerts').get('groups') ?? {}) as object)], [[], []], 'nothing is left behind')
+  assert.ok(lines.length <= 13, `${lines.length} lines in the log`) // one in ten minutes
 })
 
 test('the reason is fit for a lock screen: redacted, no address beyond the host, nothing like a token', async () => {
