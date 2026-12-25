@@ -139,7 +139,8 @@ export function createDeploys(ctx: Pick<PluginContext, 'http' | 'secret' | 'stor
     const a = d.ask
     if (!a || a.state === 'sending') return
     const seen = d.at - a.at // how long after the start the list was read
-    const claim = (r: DeployRun, likely: boolean) => { d.mine = { run: r.id, attempt: r.attempt, by: a.by, likely, asked: a.act === 'deploy' ? a.at : undefined }; d.ask = null; d.note = null }
+    const claim = (r: DeployRun, likely: boolean) => { d.mine = { run: r.id, attempt: r.attempt, by: a.by, likely, ...(a.act === 'deploy' && a.state === 'taken' && !a.run && { asked: a.at }) }; // asked: it had a row before it had an id
+      d.ask = null; d.note = null }
     const drop = (text: string) => { d.ask = null; d.note = { text, at: now() } }
     if (a.act === 'rerun') {
       const r = d.runs.find((x) => x.id === a.run)

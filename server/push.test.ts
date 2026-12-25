@@ -9,6 +9,7 @@ import path from 'node:path'
 import { after, test } from 'node:test'
 import { createAlerts } from './alerts'
 import { openDb } from './core/db'
+import { fill } from './core/full'
 import { createHttp } from './core/http'
 import { sink } from './core/log'
 import { createScheduler } from './core/scheduler'
@@ -95,6 +96,22 @@ test('404 and 410 delete the device, 403 keeps it, neither is tried again', asyn
   assert.doesNotMatch(log, /push\.example\//) // never the whole endpoint
   t.push.send(msg('1')); await t.settle()
   assert.deepEqual(t.push.failing(), { devices: 0, why: null }, 'the next one arrived')
+  answers.push({ status: 403 })
+  await quiet(async () => { t.push.send(msg('2')); await t.settle(); await t.settle(23 * 3_600_000) })
+  assert.equal(t.push.failing().devices, 1)
+  await t.settle(3_600_000)
+  assert.equal(t.push.failing().devices, 0, 'old news after a day')
+})
+
+test('a full disk stops no message, and the newer one still has the higher number', async () => {
+  const t = setup()
+  t.add('one')
+  t.push.send(msg('0')); await t.settle()
+  const room = fill(t.file)
+  await quiet(async () => { t.push.send(msg('1')); await t.settle(); t.push.send(msg('2')); await t.settle() })
+  assert.equal(hits.length, 3)
+  assert.equal(t.push.failing().devices, 0)
+  room()
 })
 
 test('429 and 5xx are tried again with growing waits, then given up', async () => {

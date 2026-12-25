@@ -48,6 +48,8 @@ test('a deploy from here is in both lists, with who started it, but not for a ge
   const asked = gh.log.length, { json } = await call('GET', '/api/deploys')
   assert.deepEqual([json.checks, json.watched, json.quiet], [['deploy'], 1, []])
   assert.deepEqual(json.rows.map((r: any) => [r.node, r.state, r.live, r.branch]), [['r', 'waiting', true, 'main'], ['r', 'passed', false, 'main']])
+  assert.deepEqual([json.rows[0].by, json.rows.map((r: any) => r.id.split(' ')[0])], ['owner@example.com', ['r', 'r']])
+  assert.deepEqual((await call('GET', '/api/deploys', undefined, BOT)).json.rows.map((r: any) => [r.live, 'by' in r]), [[true, false], [false, false]])
   assert.match(json.rows[0].url, /^https:\/\/github\.com\/acme\/fernhill\/actions\/runs\/\d+$/)
   const all = (await call('GET', '/api/activity')).json
   assert.equal(all.people, true)
@@ -98,5 +100,19 @@ test('how the server is: the numbers for the card, and problems that every page 
   assert.ok(json.db > 0 && json.disk.total > 0 && json.memory.used > 0 && json.archived > 0 && json.checks === 2)
   assert.deepEqual([json.backup, json.update, json.undelivered], [null, null, null])
   assert.deepEqual((await call('GET', '/api/status')).json.server.problems, health.problems())
+  const real = push.failing
+  push.failing = () => ({ devices: 1, why: 'HTTP 403' })
+  const said = await Promise.all([OWNER, API, BOT].map(async (h) => (await call('GET', '/api/server', undefined, h)).json.undelivered))
+  push.failing = real
+  assert.deepEqual(said, [{ devices: 1, why: 'HTTP 403' }, { devices: 1, why: 'HTTP 403' }, null])
   assert.equal((await call('GET', '/api/health', undefined, {})).json.map, true)
+})
+
+test('two nodes of one repo and workflow: each has its own rows', async () => {
+  const { rev, yaml } = (await call('GET', '/api/state')).json, next = yaml.replace('edges:', '  - { id: twin, type: repo, group: h, repo: acme/fernhill, deploy: { workflow: deploy.yml, ref: main } }\nedges:')
+  const { planId } = (await call('POST', '/api/plan', { yaml: next, baseRev: rev })).json
+  assert.equal((await call('POST', '/api/apply', { yaml: next, baseRev: rev, planId, render: 'server' })).status, 200)
+  const { rows } = (await call('GET', '/api/deploys')).json, of = (n: string) => rows.filter((r: any) => r.node === n).length
+  assert.ok(of('twin') > 0 && of('twin') === of('r'))
+  assert.equal(new Set(rows.map((r: any) => r.id)).size, rows.length)
 })

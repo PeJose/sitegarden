@@ -437,7 +437,7 @@ test('the list of all deploys keeps what GitHub no longer lists, also over a res
   const s = setup(), ids = () => s.d.deploys(NODE).map((r) => Number(r.id.split(':')[1]))
   await s.look()
   await s.start('wren')
-  assert.deepEqual(s.d.deploys(NODE).map((r) => [r.id, r.live, r.by, r.at]), [['acme/fernhill:asked', true, 'wren', T0], ['acme/fernhill:20', false, undefined, s.d.deploys(NODE)[1].at]])
+  assert.deepEqual(s.d.deploys(NODE).map((r) => [r.id, r.live, r.by, r.at]), [['acme/fernhill:1000', true, 'wren', T0], ['acme/fernhill:20', false, undefined, s.d.deploys(NODE)[1].at]])
   assert.equal(s.d.deploys(NODE, true)[0].by, undefined, 'not for a generated token')
   await s.pass(MIN)
   s.end(1000)
@@ -449,6 +449,23 @@ test('the list of all deploys keeps what GitHub no longer lists, also over a res
   assert.equal(ids().length, 50)
   assert.equal(s.gh.log.length, asked)
   assert.ok(JSON.stringify(s.kv.get('runs:deploy:acme/fernhill|deploy.yml|main')).length < 25_000)
+})
+
+test('the row of a deploy just started: the id of its run at once, or a word on which run took its place', async () => {
+  const s = setup(), row = () => s.d.deploys(NODE)[0]
+  await s.look(); s.gh.hide = true; await s.start()
+  assert.deepEqual([row().id, row().title], ['acme/fernhill:1000', 'Just started, GitHub has not shown it yet'])
+  s.gh.hide = false; await s.pass(MIN)
+  assert.deepEqual([row().id, row().live, row().was], ['acme/fernhill:1000', true, undefined])
+
+  const q = setup(), top = () => q.d.deploys(NODE)[0]
+  await q.look(); q.gh.write = 'quiet'; q.gh.hide = true; await q.start()
+  const before = top().id
+  assert.match(before, /^acme\/fernhill:asked \d+$/)
+  q.gh.hide = false; await q.pass(MIN)
+  assert.deepEqual([top().id, top().was, top().live], ['acme/fernhill:1000', before, true])
+  q.restart()
+  assert.equal(top().was, before)
 })
 
 test('who started a deploy here stays in the list, a new attempt takes the place of the old one, and a run that was deleted while it went on is gone', async () => {

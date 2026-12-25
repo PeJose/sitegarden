@@ -68,6 +68,9 @@ test('kinds, nodes and the audit log', () => {
   const kinds = (q: Partial<Query>) => activity(db, { people: true, ...q }).entries.map((e) => e.kind)
   assert.deepEqual(kinds({ kinds: ['config'] }), ['config'])
   assert.deepEqual(kinds({ people: false }).includes('people'), false)
+  let read = 0
+  activity({ ...db, logged: (...a: Parameters<typeof db.logged>) => (read++, db.logged(...a)) }, { people: true, kinds: Array(1000).fill('config') })
+  assert.equal(read, 2, 'the same kind again costs nothing')
   assert.deepEqual(kinds({ people: false, kinds: ['people'] }), [])
   const only = { nodes: ['b'], sources: [{ from: 'a', to: 'b' }], named: (t: string) => t === 'a' }
   assert.deepEqual(kinds({ only }).sort(), ['deploys', 'people', 'status'])

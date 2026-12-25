@@ -32,7 +32,7 @@ export interface DeployDetails {
   problem: string | null
   runs: DeployRun[]
   ask: Pick<Ask, 'act' | 'by' | 'at' | 'state'> | null
-  mine: { run: number; attempt: number; by: string; likely: boolean; asked?: number } | null // the last run that was started here; likely: GitHub's answer was lost, so it is not certain; asked: when, for a start
+  mine: { run: number; attempt: number; by: string; likely: boolean; asked?: number } | null // the last run that was started here; likely: GitHub's answer was lost, so it is not certain; asked: when, if GitHub gave no id for it
   note: { text: string; at: number } | null // how the last wish ended, when no run came of it
   cancelling: number | null
 }
