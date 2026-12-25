@@ -24,17 +24,21 @@ export const WAVE = 8, GAP_MS = 20_000, GATHER_MS = 500
 // So the map rests most of the time however many nodes it has and however often they are checked. A check somebody asked for flies at once.
 // `fly` shows as many of the nodes as it likes and says how long that takes, 0 for not at all.
 export function createPings(fly: (nodes: string[]) => number, clock: Clock = realClock) {
+  const flew = new Map<string, number>() // checks that were asked for
   let waiting: string[] = [], free = 0, cancel: (() => void) | null = null
   return {
     hear(node: string, asked: boolean) {
-      waiting = [node, ...waiting.filter((n) => n !== node)].slice(0, 50)
-      if (asked) { waiting.shift(); fly([node]); return }
+      waiting = waiting.filter((n) => n !== node)
+      if (asked) { flew.set(node, clock.now()); fly([node]); return }
+      if (clock.now() - (flew.get(node) ?? -Infinity) < GAP_MS) return // the node's other checks, which the same press ran
+      flew.delete(node)
+      waiting = [node, ...waiting].slice(0, 50)
       cancel ??= clock.set(() => {
         const nodes = waiting, ms = fly(nodes)
         waiting = []; cancel = null
         if (ms) free = clock.now() + ms + GAP_MS
       }, Math.max(GATHER_MS, free - clock.now()))
     },
-    clear() { cancel?.(); cancel = null; waiting = [] },
+    clear() { cancel?.(); cancel = null; waiting = []; flew.clear() },
   }
 }

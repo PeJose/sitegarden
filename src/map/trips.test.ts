@@ -82,6 +82,14 @@ test('a check somebody asked for flies at once, also in the quiet time, and does
   assert.deepEqual(flown.slice(3).flatMap(([, l]) => l), [])
 })
 
+test('"Check now" on a node with two checks is one dot; the next round counts again', () => {
+  const { p, flown, run } = pings()
+  p.hear('a', true); run(900); p.hear('a', false); run(5000); p.hear('a', false); run(1000)
+  assert.deepEqual(flown, [[0, ['a']]])
+  run(GAP_MS); p.hear('a', false); run(1000)
+  assert.equal(flown.length, 2)
+})
+
 test('when nothing was shown there is no quiet time; clear forgets what waits', () => {
   const { p, flown, run, waiting } = pings(0)
   p.hear('a', false); run(600); p.hear('b', false); run(600)

@@ -35,14 +35,14 @@ html.tab-hidden *, html.tab-hidden *::before, html.tab-hidden *::after { animati
 .calm .chipbox, .calm .road-labels { transition: none !important; } .calm .ink, .calm .hero-tab { animation: none; } .calm .wash-fade, .calm .hero, .calm .hero-smear, .calm .cmd, .calm .pop { transition: none !important; }
 
 /* what travels along the paths (map/stage.ts): --glow is its light, --line its outline */
-.stage { --glow: #E8A33A; --line: #7A4A17; --check: #A06A2C; --hook: #3F8296; --good: #2F8F4E; --bad: #D0342C; }
+.stage { --glow: #E8A33A; --line: #7A4A17; --check: #84500F; --hook: #3F8296; --good: #2F8F4E; --bad: #D0342C; }
 :root[data-theme='night'] .stage { --glow: #FFC56B; --line: #5A3A14; --check: #FFE9B8; --hook: #8FD0E0; --good: #63D088; --bad: #FF6F61; }
 .stage .good { --glow: var(--good); } .stage .bad { --glow: var(--bad); } .stage .hook, .stage .spark { --glow: var(--hook); } .stage .ping { --glow: var(--check); } .stage .breath { --glow: var(--good); }
 .mover { left: 0; top: 0; width: 0; height: 0; } .mover > * { position: absolute; transform: translate(-50%, -50%) scale(var(--pin-k, 1)); }
 .halo { width: 60px; height: 60px; border-radius: 50%; background: radial-gradient(closest-side, var(--glow), transparent); opacity: .5; }
 .lantern .paper { fill: var(--glow); stroke: var(--line); stroke-width: 1.2; } .lantern .ink-line { fill: none; stroke: var(--line); stroke-width: 1.5; stroke-linecap: round; } .lantern .ribs { fill: none; stroke: var(--line); stroke-width: .8; opacity: .45; }
 .spot .halo { width: 86px; height: 86px; opacity: .7; } .bloom .halo { width: 110px; height: 110px; opacity: .5; } .breath .halo { width: 84px; height: 84px; opacity: .85; }
-.core { width: 5px; height: 5px; border-radius: 50%; background: var(--glow); } .ping .halo { width: 16px; height: 16px; } .spark .core { width: 7px; height: 7px; } .spark .halo { width: 34px; height: 34px; opacity: .8; }
+.core { width: 5px; height: 5px; border-radius: 50%; background: var(--glow); } .ping .core { width: 6.5px; height: 6.5px; } .ping .halo { width: 20px; height: 20px; } .spark .core { width: 7px; height: 7px; } .spark .halo { width: 34px; height: 34px; opacity: .8; }
 .way path { fill: none; stroke: var(--glow); stroke-linecap: round; } .way .wide { stroke-width: 11; opacity: .22; } .way .thin { stroke-width: 3; opacity: .55; } .way.hook .thin { opacity: .9; }
 .calm .way.deploy .wide { opacity: .4; } .calm .way.deploy .thin { opacity: .95; }
 :root[data-theme='night'] .halo { opacity: .8; }
@@ -80,11 +80,12 @@ html.tab-hidden *, html.tab-hidden *::before, html.tab-hidden *::after { animati
 
 .tower { position: absolute; left: -26px; top: -54px; width: 52px; height: 70px; padding: 0; border: 0; background: none; pointer-events: all; cursor: pointer; outline: none; } /* its foot stands at 0,0 */
 .tower > * { position: absolute; } .tower svg { left: 0; top: 0; transform-origin: 26px 54px; transform: scale(var(--tower-k, 1)); }
+.tower .ground, .tower span { pointer-events: none; }
 .tower .ground { left: -32px; top: -4px; width: 116px; height: 100px; background: radial-gradient(closest-side, var(--bg) 35%, transparent); opacity: .85; }
 .tower span { left: 26px; top: 71px; transform-origin: 50% 0; transform: translateX(-50%) scale(var(--hover-k, 1)); font: 500 11px Outfit, sans-serif; letter-spacing: .06em; color: var(--muted); opacity: var(--chip-o, 1); text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg), 0 0 6px var(--bg); }
 .tower:hover span, .tower:focus-visible span { opacity: 1; } .tower:focus-visible svg { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 12px; }
 .tower .wood { stroke: #7D6243; } .tower .wall { fill: #D9C49C; stroke: #6B5237; } .tower .roof { fill: #A9634A; stroke: #6E3D2B; } .tower .lamp { fill: #F6D58E; stroke: #6B5237; } .tower .line { stroke: #6B5237; }
-:root[data-theme='night'] .tower .ground { opacity: .45; } :root[data-theme='night'] .tower .wood { stroke: #5B4C3B; } :root[data-theme='night'] .tower .wall { fill: #6C604C; stroke: #2B2419; } :root[data-theme='night'] .tower .roof { fill: #5E3D34; stroke: #2B1D18; } :root[data-theme='night'] .tower .lamp { fill: #FFE3A0; } :root[data-theme='night'] .tower .line { stroke: #2B2419; }
+:root[data-theme='night'] .tower .ground { opacity: .45; } :root[data-theme='night'] .tower .wood { stroke: #8A745A; } :root[data-theme='night'] .tower .wall { fill: #8F7F63; stroke: #3A3022; } :root[data-theme='night'] .tower .roof { fill: #87564A; stroke: #3B2821; } :root[data-theme='night'] .tower .lamp { fill: #FFE3A0; } :root[data-theme='night'] .tower .line { stroke: #3A3022; }
 
 .hero-smear { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; overflow: visible; }
 .hero, .hero-smear, .hero-handle { transition: transform .32s cubic-bezier(.22,.61,.36,1), visibility 0s; }

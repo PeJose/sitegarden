@@ -24,6 +24,8 @@ The map should show what is moving right now (plan M3 item 3). Since 1.7.0 the s
 - **The watchtower is not a node.** Its place is worked out from the finished map: the first spot on a seeded spiral around the oldest plot that is clear of plots, names, chips, houses and streets. So it is in no config, count, alert or stored position. It is an element over the tiles: no tile is drawn again.
 - **It can move** when a new plot takes its spot (10 of 108 steps in a test of growing maps). Reserving its place would mean a stored position and could move plots.
 - **A pulse is not stored** and is limited to one a second for each edge, on the server.
+- **Two clocks.** `/api/status` says the server's `now` next to its start, so the uptime is right on a device whose clock is off.
+- **Back after more than a minute in the background** no lantern is shown until the server has answered.
 - **Less motion** is decided in one function (`calm` in `src/motion.ts`), which the switch planned for 1.11.0 can feed.
 - **The marching dashes are gone.** They repainted 30 times a second; a steady glow with a lantern says the same.
 

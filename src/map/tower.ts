@@ -4,6 +4,14 @@ import type { Box, Pt, World } from '../gen/types'
 
 // The watchtower: sitegarden itself, where the checks start. Its place follows from the map alone, so it is neither in the config nor in the stored positions nor in the tiles.
 export const TOWER = 'sitegarden:watchtower' // stands in for a node id when it is picked
+// On the screen it never gets smaller than some 24 px, so it grows when the map is far away, from the foot up.
+export const towerScale = (zoom: number) => Math.max(1, Math.min(1.6, 30 / (66 * zoom)), 24 / (66 * zoom))
+const SLACK = 6 // px a finger may miss the drawing by
+// Whether a finger at `p` is on the drawn building: it is tall, so close by its roof and its legs are far from its middle.
+export function onTower([x, y]: Pt, v: { x: number; y: number; zoom: number }, p: Pt): boolean {
+  const k = v.zoom * towerScale(v.zoom), dx = p[0] - (x * v.zoom + v.x), dy = p[1] - (y * v.zoom + v.y)
+  return Math.abs(dx) <= 18 * k + SLACK && dy >= -52 * k - SLACK && dy <= 14 * k + SLACK
+}
 const GOLDEN = 2.39996323, FROM_PLOT = 58
 
 // The first spot on a seeded spiral around the oldest plot that is clear of every plot, its name and its chips, and of streets and houses too when there is one.

@@ -105,6 +105,23 @@ test('demo deploy: both ends working during the flow, the server status after; d
   mock.restoreAll()
 })
 
+test('a deploy the demo played is gone once the server runs a real garden; without an answer it stays', () => {
+  mock.timers.reset()
+  mock.timers.enable({ apis: ['setTimeout'] })
+  load(snap({ demo: true })); deploy('fernhill-repo>fernhill-site'); load(null, 'offline')
+  assert.equal(st().deploys.length, 1)
+  load(snap({ demo: false }))
+  assert.deepEqual(st().deploys, [])
+  mock.timers.reset()
+})
+
+test('back after a long time away it is unsure what still goes, until the server has answered', () => {
+  load(snap()); live.unsure = true
+  load(null, 'offline'); assert.equal(live.unsure, true)
+  load(snap(), 'offline'); assert.equal(live.unsure, true) // saved statuses
+  load(snap()); assert.equal(live.unsure, false)
+})
+
 test('saved statuses count as old: marked offline with their time, no demo flows, headline in the past', async () => {
   const saved = Date.now() - 3 * 3_600_000
   const f = mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify(snap({ demo: true })), { headers: { 'X-Saved-At': String(saved) } }))
@@ -284,8 +301,8 @@ test('signals: how a deploy ended is said before it leaves the list; a webhook f
 })
 
 test('the server says its version and start; one that does not leaves nothing old behind', () => {
-  load(snap({ server: { version: '1.8.0', startedAt: 5 } }))
-  assert.deepEqual(st().server, { version: '1.8.0', startedAt: 5 })
+  load(snap({ server: { version: '1.8.0', startedAt: 5000, now: 65_000 } }), 'live', 1_000_000) // this device's clock is elsewhere: it has run for a minute all the same
+  assert.deepEqual(st().server, { version: '1.8.0', startedAt: 940_000 })
   load(null, 'offline')
   assert.equal(st().server?.version, '1.8.0')
   load(snap())

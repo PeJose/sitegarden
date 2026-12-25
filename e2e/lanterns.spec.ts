@@ -102,6 +102,33 @@ test('an end the page did not hear: the lantern goes when the server answers, an
   await expect(lantern(page)).toHaveCount(1)
 })
 
+test('no lantern while the server is away, nor after hours in the background before it has answered', async ({ page }) => {
+  const server = await open(page, [flow(1000)])
+  await expect(lantern(page)).toHaveCount(1)
+  const gone = (r: import('@playwright/test').Route) => r.abort()
+  await page.route('**/api/status', gone)
+  await page.evaluate(() => window.__again())
+  await empty(page)
+  await page.unroute('**/api/status', gone)
+  await page.evaluate(() => window.__again())
+  await expect(lantern(page)).toHaveCount(1)
+
+  let answer = () => {}
+  const held = new Promise<void>((r) => { answer = r })
+  await page.route('**/api/status', async (r) => { await held; await r.fallback() })
+  await page.evaluate(() => {
+    const hide = (h: boolean) => { Object.defineProperty(document, 'hidden', { configurable: true, value: h }); document.dispatchEvent(new Event('visibilitychange')) }, now = Date.now
+    hide(true)
+    Date.now = () => now() + 3 * 3_600_000
+    hide(false)
+  })
+  await page.waitForTimeout(500)
+  await empty(page)
+  server.flows = [{ ...flow(), id: 'later' }]
+  answer()
+  await expect(lantern(page)).toHaveCount(1)
+})
+
 test('Settings over the map and a hidden tab stop it; it goes on afterwards, and not when it ended meanwhile', async ({ page }) => {
   await open(page, [flow(1000)])
   const hide = (on: boolean) => page.evaluate((h) => { Object.defineProperty(document, 'hidden', { configurable: true, value: h }); document.dispatchEvent(new Event('visibilitychange')) }, on)
@@ -222,6 +249,22 @@ test('the watchtower on a desktop: a click or Enter opens its card; it counts no
 
 for (const width of [390, 320]) test.describe(`on a phone, ${width} px`, () => {
   test.use({ viewport: { width, height: 760 }, hasTouch: true, isMobile: true })
+  test('close by, a finger anywhere on the watchtower opens its card', async ({ page }) => {
+    await open(page)
+    const tower = page.locator('.tower svg'), box = async () => (await tower.boundingBox())!
+    for (let i = 0; i < 12; i++) { const t = await box(); await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2); await page.mouse.wheel(0, -120); await page.waitForTimeout(30) }
+    await page.waitForTimeout(600)
+    expect((await box()).height).toBeGreaterThan(100)
+    for (const share of [0.08, 0.5, 0.93]) { // roof, middle, legs
+      const t = await box()
+      await page.touchscreen.tap(t.x + t.width / 2, t.y + t.height * share)
+      await expect(details(page, 'Watchtower')).toBeVisible()
+      await page.waitForTimeout(500)
+      await page.keyboard.press('Escape')
+      await expect(details(page, 'Watchtower')).toBeHidden()
+      await page.waitForTimeout(400)
+    }
+  })
   test('taps reach the pins under a lantern, and the watchtower', async ({ page }) => {
     await open(page, [flow()])
     const on = page.locator('[data-pin="fernhill-repo"] .pin'), b = (await on.boundingBox())!, at: [number, number] = [b.x + b.width / 2, b.y + b.height / 2]
