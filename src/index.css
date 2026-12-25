@@ -76,10 +76,10 @@ html.tab-hidden *, html.tab-hidden *::before, html.tab-hidden *::after { animati
 .chip { display: flex; align-items: center; gap: 6px; padding: 3px 10px 3px 8px; background: var(--card-chip); border-radius: 999px; box-shadow: 0 2px 8px var(--shadow-chip); font-size: 11.5px; font-weight: 500; white-space: nowrap; color: var(--ink); }
 .pinbox:focus-visible .pin { outline: 2px solid var(--accent); outline-offset: 6px; border-radius: 50%; }
 
-.tower { position: absolute; left: 0; top: 0; width: 0; height: 0; padding: 0; border: 0; background: none; pointer-events: all; cursor: pointer; outline: none; } /* its foot stands at 0,0 */
-.tower > * { position: absolute; } .tower svg { left: -26px; top: -54px; transform-origin: 26px 54px; transform: scale(var(--tower-k, 1)); }
-.tower .ground { left: -58px; top: -58px; width: 116px; height: 100px; background: radial-gradient(closest-side, var(--bg) 35%, transparent); opacity: .85; }
-.tower span { left: 0; top: 17px; transform-origin: 50% 0; transform: translateX(-50%) scale(var(--hover-k, 1)); font: 500 11px Outfit, sans-serif; letter-spacing: .06em; color: var(--muted); opacity: var(--chip-o, 1); text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg), 0 0 6px var(--bg); }
+.tower { position: absolute; left: -26px; top: -54px; width: 52px; height: 70px; padding: 0; border: 0; background: none; pointer-events: all; cursor: pointer; outline: none; } /* its foot stands at 0,0 */
+.tower > * { position: absolute; } .tower svg { left: 0; top: 0; transform-origin: 26px 54px; transform: scale(var(--tower-k, 1)); }
+.tower .ground { left: -32px; top: -4px; width: 116px; height: 100px; background: radial-gradient(closest-side, var(--bg) 35%, transparent); opacity: .85; }
+.tower span { left: 26px; top: 71px; transform-origin: 50% 0; transform: translateX(-50%) scale(var(--hover-k, 1)); font: 500 11px Outfit, sans-serif; letter-spacing: .06em; color: var(--muted); opacity: var(--chip-o, 1); text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg), 0 0 6px var(--bg); }
 .tower:hover span, .tower:focus-visible span { opacity: 1; } .tower:focus-visible svg { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 12px; }
 .tower .wood { stroke: #7D6243; } .tower .wall { fill: #D9C49C; stroke: #6B5237; } .tower .roof { fill: #A9634A; stroke: #6E3D2B; } .tower .lamp { fill: #F6D58E; stroke: #6B5237; } .tower .line { stroke: #6B5237; }
 :root[data-theme='night'] .tower .ground { opacity: .45; } :root[data-theme='night'] .tower .wood { stroke: #5B4C3B; } :root[data-theme='night'] .tower .wall { fill: #6C604C; stroke: #2B2419; } :root[data-theme='night'] .tower .roof { fill: #5E3D34; stroke: #2B1D18; } :root[data-theme='night'] .tower .lamp { fill: #FFE3A0; } :root[data-theme='night'] .tower .line { stroke: #2B2419; }

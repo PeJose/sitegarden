@@ -818,3 +818,31 @@ commit 0e22556 · 159.0.8154.13 · Apple M1 Pro · 1440x900 dpr 1 · headless ·
 Budgets met: pan 60 fps (>= 55), pan-4x 59.9-60.2 (>= 50), no long tasks in idle or pan, no new long tasks (the ~60 ms one in zoom is in both builds, as before), idle GPU within noise (light 6.4-6.8 vs 6.1-6.3). Script time drops: pan 43-46 vs 54-79 ms, pan-4x 99-134 vs 144-170, zoom 15-17 vs 45-47, zoom-4x 50-56 vs 154-163. pan-4x GPU is about 1 point higher (9.9-10.6 vs 8.6-9.3) with style recalc 71-74 vs 50-65 ms; frame rate is unchanged. Zoom tile requests are 58 in both here: the 58 vs 42 was React Flow's (see the zoom tile requests block above).
 
 JS transferred up to tiles-visible: 72744 B vs 132536 B. Main chunk 327562 B raw / 99320 B gzip (A) to 125645 B / 39508 B (B): -62 % raw, -60 % gzip; css unchanged at 19067 B.
+
+## 2026-12-25 lanterns (1.8.0): before and after in emulation
+
+Phone 412x915 with the CPU slowed 4x, software WebGL (no GPU on this machine), 1.7.0 against 1.8.0 on the same data, interleaved, 6 runs of each. Ranges of the middle values of a frame, in ms. The numbers show the difference between the builds, not what a phone does.
+
+| gesture | build | frame p50 | frame p95 | main thread | script | component renders |
+|---|---|---|---|---|---|---|
+| pan | 1.7.0 | 33.3-33.4 | 100 | 38.6-39.1 | 3.4 | 0 |
+| pan | 1.8.0 | 33.4 | 100 | 38.9-40.8 | 3.5 | 0 |
+| pan | 1.8.0, a lantern on its way | 33.4-49.9 | 100 | 39.2-40.6 | 3.5-3.7 | 0 |
+| pinch | 1.7.0 | 33.4 | 50 | 33.5-35.2 | 1.2-1.3 | 0 |
+| pinch | 1.8.0 | 33.4 | 50 | 34.3-34.6 | 1.2 | 0 |
+| pinch | 1.8.0, a lantern on its way | 33.4 | 50 | 34.9-35.7 | 1.2-1.4 | 0 |
+
+With the tile canvas hidden (its software drawing is most of the time above) every p50 and p95 is 16.7 ms; main thread for a pan 3.1-3.2 before, 3.2-3.5 after, 3.3-3.5 with a lantern; for a pinch 4.4-4.5, 4.5-4.7 and 4.5-5.0.
+
+At rest, no CPU throttling, CPU of the renderer and GPU processes together:
+
+| scene | our frames asked for | frames drawn a second | paints a second | CPU |
+|---|---|---|---|---|
+| nothing under way (both builds) | 0 | 0 | 0 | |
+| a lantern | 0 | 26 | 0 | 7 % |
+| a lantern off the screen, or reduced motion | 0 | 0 | 0 | |
+| 1.7.0's marching dashes, night | 0 | 26 | 30 | 11 % |
+| 25 checks a minute | 0 | 6.7 on average, moving 10.7 % of the time | 0 | 2.7 % |
+| 100 checks a minute | 0 | 6.7 on average, moving 10.7 % of the time | 0 | 2.9 % |
+
+App code 59.8 to 63.9 kB and styles 6.9 to 7.6 kB, gzip.

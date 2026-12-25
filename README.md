@@ -91,7 +91,7 @@ Nodes can have `checks:`, run on their own `every` (default `5m`). `essentials` 
 
 A failing check is `degraded` until it has failed `alert_after` times in a row (default 1), then `down`; one success is `ok` again. The detail says what happened: `200 in 182 ms`, `expected 200, got 503 (95 ms)`, `text "Fernhill" not found (200, 182 ms)`, or the request error, and the result carries the time as `ms` (a plugin's check returns `{ status, detail?, ms? }`). Requests go through `ctx.http`, so the address rules in the next section apply.
 
-The map, popover, status strip, Inventory and Links show the server's statuses: `GET /api/status` once, then `node.status` and `check.result` events over SSE. "Check now" and "Check everything" run the checks immediately (`POST /api/refresh`). A node without checks shows as not checked.
+The map, popover, status strip, Inventory and Links show the server's statuses: `GET /api/status` once, then `node.status` and `check.result` events over SSE. "Check now" and "Check everything" run the checks immediately (`POST /api/refresh`). A node without checks shows as not checked. A deploy travels its path as a lantern, and the watchtower (sitegarden itself, tap it for the version and uptime) sends a dot to a node when its check ran; with "reduce motion" set on the device, paths glow instead.
 
 ### Mock plugin and demo mode
 
