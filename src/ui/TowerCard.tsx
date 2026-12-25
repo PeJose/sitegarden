@@ -9,7 +9,7 @@ import { Stale } from './Stale'
 import { COLOR } from './Dots'
 
 // How sitegarden itself is (`GET /api/server`); null: not known.
-interface Health { lag: number | null; disk: { free: number; total: number } | null; memory: { used: number; free: number; total: number } | null; archived: number | null; db: number; map: { n: number; bytes: number }; checks: number; undelivered: { devices: number; why: string | null } | null; update: string | null; backup: { version: string; at: number } | null }
+interface Health { lag: number | null; disk: { free: number; total: number } | null; memory: { used: number; free: number | null; total: number | null } | null; archived: number | null; db: number; map: { n: number; bytes: number }; checks: number; undelivered: { devices: number; why: string | null } | null; update: string | null; backup: { version: string; at: number } | null }
 const MB = 1024 * 1024, size = (b: number) => b >= 1024 * MB ? `${(b / 1024 / MB).toFixed(b < 10 * 1024 * MB ? 1 : 0)} GB` : b >= 10 * MB ? `${Math.round(b / MB)} MB` : `${(b / MB).toFixed(1)} MB`
 // Read when the card opens and when a problem comes or goes; an older server says nothing. page: in Settings, which tells about problems and updates by itself.
 export function Itself({ now, page }: { now: number; page?: boolean }) {
@@ -23,7 +23,7 @@ export function Itself({ now, page }: { now: number; page?: boolean }) {
         <dl key="itself" className="kv">
           <dt>Checks</dt><dd>{d.checks}{d.lag === null ? '' : d.lag < 60_000 ? ', on time' : `, up to ${lasted(d.lag)} late`}</dd>
           {d.disk && <><dt>Disk</dt><dd>{size(d.disk.free)} free of {size(d.disk.total)}</dd></>}
-          {d.memory && <><dt>Memory</dt><dd>{size(d.memory.used)} used, {size(d.memory.free)} free</dd></>}
+          {d.memory && <><dt>Memory</dt><dd>{size(d.memory.used)} used by sitegarden{d.memory.free !== null && d.memory.total !== null && `, ${size(d.memory.free)} free of ${size(d.memory.total)}`}</dd></>}
           <dt>Stored</dt><dd>{size(d.db)} database, {size(d.map.bytes)} map</dd>
           <dt>Old rows</dt><dd>{d.archived ? `archived ${ago(d.archived, now)}` : 'not archived yet'}</dd>
           <dt>Backup</dt><dd>{d.backup ? `before the update to ${d.backup.version}, ${ago(d.backup.at, now)}` : 'none by the updater'}</dd>

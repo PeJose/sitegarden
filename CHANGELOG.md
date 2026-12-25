@@ -33,6 +33,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A look or theme chosen in the app was undone by a reload when the address said another one (`?style=boring`).
 - Pressing Enter twice while a token is made makes one token, not two of which one is never shown.
 - Settings opens by its address, such as `/settings`, even when there is no map yet or the server cannot draw one.
+- Free memory was that of the whole physical machine on small rented servers (LXC), such as 101 GB on a server with 1 GB, so the warning about little memory never came. It is now that of the server, once the new `docker-compose.yml` is there; until then only what sitegarden itself uses is shown.
 - Esc while a "Revoke?" or "Remove?" is open answers no, instead of closing Settings, and the keyboard focus is no longer lost there.
 
 ### Upgrade notes

@@ -25,7 +25,7 @@ export interface Sample {
   slow: { name: string; ms: number } | null // the same for checks that wait for each other because they ask one service
   map: boolean // whether there is a config to work with
   disk: { free: number; total: number } | null
-  memory: { free: number; total: number; used: number }
+  memory: { free: number | null; total: number | null; used: number } // null: not known, see `machine`
   pruned: number | null
   plugins: string[] // the ones that did not load
   sources: { name: string; text: string }[]
@@ -44,7 +44,7 @@ export function judge(s: Sample, now: number, startedAt: number): { id: string; 
   if (s.slow && s.slow.ms >= SLOW) say(`slow:${s.slow.name}`, `What comes from ${s.slow.name} is up to ${mins(s.slow.ms)} late: it answers slowly, or there is much to ask. The other checks are on time.`, MINUTE)
   if (s.disk && s.disk.free < fullDisk(s.disk.total)) say('disk', `The disk is nearly full: ${size(s.disk.free)} free of ${size(s.disk.total)}. Soon nothing can be stored.`)
   else if (s.disk && s.disk.free < lowDisk(s.disk.total)) say('space', `Little disk space is left: ${size(s.disk.free)} free of ${size(s.disk.total)}. An update may not have room.`)
-  if (s.memory.free < LOW_MEMORY) say('memory', `Little memory is left: ${size(s.memory.free)} free of ${size(s.memory.total)}.`, 5 * MINUTE)
+  if (s.memory.free !== null && s.memory.free < LOW_MEMORY) say('memory', `Little memory is left: ${size(s.memory.free)} free of ${size(s.memory.total!)}.`, 5 * MINUTE)
   if (now - (s.pruned ?? startedAt) > PRUNE) say('archive', 'Old rows have not been moved to the archive for 3 days. The server log says why.', MINUTE)
   for (const p of s.plugins) say(`plugin:${p}`, `The plugin ${p} did not load. The server log says why.`)
   for (const x of s.sources) say(`source:${x.name}`, `${x.name}: ${x.text}`, SOURCE)
@@ -108,9 +108,22 @@ export function createHealth({ db, dir, sample, push, changed, redact = (s) => s
 export type Health = ReturnType<typeof createHealth>
 
 // Free disk space where the data is, and memory: of the container when it has a limit, else of the machine.
-export async function machine(dir: string): Promise<Pick<Sample, 'disk' | 'memory'>> {
-  const d = await fs.promises.statfs(dir).catch(() => null), used = process.memoryUsage.rss(), limit = process.constrainedMemory(), limited = limit > 0 && limit < os.totalmem()
-  return { disk: d && d.blocks ? { free: d.bavail * d.bsize, total: d.blocks * d.bsize } : null, memory: { used, total: limited ? limit : os.totalmem(), free: limited ? Math.min(limit - used, os.freemem()) : os.freemem() } }
+// On a small rented server (LXC) Docker shows the memory of the whole physical machine, 250 GB instead of 1, and no limit. docker-compose.yml therefore
+// hands in two things of the server itself: its /proc/meminfo, where only the total is right (LXC counts the use of whoever reads it, here one container),
+// and its cgroup, which counts everything that runs on it. Without them, more memory than disk many times over is not believed: better no number than a wrong one.
+export const HOST = { meminfo: '/run/host-meminfo', cgroup: '/run/host-cgroup' }
+export async function machine(dir: string, at = HOST, seen = { total: os.totalmem(), free: os.freemem(), limit: process.constrainedMemory() }): Promise<Pick<Sample, 'disk' | 'memory'>> {
+  const d = await fs.promises.statfs(dir).catch(() => null), disk = d && d.blocks ? { free: d.bavail * d.bsize, total: d.blocks * d.bsize } : null
+  const read = (f: string) => fs.promises.readFile(f, 'utf8').catch(() => ''), [info, current, stat] = await Promise.all([read(at.meminfo), read(`${at.cgroup}/memory.current`), read(`${at.cgroup}/memory.stat`)])
+  const total = Number(/^MemTotal:\s+(\d+) kB/m.exec(info)?.[1] ?? 0) * 1024, part = (k: string) => Number(new RegExp(`^${k} (\\d+)`, 'm').exec(stat)?.[1] ?? 0)
+  const back = part('inactive_file') + part('active_file') + part('slab_reclaimable') // given back when somebody needs it
+  const host = total > 0 && total < seen.total ? { total, free: current && stat ? Math.max(0, Math.min(total, total - Number(current) + back)) : null } : null
+  return { disk, memory: memoryOf({ ...seen, used: process.memoryUsage.rss(), disk: disk?.total ?? null, host }) }
+}
+export function memoryOf({ total, free, limit, used, disk, host }: { total: number; free: number; limit: number; used: number; disk: number | null; host: { total: number; free: number | null } | null }): Sample['memory'] {
+  const all = host ?? (disk !== null && total > 4 * disk ? null : { total, free })
+  if (limit > 0 && limit < (all?.total ?? total)) return { used, total: limit, free: Math.max(0, Math.min(limit - used, all?.free ?? Infinity)) }
+  return { used, total: all?.total ?? null, free: all?.free ?? null }
 }
 
 // Sizes for whoever opens the tower. Counting the map files takes a moment, so it is done at most every 10 minutes and never on a timer.
