@@ -13,6 +13,7 @@ const widest = (page: Page) => page.evaluate(() => Math.max(...[...document.quer
 const small = (page: Page) => page.locator('.sheet').evaluate((s) => [...s.querySelectorAll('button, a, select, input')].map((e) => [e.textContent!.slice(0, 40), e.getBoundingClientRect()] as const).filter(([, b]) => b.height < 43.5 || b.width < 43.5).map(([t]) => t))
 
 test.beforeAll(async () => {
+  await github({ write: 'works' })
   await post('/api/actions/deploy-options', { node: 'fernhill-repo' })
   if (!(await get('/api/deploys')).watched) await post('/api/actions/deploy-setup', { node: 'fernhill-repo', choice: 'deploy.yml' })
   await expect.poll(async () => (await get('/api/deploys')).rows.length, { timeout: 30_000 }).toBeGreaterThan(1)
@@ -169,6 +170,7 @@ test('the watchtower has a sign only when sitegarden itself needs a look, and it
   await page.goto('/?select=sitegarden:watchtower')
   const tower = page.getByRole('button', { name: 'Watchtower: sitegarden itself, needs a look' })
   await expect(tower.locator('.alarm')).toBeVisible()
+  await shot(page, 'tower-sign')
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(headline!)
   await tower.focus()
   await page.keyboard.press('Enter')
