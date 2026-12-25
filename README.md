@@ -15,6 +15,7 @@ Homelab mappers think in servers and racks, link dashboards are tiles, and uptim
 - **Find and do from the keyboard.** `Ctrl+K`, `⌘K` or `/` opens a command bar that finds nodes, links and actions, arrow keys walk over the map, and `?` lists the keys. On a phone the command bar is in the menu.
 - **GitHub status.** A repo shows whether its CI passes, its recent runs, the latest commits and the pull requests waiting to ship. Read only, off until you turn it on.
 - **Deploy from the map.** Start a repo's deploy workflow, run its failed jobs again or cancel it, and follow that run to its end. Every action is written down.
+- **Deploys and Activity.** A list of the deploys of all repos, and one time line of what happened: outages, deploys, who did what, config revisions. Every list has a filter.
 - **Rendered on the server.** The map is rendered once into content-addressed image tiles; the browser only downloads them. Unchanged config renders nothing.
 - **Config in git.** One `sitegarden.yaml` describes your projects. `plan` shows what would change on the server, `apply` stores it as the next revision and renders it.
 
@@ -92,7 +93,7 @@ Nodes can have `checks:`, run on their own `every` (default `5m`). `essentials` 
 
 A failing check is `degraded` until it has failed `alert_after` times in a row (default 1), then `down`; one success is `ok` again. The detail says what happened: `200 in 182 ms`, `expected 200, got 503 (95 ms)`, `text "Fernhill" not found (200, 182 ms)`, or the request error, and the result carries the time as `ms` (a plugin's check returns `{ status, detail?, ms? }`). Requests go through `ctx.http`, so the address rules in the next section apply.
 
-The map, popover, status strip, Inventory and Links show the server's statuses: `GET /api/status` once, then `node.status` and `check.result` events over SSE. "Check now" and "Check everything" run the checks immediately (`POST /api/refresh`). A node without checks shows as not checked. A deploy travels its path as a lantern, and the watchtower (sitegarden itself, tap it for the version and uptime) sends a dot to a node when its check ran; with "reduce motion" set on the device, paths glow instead.
+The map, popover, status strip, Inventory and Links show the server's statuses: `GET /api/status` once, then `node.status` and `check.result` events over SSE. "Check now" and "Check everything" run the checks immediately (`POST /api/refresh`). A node without checks shows as not checked. A deploy travels its path as a lantern, and the watchtower (sitegarden itself, tap it for the version, the uptime and how the server is) sends a dot to a node when its check ran; with "reduce motion" set on the device, paths glow instead.
 
 ### Mock plugin and demo mode
 
@@ -214,7 +215,7 @@ edges:
 - Refused: deploys, re-runs and cancels, choosing a deploy workflow, updates of the app (automatic ones wait), changes to the config (`sg apply`, plugins, projects), and making or revoking API tokens.
 - Still works: looking at everything, "Check now", checking for updates, `sg plan` and `sg pull`, signing in and out, and notifications on your own device.
 
-Settings, "Who did what", lists the latest actions, refused ones included, and says when the mode is on.
+Settings says when the mode is on and shows the last actions; the Activity list has all of them under "Who did what", refused ones included.
 
 ### Secrets
 
@@ -280,6 +281,25 @@ Settings has a NOTIFICATIONS section that tells this device when something goes 
 - Five or more outages within five minutes are one notification. When the server itself is offline, messages are tried again for about 13 minutes; a restart in that time drops the ones still waiting, but not the "back up" of an outage that goes on.
 - The server makes its own keys and keeps them in its database. To bring your own, set the secrets `SITEGARDEN_VAPID_PUBLIC_KEY` and `SITEGARDEN_VAPID_PRIVATE_KEY` (or their `_FILE` forms; `npx web-push generate-vapid-keys` prints a pair). With new keys, each device subscribes again the next time the app is opened on it.
 - Signing out does not turn notifications off; use the switch, or remove the device from another one. A login taken out of `auth.users` gets nothing more.
+
+- You also get one when sitegarden can no longer do its job: the checks have stopped, or the disk is nearly full. At most once a day for each.
+
+### When sitegarden itself has a problem
+
+Once a minute the server looks at itself. When something is wrong the watchtower on the map gets a sign, and its details say what; the plain view says it above the map. It never changes how many of your nodes are "growing well".
+
+| What | When |
+|---|---|
+| Checks late | one waited more than 2 minutes for its turn; "stopped" from 10 minutes |
+| Disk | under 1 GB free (or 10 % of a small disk): an update may not fit. Under 200 MB (or 2 %): nearly full |
+| Memory | under 64 MB free for 5 minutes |
+| Database | old rows were not archived for 3 days |
+| GitHub | unreachable, token refused or request limit reached, for 10 minutes |
+| Plugins, notifications | a plugin did not load; the last notification to a device was not delivered |
+
+The details also show the last backup, but only the ones the updater makes: sitegarden knows nothing of backups you make yourself.
+
+**What this does not cover:** a server that is off, has no power or no network, or whose app does not start, cannot tell you anything, and neither can a map that nobody opens. A full disk may also keep the notification about it from being sent, which is why it comes early. If you need to know that the server is gone, let something outside of it ask for `/api/health` (it needs no login), for example a free uptime service or a second machine in your tailnet.
 
 ### Updating
 

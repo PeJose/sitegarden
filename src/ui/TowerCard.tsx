@@ -21,9 +21,8 @@ function Itself({ now }: { now: number }) {
         <dl key="itself" className="kv">
           <dt>Checks</dt><dd>{d.checks}{d.lag === null ? '' : d.lag < 60_000 ? ', on time' : `, up to ${lasted(d.lag)} late`}</dd>
           {d.disk && <><dt>Disk</dt><dd>{size(d.disk.free)} free of {size(d.disk.total)}</dd></>}
-          {d.memory && <><dt>Memory</dt><dd>{size(d.memory.used)} used, {size(d.memory.free)} free of {size(d.memory.total)}</dd></>}
-          <dt>Database</dt><dd>{size(d.db)}</dd>
-          <dt>Map files</dt><dd>{size(d.map.bytes)}</dd>
+          {d.memory && <><dt>Memory</dt><dd>{size(d.memory.used)} used, {size(d.memory.free)} free</dd></>}
+          <dt>Stored</dt><dd>{size(d.db)} database, {size(d.map.bytes)} map</dd>
           <dt>Old rows</dt><dd>{d.archived ? `archived ${ago(d.archived, now)}` : 'not archived yet'}</dd>
           <dt>Backup</dt><dd>{d.backup ? `before the update to ${d.backup.version}, ${ago(d.backup.at, now)}` : 'none by the updater'}</dd>
           {d.update && <><dt>Update</dt><dd>{d.update} is waiting, see Settings</dd></>}

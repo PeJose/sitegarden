@@ -3,6 +3,29 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.10.0] - 2026-12-25
+
+### Added
+- Deploys: a list of the deploys of all repos, newest first: from which repo to which site, branch, commit title, who, when, how long, how it ended, and a link to the run. Running ones are on top and go on in place. The server keeps the last 50 of each workflow and asks GitHub for nothing more than before.
+- Activity: one time line of what happened: nodes that went down, slow or came back, deploys, what people did, config revisions and updates of the app. Filter it by kind, estate or node. A node that keeps going down and up is one line that opens. What people did is only there for whoever could see it before: not for generated API tokens.
+- What happens while a list is open waits behind "Show 3 new", so nothing moves under your finger.
+- Every list has a text filter. All services and Checks can also be sorted, for example with problems first. All lists are in the command bar and in the plain view too.
+- The watchtower tells when sitegarden itself needs a look: checks that run late, little disk space or memory, GitHub that cannot be reached or refuses the token, a plugin that did not load, notifications that do not arrive. It then has a small sign and its details say why; they also show the disk, the memory, the size of the database, the last backup of the updater and an update that waits. It does not count as one of your nodes.
+- A notification when the checks have stopped or the disk is nearly full, at most once a day for each, on the devices that have notifications on.
+- Plugin API 1.8: `deploys` on a check and `ctx.registerSource`. Web SDK 1.4: `ListSheet`. See `docs/plugins.md`.
+
+### Changed
+- "Who did what" in Settings shows the last three and leads to the Activity list, which has all of them.
+- Details that are taller than the window scroll instead of leaving it.
+
+### Fixed
+- A failure while old rows are moved to the archive is logged and no longer stops the server.
+
+### Upgrade notes
+- The database gets four indexes at the first start: under a second for a year of data, and about 7 % more space. Going back to 1.9.0 works with the same database.
+- Deploys starts with what GitHub's answers hold: the latest runs of each workflow. Activity starts with what the database already has.
+- A list you do not want can be turned off: `extensions: { "tab:essentials:deploys": { disabled: true } }`, the other one is `tab:essentials:activity`.
+
 ## [1.9.0] - 2026-12-25
 
 ### Added

@@ -144,14 +144,14 @@ html.tab-hidden *, html.tab-hidden *::before, html.tab-hidden *::after { animati
 .stale .pin, .stale .strip .dots, .stale .estate .dots, .stale .estate .state, .stale .status-block, .stale .irow > span:first-child, .stale .b-node > span:last-child, .stale .b-status { opacity: .5; } /* last known, not current */
 .round { width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; background: var(--round-bg); border: 1px solid var(--round-line); border-radius: 50%; cursor: pointer; color: var(--ink); }
 
-.pop { position: absolute; z-index: 6; left: calc(var(--x) * 1px); top: calc(var(--y) * 1px); transform: translate(-50%, calc(-100% - 18px)); width: 270px; background: var(--card-pop); border-radius: 12px; box-shadow: 0 1px 2px var(--shadow-1), 0 16px 40px var(--shadow-pop); overflow: hidden; }
+.pop { position: absolute; z-index: 6; left: calc(var(--x) * 1px); top: calc(var(--y) * 1px); transform: translate(-50%, calc(-100% - 18px)); width: 270px; background: var(--card-pop); border-radius: 12px; box-shadow: 0 1px 2px var(--shadow-1), 0 16px 40px var(--shadow-pop); overflow: hidden; display: flex; flex-direction: column; max-height: max(300px, calc(var(--y) * 1px - 30px)); }
 .pop:focus { outline: none; } .pop:focus-visible { box-shadow: 0 0 0 2px var(--accent), 0 16px 40px var(--shadow-pop); }
 .path-note { margin: 0; padding: 9px 12px; font-size: 12.5px; line-height: 1.45; color: var(--down-text); background: var(--down-bg); border-radius: 8px; overflow-wrap: anywhere; }
 .pop.below { transform: translate(-50%, 18px); }
 .pop-arrow { position: absolute; z-index: 6; left: calc(var(--x) * 1px - 7px); top: calc(var(--y) * 1px - 26px); width: 14px; height: 14px; background: var(--solid); transform: rotate(45deg); box-shadow: 4px 4px 10px rgba(31,27,22,.1); }
 .pop-arrow.below { top: calc(var(--y) * 1px + 12px); box-shadow: -4px -4px 10px rgba(31,27,22,.06); }
 .pop .bar { height: 4px; }
-.pop .body { padding: 18px 20px 20px; display: flex; flex-direction: column; gap: 14px; }
+.pop.below { max-height: max(300px, calc(100vh - var(--y) * 1px - 42px)); } .pop .bar { flex: none; } .pop .body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 18px 20px 20px; display: flex; flex-direction: column; gap: 14px; } .pop .body > * { flex-shrink: 0; }
 .pop .mono-label.accent, .sheet .mono-label.accent { font-size: 9.5px; letter-spacing: .16em; color: var(--accent); }
 .pop .title { font: 400 23px/1.15 Fraunces, serif; margin-top: 4px; }
 .pop .sub { font-size: 11.5px; color: var(--muted); }
@@ -218,6 +218,8 @@ html.tab-hidden *, html.tab-hidden *::before, html.tab-hidden *::after { animati
 .lines .mark { width: 9px; height: 9px; border-radius: 50%; background: #8A8478; } .lines .mark.ok { background: #2F8F4E; } .lines .mark.bad { width: 8px; height: 8px; border-radius: 1px; background: #D0342C; transform: rotate(45deg); } .lines .mark.run { border-radius: 2px; background: #D98A1C; }
 .lines .flaps { display: block; padding-bottom: 2px; } .flaps .line { width: 100%; padding-bottom: 0; } .flaps .feed-more { margin-left: 21px; } .flaps ul { margin: 0 0 8px 21px; padding: 0; list-style: none; } .flaps li { padding: 4px 0; } .flaps li .mark { display: inline-block; margin-right: 8px; }
 .older { width: 100%; margin-top: 14px; }
+
+.pop .kv { grid-template-columns: 86px 1fr; gap: 5px 12px; margin: 0; }
 
 /* ---- Boring.dc.html ---- */
 .b-app { min-height: 100vh; display: flex; flex-direction: column; background: #fff; color: #111827; font-family: Inter, system-ui, sans-serif; }

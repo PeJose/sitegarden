@@ -876,3 +876,18 @@ At rest, no CPU throttling, CPU of the renderer and GPU processes together:
 The breath makes a wave of dots longer, which is the last line; the ring that no longer turns around a node that is down is the one before it.
 
 App code 63.9 to 69.8 kB and styles 7.6 to 8.3 kB, gzip.
+
+## 2026-12-25 logbook (1.10.0): the time line and the look at itself
+
+A made-up year on the development machine: 100 000 archived events (68 000 status changes) and 432 000 check results in `events`, 70 MB.
+
+| what | without the indexes | with them |
+|---|---|---|
+| only one kind, `SEARCH events USING INDEX events_at (at<?)`, then `events_logged (type=? AND at<?)` | 110 ms | 0.4 ms at first, then under 0.1 |
+| one node in the archive, then `archive_events_of_node (<expr>=? AND type=? AND at<?)` | 3.6 ms | 0.1 ms |
+
+With the indexes a page of the time line takes 1.3 ms (2.8 at first), its page 300 1.1 ms, one node 0.7 ms, an estate of 20 nodes 21 ms. Adding the indexes took 0.7 s and 5 MB, once.
+
+The look at itself, once a minute: 0.04 ms of CPU. Counting 20 000 map files, only when somebody opens the watchtower and at most every 10 minutes: 0.5 s, one file after the other, so that the checks go on in between.
+
+App code 69.8 to 75.7 kB and styles 8.3 to 9.0 kB, gzip.
