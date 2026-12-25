@@ -142,6 +142,7 @@ export function createPush({ db, secrets, request, allowed = () => true, subject
     j.running = false
     if (stopped) return
     const wait = r.wait ?? 0
+    if (r.outcome === 'ok') failing.delete(j.device)
     if (r.outcome === 'gone' || wait > LONGEST_WAIT) jobs.delete(key)
     else if (j.next) { // whatever became of the old message, the new one is due
       j.msg = j.next; j.next = undefined; j.closed = false; j.tries = 0; j.notBefore = now() + wait
@@ -150,7 +151,7 @@ export function createPush({ db, secrets, request, allowed = () => true, subject
       j.notBefore = now() + wait
       arm(j, Math.max(WAITS[j.tries++], wait))
     } else jobs.delete(key)
-    if (d && r.why && r.outcome !== 'gone' && !j.closed && !jobs.has(key)) log.warn(`[push] could not notify ${name(d)}: ${r.why}`)
+    if (d && r.why && r.outcome !== 'gone' && !j.closed && !jobs.has(key)) { failing.set(d.id, { at: now(), why: r.why }); log.warn(`[push] could not notify ${name(d)}: ${r.why}`) }
   }
 
   // Another message took the place of this one: it must not arrive after it.
@@ -163,10 +164,13 @@ export function createPush({ db, secrets, request, allowed = () => true, subject
     jobs.delete(key)
   }
 
+  const failing = new Map<number, { at: number; why: string }>() // devices the last message did not reach, since the server started
   const testedAt = new Map<number, number>()
   return {
     key: () => vapid()?.publicKey ?? null,
     any: () => audience().length > 0,
+    // How many devices did not get their last message, and why the latest of them did not.
+    failing() { const all = audience().flatMap((d) => failing.get(d.id) ?? []); return { devices: all.length, why: all.sort((a, b) => b.at - a.at)[0]?.why ?? null } },
     // `user` null: auth is off, and everyone sees every device.
     devices: (user: string | null) => db.pushDevices().filter((d) => user === null || d.user === user),
     // `sync`: the page or the worker reports the subscription it has, without anyone asking. That does not bring back a device that was removed in Settings.
@@ -194,6 +198,7 @@ export function createPush({ db, secrets, request, allowed = () => true, subject
       if (now() - (testedAt.get(d.id) ?? -Infinity) < TEST_EVERY) return null
       testedAt.set(d.id, now())
       const r = await attempt(d, { title: 'Notifications work', body: 'This is how sitegarden tells you when something goes down.', tag: 'test', urgent: true, ttl: 60, at: stamp() })
+      if (r.outcome === 'ok') failing.delete(d.id)
       if (r.why) log.warn(`[push] the test for ${name(d)} failed: ${r.why}`)
       return r.outcome
     },

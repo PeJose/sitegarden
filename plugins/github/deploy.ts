@@ -1,11 +1,11 @@
 import { parse } from 'yaml'
-import type { ActionResult, CheckNode, CheckResult, PluginContext } from '../../server/core/sdk'
+import type { ActionResult, CheckNode, CheckResult, DeployRow, PluginContext } from '../../server/core/sdk'
 import { Trouble, type createGithub } from './client'
 import { counts, id, isRepo, line, repoOf, rows, sha, state, time, type Row } from './read'
 import type { Ask, Choice, DeployDetails, DeployRun } from './types'
 
 const SECOND = 1000, MIN = 60 * SECOND, HOUR = 60 * MIN, DAY = 24 * HOUR
-const SHOWN = 10
+const SHOWN = 10, KEPT = 50 // runs asked for, and kept per workflow for the list of all deploys
 const REST = MIN, REFUSED = 15 * SECOND, MANY = 10 // between two starts; after a start GitHub refused; starts in an hour
 const LOOK_FOR = { taken: 45 * SECOND, lost: 60 * SECOND } // how old the list must be before the only new run in it is taken for the one started here
 const NOT_STARTED = 3 * MIN, NEVER_SHOWN = 10 * MIN
@@ -25,6 +25,7 @@ interface Deploys {
   note: DeployDetails['note']
   starts: number[]; until: number // starts of the last hour; when the next one may be
 }
+type Past = DeployRun & { by?: string }
 const blank = (): Deploys => ({ runs: [], listed: [], at: 0, tags: {}, problem: null, ask: null, mine: null, note: null, starts: [], until: 0 })
 const WRITES = /^\/repos\/[\w.-]+\/[\w.-]+\/actions\/(workflows\/[\w.-]+\.ya?ml\/dispatches|runs\/\d+\/(rerun-failed-jobs|cancel))$/
 const no = (why: 'busy' | 'wait' | 'changed' | 'refused' | 'failed', say: string, target?: string): ActionResult => ({ ok: false, why, say, target })
@@ -77,7 +78,21 @@ export function createDeploys(ctx: Pick<PluginContext, 'http' | 'secret' | 'stor
   // What the person was shown is only compared with the config, it never chooses anything.
   const changed = (p: Pin, was: Partial<Record<string, string>> | undefined) => was?.repo === p.repo && was.workflow === p.workflow && was.ref === p.ref ? null
     : no('changed', was ? `The workflow was changed, look again: it is now ${p.workflow} on ${p.ref} of ${p.repo}. Nothing was sent.` : 'Say in `expect` which repo, workflow and ref you mean.', label(p))
-  const save = (p: Pin, d: Deploys) => ctx.store.kv.set(keyOf(p), d)
+  // What GitHub's short list has shown so far, newest first. A run that was going on and is nowhere any more was deleted there.
+  const pastKey = (p: Pin) => `runs:${keyOf(p)}`, stored = (p: Pin) => (ctx.store.kv.get(pastKey(p)) ?? []) as Past[]
+  function past(was: Past[], d: Deploys): Past[] {
+    const all = new Map(was.filter((r) => !r.live).map((r) => [r.id, r]))
+    for (const r of d.runs) {
+      const old = was.find((x) => x.id === r.id && x.attempt === r.attempt), by = d.mine?.run === r.id && d.mine.attempt === r.attempt && !d.mine.likely ? d.mine.by : old?.by
+      all.set(r.id, by ? { ...r, by } : r)
+    }
+    return [...all.values()].sort((a, b) => b.id - a.id).slice(0, KEPT)
+  }
+  function save(p: Pin, d: Deploys) {
+    ctx.store.kv.set(keyOf(p), d)
+    const was = stored(p), next = past(was, d)
+    if (JSON.stringify(next) !== JSON.stringify(was)) ctx.store.kv.set(pastKey(p), next)
+  }
   function get(p: Pin): Deploys {
     const k = keyOf(p)
     let d = known.get(k)
@@ -283,6 +298,14 @@ export function createDeploys(ctx: Pick<PluginContext, 'http' | 'secret' | 'stor
     details: (n: CheckNode, token = false): DeployDetails => {
       const p = pinOf(n)!, d = get(p), f = { ...facts(p, d), at: d.at || null }
       return token ? { ...f, ask: f.ask && { ...f.ask, by: 'someone' }, mine: f.mine && { ...f.mine, by: 'someone' } } : f
+    },
+    deploys: (n: CheckNode, token = false): DeployRow[] => {
+      const p = pinOf(n)!, d = get(p), list = past(stored(p), d), a = d.ask, on = `https://github.com/${p.repo}/actions`
+      const asked = a?.act === 'deploy' && a.state === 'taken' && !list.some((r) => r.id === a.run) // GitHub said yes and has not shown it yet
+        ? [{ id: `${p.repo}:asked`, title: 'Just started, GitHub has not shown it yet', name: p.workflow, branch: p.ref, who: '', state: 'waiting', live: true, at: a.at, ms: null, url: a.run ? `${on}/runs/${a.run}` : on, by: token ? undefined : a.by }] : []
+      return [...asked, ...list.map(({ id: run, attempt, title, name, who, state: s, live, at, ms, by }) => ({
+        id: `${p.repo}:${run}`, title: title || `Run ${run}`, name: attempt > 1 ? `${name}, attempt ${attempt}` : name, branch: p.ref, who, state: s, live, at, ms, url: `${on}/runs/${run}`, by: token ? undefined : by,
+      }))]
     },
     start: (n: CheckNode, by: string, was?: Partial<Record<string, string>>) => begin(n, by, 'deploy', was),
     rerun: async (n: CheckNode, run: number | undefined, by: string, was?: Partial<Record<string, string>>) => run ? begin(n, by, 'rerun', was, run) : no('refused', 'Say which run.'),

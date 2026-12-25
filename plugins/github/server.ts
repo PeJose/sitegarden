@@ -9,6 +9,7 @@ export default definePlugin({
   id: 'github',
   register(ctx) {
     const github = createGithub(ctx), deploys = createDeploys(ctx, github.shared)
+    ctx.registerSource({ name: 'GitHub', problem: github.problem })
     ctx.registerCheck({
       id: 'github',
       every: '2m', // how often it may ask; client.ts decides whether it is time to
@@ -32,6 +33,7 @@ export default definePlugin({
       words: { degraded: 'Deploy failed', unknown: NO_NEWS },
       run: (n, { asked }) => deploys.check(n, asked),
       details: (n, { token }) => deploys.details(n, token),
+      deploys: (n, { token }) => deploys.deploys(n, token),
     })
     ctx.registerAction({ id: 'deploy', check: 'deploy', run: (n, { expect }, by) => deploys.start(n, by, expect) })
     ctx.registerAction({ id: 'rerun', check: 'deploy', run: (n, { run, expect }, by) => deploys.rerun(n, run, by, expect) })

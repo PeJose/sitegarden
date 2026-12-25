@@ -42,7 +42,7 @@ export interface HostOptions { baseDir: string; db?: Db; http?: ReturnType<typeo
 
 export function createHost({ baseDir, db, http = createHttp({ secrets: createSecrets() }), emit = () => {}, flows = { start() {}, finish() {}, open: () => [], pulse() {}, last() {} }, importModule = (f) => import(pathToFileURL(f).href) }: HostOptions) {
   const records: PluginRecord[] = [], disposers = new Map<string, Disposer[]>()
-  const types = new Map<string, { plugin: string; shape: z.ZodRawShape }>(), fragments: { plugin: string; type: string; shape: z.ZodRawShape }[] = [], checks = new Map<string, { plugin: string; def: CheckDef }>(), shorthands: { plugin: string; def: ShorthandDef }[] = [], checkTypes = new Map<string, { plugin: string; def: CheckTypeDef; ctx: PluginContext }>(), actions = new Map<string, ActionDef>()
+  const types = new Map<string, { plugin: string; shape: z.ZodRawShape }>(), fragments: { plugin: string; type: string; shape: z.ZodRawShape }[] = [], checks = new Map<string, { plugin: string; def: CheckDef }>(), shorthands: { plugin: string; def: ShorthandDef }[] = [], checkTypes = new Map<string, { plugin: string; def: CheckTypeDef; ctx: PluginContext }>(), actions = new Map<string, ActionDef>(), sources = new Set<{ plugin: string; name: string; problem(): string | null }>()
 
   function context(manifest: Manifest, own: Disposer[]): PluginContext {
     const id = manifest.id
@@ -83,6 +83,11 @@ export function createHost({ baseDir, db, http = createHttp({ secrets: createSec
         if (actions.has(def.id)) throw new Error(`action "${def.id}" is already registered`)
         actions.set(def.id, def)
         return reg(() => void actions.delete(def.id))
+      },
+      registerSource(def) {
+        const s = { plugin: id, name: def.name, problem: () => def.problem() }
+        sources.add(s)
+        return reg(() => void sources.delete(s))
       },
       flows,
       store: {
@@ -177,6 +182,16 @@ export function createHost({ baseDir, db, http = createHttp({ secrets: createSec
     })),
     checks: () => [...checks.values()].map((c) => c.def),
     action: (id: string) => actions.get(id),
+    // What the plugins with a running check cannot use now. `active`: keys (`check@node`) of the checks that run.
+    problems(active: Set<string>) {
+      const on = new Set([...active].map((k) => k.slice(0, k.indexOf('@'))))
+      return [...sources].flatMap((s) => {
+        if (![...checks.values()].some((c) => c.plugin === s.plugin && on.has(c.def.id))) return []
+        let text: string | null
+        try { text = s.problem() } catch (e) { text = `${s.name} could not be looked at: ${(e as Error).message}` }
+        return text ? [{ name: s.name, text }] : []
+      })
+    },
   }
 }
 export type Host = ReturnType<typeof createHost>

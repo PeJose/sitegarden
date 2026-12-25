@@ -217,10 +217,29 @@ test('audit: a v8 file gets the table and keeps the rest; the version before run
   assert.equal(db.alert('n')?.state, 'sent')
   db.close()
   raw = new DatabaseSync(f) // 1.6.0 only looks whether the version is below 8, and never at this table
-  assert.equal((raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version, 9)
+  assert.equal((raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version, 10)
   raw.exec("INSERT INTO events(at, type, data) VALUES(1, 'x', '1'); INSERT OR REPLACE INTO alerts(node, state, at, grp) VALUES('m', 'sent', 2, NULL)")
   raw.close()
   db = openDb(f)
   assert.deepEqual([db.audit(9).map((r) => [r.who, r.result, r.times]), db.alerts().map((a) => a.node)], [[['wren', 'done', 1]], ['n', 'm']])
+  db.close()
+})
+
+test('activity: a v9 file gets the indexes and keeps the rest; the version before writes to the file and moves rows to the archive, and it all shows', () => {
+  const f = tmp()
+  let db = openDb(f, () => 1000)
+  db.append('node.status', { node: 'n', status: 'down', from: 'ok' })
+  db.close()
+  let raw = new DatabaseSync(f)
+  raw.exec("DROP INDEX events_logged; DROP INDEX events_of_node; DROP INDEX archive_events_logged; DROP INDEX archive_events_of_node; PRAGMA user_version=9")
+  raw.close()
+  openDb(f).close()
+  raw = new DatabaseSync(f) // what 1.9.0 does with it: it only looks whether the version is below 9
+  raw.exec(`INSERT INTO events(at, type, data) VALUES(2000, 'node.status', '{"node":"n","status":"ok","from":"down"}'), (2500, 'check.result', '{"node":"n"}');
+    INSERT INTO archive_events(id, at, type, data) SELECT id, at, type, data FROM events WHERE at < 1500 AND type != 'check.result'; DELETE FROM events WHERE at < 1500`)
+  raw.close()
+  db = openDb(f)
+  assert.deepEqual(db.logged('node.status', ['n'], 9e9, 0, 9).map((e) => [e.at, JSON.parse(e.data).status]), [[2000, 'ok'], [1000, 'down']])
+  assert.deepEqual(db.logged('node.status', [], 9e9, 0, 1).length, 1)
   db.close()
 })

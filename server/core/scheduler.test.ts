@@ -29,7 +29,7 @@ function clock() {
 const setup = (random = () => 0.5, limit?: number, redact?: (s: string) => string) => {
   const c = clock(), events: { type: string; data: any }[] = []
   const db = openDb(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sg-sch-')), 'sg.db'), c.now)
-  const s = createScheduler({ db, emit: (type, data) => events.push({ type, data }), limit, redact, random, timers: c.timers })
+  const s = createScheduler({ db, emit: (type, data) => events.push({ type, data }), limit, redact, random, timers: c.timers, mono: c.now })
   return { c, events, db, s }
 }
 const node = (id: string) => ({ id, type: 'site' })
@@ -98,7 +98,7 @@ test('a result is stored and a status change emits node.status', async () => {
   res = { status: 'down', detail: 'timeout' }
   await c.advance(6 * MIN)
   assert.deepEqual(events.map((e) => e.type), ['check.result', 'node.status', 'check.result', 'node.status'])
-  assert.deepEqual(events[3].data, { node: 'a', status: 'down', from: 'ok', since: 5 * MIN * 0.9 })
+  assert.deepEqual(events[3].data, { node: 'a', status: 'down', from: 'ok', since: 5 * MIN * 0.9, check: 'c' })
   assert.deepEqual(db.snapshots().map((x) => [x.node, x.check_id, x.status, x.detail]), [['a', 'c', 'down', 'timeout']])
 })
 
@@ -230,7 +230,7 @@ test('a check added or removed: the start follows the checks that count, never l
   assert.equal(s.state()![0], 'unknown') // unknown is worse than ok
   assert.ok((s.state()![1] as number) > ok)
   s.set('x') // y removed: announced at once, x was ok all along
-  assert.deepEqual([s.state(), events.at(-1)!.data], [['ok', ok], { node: 'a', status: 'ok', from: 'unknown', since: ok }])
+  assert.deepEqual([s.state(), events.at(-1)!.data], [['ok', ok], { node: 'a', status: 'ok', from: 'unknown', since: ok, check: 'x' }])
   s.set()
   assert.deepEqual([s.state(), events.at(-1)!.data.status], [undefined, 'unknown'])
   s.stop()
@@ -334,5 +334,24 @@ test('a result that says nothing new is told to open pages only', async () => {
   assert.deepEqual([told, events], [[], ['check.result', 'node.status']])
   await c.advance(5 * MIN)
   assert.deepEqual([told, events.length], [[['check.same', { node: 'a', check: 'c' }]], 2])
+  s.stop()
+})
+
+test('how late checks are: nothing on time, the wait of whoever ran late or still waits, and each only once', async () => {
+  const { c, s } = setup(() => 0, 1)
+  let free: () => void = () => {}
+  assert.equal(s.lag(), 0)
+  s.set([node('a'), node('b')], [{ id: 'c', every: '5m', run: (n) => n.id === 'a' ? new Promise((r) => { free = () => r({ status: 'ok' }) }) : { status: 'ok' } }])
+  await c.advance(1)
+  assert.equal(s.lag(), 1, 'b waits for a')
+  await c.advance(12 * MIN)
+  assert.equal(s.lag(), 12 * MIN + 1)
+  free()
+  await c.advance(0)
+  assert.equal(s.lag(), 12 * MIN + 1, 'it ran, this late')
+  assert.equal(s.lag(), 0)
+  s.refresh()
+  await c.advance(0)
+  assert.equal(s.lag(), 0, 'asked for now is due now')
   s.stop()
 })

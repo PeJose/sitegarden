@@ -21,6 +21,11 @@ export interface Alert { node: string; state: 'pending' | 'confirmed' | 'sent' |
 export interface AuditRow { id: number; at: number; who: string; action: string; target: string; result: string; detail: string | null; times: number }
 export interface Snapshot { node: string; check_id: string; status: string; at: number; detail: string | null; ms: number | null }
 
+// The events the Activity list is made of. The indexes of version 10 hold only these: next to them `events` has every check result of a month. A query must repeat the same words, or SQLite does not use them.
+const LOGGED = "type IN ('node.status', 'flow.started', 'flow.finished', 'config.applied', 'app.updated')", NODE = "json_extract(data, '$.node')"
+// Of the status changes only what went wrong and what became of it.
+const TROUBLE = "(type != 'node.status' OR json_extract(data, '$.status') IN ('down', 'degraded') OR (json_extract(data, '$.from') IN ('down', 'degraded') AND json_extract(data, '$.status') != 'working'))"
+
 // Everything the server remembers besides render artifacts. One writer, WAL; `user_version` is for later migrations.
 export function openDb(file: string, now = Date.now) {
   const db = new DatabaseSync(file)
@@ -110,6 +115,12 @@ export function openDb(file: string, now = Date.now) {
       CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, who TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, result TEXT NOT NULL, detail TEXT, times INTEGER NOT NULL DEFAULT 1);
       PRAGMA user_version=9`)
   }
+  if ((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version < 10) {
+    // Indexes only: an older version that runs on this file keeps them up to date by itself.
+    db.exec(['events', 'archive_events'].map((t) => `
+      CREATE INDEX IF NOT EXISTS ${t}_logged ON ${t}(type, at) WHERE ${LOGGED};
+      CREATE INDEX IF NOT EXISTS ${t}_of_node ON ${t}(${NODE}, type, at) WHERE ${LOGGED};`).join('') + 'PRAGMA user_version=10')
+  }
   for (const t of ['snapshots', 'snapshot_history']) if (!(db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).some((c) => c.name === 'ms')) db.exec(`ALTER TABLE ${t} ADD COLUMN ms INTEGER`)
   const q = <T>(sql: string) => { const s = db.prepare(sql); return { all: (...a: any[]) => s.all(...a) as T[], get: (...a: any[]) => s.get(...a) as T | undefined, run: (...a: any[]) => s.run(...a) } }
   const insEvent = q('INSERT INTO events(at, type, data) VALUES(?, ?, ?)'), after = q<{ id: number; at: number; type: string; data: string }>('SELECT * FROM events WHERE id > ? ORDER BY id'), idBefore = q<{ m: number | null }>('SELECT MAX(id) AS m FROM events WHERE at < ?')
@@ -135,12 +146,20 @@ export function openDb(file: string, now = Date.now) {
   const oneAudit = q<AuditRow>('SELECT * FROM audit WHERE id = ?'), delAudit = q('DELETE FROM audit WHERE id = ?'), countAudit = q('UPDATE audit SET times = times + 1, at = ? WHERE id = ?')
   const likeAudit = q<{ id: number }>('SELECT id FROM audit WHERE id < ? AND result = ? AND who = ? AND action = ? AND target = ? AND detail IS ? AND at >= ? ORDER BY id DESC LIMIT 1')
   const trimRefused = q("DELETE FROM audit WHERE result = 'refused' AND id NOT IN (SELECT id FROM audit WHERE result = 'refused' ORDER BY at DESC, id DESC LIMIT ?)"), trimRest = q("DELETE FROM audit WHERE result != 'refused' AND id NOT IN (SELECT id FROM audit WHERE result != 'refused' ORDER BY at DESC, id DESC LIMIT ?)")
+  const olderAudit = q<AuditRow>('SELECT * FROM audit WHERE (at, id) < (?, ?) ORDER BY at DESC, id DESC LIMIT ?')
+  const logged = (['', `AND ${NODE} = ?`, `AND ${NODE} = ? AND json_extract(data, '$.to') = ?`]).map((of) => ['events', 'archive_events'].map((t) => q<{ id: number; at: number; type: string; data: string }>(`SELECT id, at, type, data FROM ${t} WHERE ${LOGGED} AND type = ? ${of} AND ${TROUBLE} AND (at, id) < (?, ?) ORDER BY at DESC, id DESC LIMIT ?`)))
   return {
     append(type: string, data: unknown): StoredEvent {
       const at = now(), r = insEvent.run(at, type, JSON.stringify(data))
       return { id: Number(r.lastInsertRowid), at, type, data }
     },
     eventsAfter: (id: number): StoredEvent[] => after.all(id).map((e) => ({ ...e, data: JSON.parse(e.data) })),
+    // Stored events of one type that are older than (at, id), newest first; `of`: only those of a node, or of what went from it to another. The archive holds what is older than all of `events`.
+    logged(type: string, of: [node: string, to?: string] | [], at: number, id: number, limit: number): { id: number; at: number; type: string; data: string }[] {
+      const args = of.filter((x) => x !== undefined), [now, archive] = logged[args.length], rows = now.all(type, ...args, at, id, limit)
+      if (rows.length < limit) rows.push(...archive.all(type, ...args, at, id, limit - rows.length))
+      return rows // `data` as stored: most of them do not make it onto the page
+    },
     lastEventIdBefore: (at: number) => idBefore.get(at)!.m ?? 0,
     lastEventId: () => q<{ m: number | null }>('SELECT MAX(id) AS m FROM events').get()!.m ?? 0,
     // Moves events and check history older than `olderThan` to the archive tables, in one transaction. `check.result` events are
@@ -187,6 +206,7 @@ export function openDb(file: string, now = Date.now) {
     },
     trimAudit: (refused: number, rest: number) => { trimRefused.run(refused); trimRest.run(rest) },
     audit: (limit: number) => listAudit.all(limit), // newest first
+    auditBefore: (at: number, id: number, limit: number) => olderAudit.all(at, id, limit),
     saveSnapshot(node: string, checkId: string, status: string, detail?: string, ms?: number) {
       const at = now()
       db.exec('BEGIN')

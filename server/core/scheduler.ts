@@ -32,33 +32,33 @@ export function nodeStatus(db: Db, node: string, own: Snapshot[], known?: NodeSt
 
 export interface Timers { set(f: () => void, ms: number): () => void }
 export const realTimers: Timers = { set: (f, ms) => { const t = setTimeout(f, ms); t.unref(); return () => clearTimeout(t) } }
-export interface SchedulerOptions { db: Db; emit: (type: string, data: unknown) => void; tell?: (type: string, data: unknown) => void; limit?: number; redact?: (s: string) => string; now?: () => number; random?: () => number; timers?: Timers }
+export interface SchedulerOptions { db: Db; emit: (type: string, data: unknown) => void; tell?: (type: string, data: unknown) => void; limit?: number; redact?: (s: string) => string; now?: () => number; mono?: () => number; random?: () => number; timers?: Timers }
 
 // A check bound to one node; `cfg` is the config entry it came from, so an unchanged entry keeps its instance.
 export interface Planned { node: CheckNode; check: CheckDef; cfg: string }
-interface Inst { key: string; check: CheckDef; node: CheckNode; cfg: string; every: number; fails: number; cancel?: () => void; queued: boolean; extra?: boolean; asked?: boolean }
+interface Inst { key: string; check: CheckDef; node: CheckNode; cfg: string; every: number; fails: number; cancel?: () => void; queued: boolean; extra?: boolean; asked?: boolean; due: number }
 
 // One timer per (check, node). First run lands anywhere in the first interval (within 5 s for a check with no stored result), later ones every ±10 %; a `down` result backs off 2^n up to 4x.
-export function createScheduler({ db, emit, tell = () => {}, limit = 4, redact = (s) => s, random = Math.random, timers = realTimers }: SchedulerOptions) {
+export function createScheduler({ db, emit, tell = () => {}, limit = 4, redact = (s) => s, mono = () => performance.now(), random = Math.random, timers = realTimers }: SchedulerOptions) {
   const insts = new Map<string, Inst>(), queue: Inst[] = [], status = new Map<string, Status>() // status: instance key -> last result
   const busy = new Set<string>(), line = ({ id, serial }: CheckDef) => serial === true ? id : serial // the `serial` lines in which a check is running
-  let active = 0, stopped = false
+  let active = 0, stopped = false, late = 0 // the longest any check had to wait beyond its time since somebody asked, by a clock that nobody sets
   for (const s of db.snapshots()) status.set(`${s.check_id}@${s.node}`, s.status as Status)
   const known = new Map<string, NodeStatus>(), announced = db.announced() // stored, so a restart does not announce an unchanged status again
 
   // Announces a node whose status is no longer the one last announced: after a result, and after the config changed which checks count.
   function settle(node: string) {
-    const now = nodeStatus(db, node, db.nodeSnapshots(node).filter((s) => insts.has(`${s.check_id}@${node}`)), known.get(node)), from = announced.get(node)
+    const own = db.nodeSnapshots(node).filter((s) => insts.has(`${s.check_id}@${node}`)), now = nodeStatus(db, node, own, known.get(node)), from = announced.get(node)
     if (now) known.set(node, now)
     else known.delete(node)
     if (now?.status === from) return
-    emit('node.status', { node, status: now?.status ?? 'unknown', from, since: now?.since })
+    emit('node.status', { node, status: now?.status ?? 'unknown', from, since: now?.since, check: own.find((s) => s.status === now?.status)?.check_id })
     if (now) announced.set(node, now.status)
     else announced.delete(node)
     db.setAnnounced(node, now?.status)
   }
 
-  const arm = (i: Inst, ms: number) => { i.cancel?.(); i.cancel = timers.set(() => { i.cancel = undefined; enqueue(i) }, ms) }
+  const arm = (i: Inst, ms: number) => { i.due = mono() + ms; i.cancel?.(); i.cancel = timers.set(() => { i.cancel = undefined; enqueue(i) }, ms) }
   const next = (i: Inst) => i.fails ? Math.min(i.every * 2 ** i.fails, 4 * i.every) : i.every * (1 + (random() * 2 - 1) * 0.1)
 
   function enqueue(i: Inst) {
@@ -73,6 +73,7 @@ export function createScheduler({ db, emit, tell = () => {}, limit = 4, redact =
       if (at < 0) return
       const [i] = queue.splice(at, 1), own = line(i.check)
       active++
+      late = Math.max(late, mono() - i.due)
       if (own) busy.add(own)
       void run(i).finally(() => { active--; if (own) busy.delete(own); pump() })
     }
@@ -107,7 +108,7 @@ export function createScheduler({ db, emit, tell = () => {}, limit = 4, redact =
       for (const { node: n, check: c, cfg } of all) {
         const key = `${c.id}@${n.id}`, old = insts.get(key), every = parseEvery(c.every)
         if (old && old.every === every && old.cfg === cfg) { old.check = c; old.node = n; keep.set(key, old); continue }
-        const i: Inst = { key, check: c, node: n, cfg, every, fails: 0, queued: false }
+        const i: Inst = { key, check: c, node: n, cfg, every, fails: 0, queued: false, due: 0 }
         keep.set(key, i)
         arm(i, random() * (status.has(key) ? every : Math.min(every, 5000))) // never run: within 5 s, so a fresh map isn't grey for a whole interval
       }
@@ -120,19 +121,25 @@ export function createScheduler({ db, emit, tell = () => {}, limit = 4, redact =
     // Runs the matching checks now, backoff or not, still through the concurrency limit. Returns how many were queued.
     refresh(node?: string) {
       const hit = [...insts.values()].filter((i) => !node || i.node.id === node)
-      hit.forEach((i) => { i.asked = true; i.cancel?.(); i.cancel = undefined; enqueue(i) })
+      hit.forEach((i) => { i.asked = true; if (!i.queued) i.due = mono(); i.cancel?.(); i.cancel = undefined; enqueue(i) })
       return hit.length
     },
     // Runs one check (`check@node`) ahead of its timer, to confirm what it said. Another failure then does not lengthen its backoff.
     recheck(key: string) {
       const i = insts.get(key)
       if (!i || i.queued) return
-      i.extra = true
+      i.extra = true; i.due = mono()
       i.cancel?.(); i.cancel = undefined
       enqueue(i)
     },
     // Keys (`check@node`) of the checks the current config runs.
     active: () => new Set(insts.keys()),
+    // How late checks were at most since the last time this was asked, counting those that still wait for their turn.
+    lag() {
+      const t = mono(), all = queue.reduce((n, i) => Math.max(n, t - i.due), late)
+      late = 0
+      return Math.max(0, all)
+    },
     known: (node: string) => known.get(node),
     stop() { stopped = true; insts.forEach((i) => i.cancel?.()); queue.length = 0 },
   }

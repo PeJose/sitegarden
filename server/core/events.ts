@@ -1,6 +1,7 @@
 import type { Context } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import type { Db, StoredEvent } from './db'
+import { log } from './log'
 
 export const KEEP_DAYS = 30
 const OVERLAP_MS = 60_000 // a fresh page reads /api/status beside the stream: this much history covers events between the two
@@ -10,11 +11,14 @@ const OVERLAP_MS = 60_000 // a fresh page reads /api/status beside the stream: t
 export function createBus(db: Db, redact = (s: string) => s) {
   const scrub = (v: unknown): unknown => typeof v === 'string' ? redact(v) : Array.isArray(v) ? v.map(scrub) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, scrub(x)])) : v
   const listeners = new Set<(e: StoredEvent) => void>(), open = new Set<(type: string, data: unknown) => void>()
-  const prune = () => db.prune(Date.now() - KEEP_DAYS * 86_400_000)
+  const kv = db.kv('_core')
+  // When it does not work (a full disk), the server goes on without it: health.ts sees how long ago it did.
+  const prune = () => { try { db.prune(Date.now() - KEEP_DAYS * 86_400_000); kv.set('pruned', Date.now()) } catch (e) { log.error(`[db] could not archive old rows: ${(e as Error).message}`) } }
   prune()
   setInterval(prune, 86_400_000).unref() // a server that runs for months still drops old rows
   return {
     db,
+    pruned: () => (kv.get('pruned') as number | undefined) ?? null, // when old rows were last moved away, which is done every day
     emit(type: string, data: unknown) {
       const e = db.append(type, scrub(data))
       listeners.forEach((f) => f(e))

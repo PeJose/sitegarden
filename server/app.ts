@@ -13,6 +13,7 @@ import { apply, want } from './apply'
 import { computePlan, estimateMs, missing } from './plan'
 import { createAuth } from './auth'
 import { addEstate, authConfig, bootstrap, canEditConfig, bus, db, flows, forgetPosition, host, http, latestYaml, loadGraph, loadPositions, offered, paths, removeLastEstate, savePositions, schemaJson, secretWarnings, secrets, setNode, setPlugin, TokenError, tokenPins, tokenSections, toRenderConfig, validate } from './config'
+import { activity, KINDS, type Kind } from './core/activity'
 import { createAudit, type Outcome } from './core/audit'
 import { eventsHandler } from './core/events'
 import { log } from './core/log'
@@ -22,6 +23,7 @@ import { createHolder } from './core/holder'
 import { createScheduler, nodeStatus } from './core/scheduler'
 import { SDK_VERSION, type ActionResult } from './core/sdk'
 import { makeEstate } from './mock'
+import { createHealth, createSizes } from './health'
 import { createUpdates } from './update'
 import { createPush, deviceLabel } from './push'
 import { ART, DATA, RENDERER, currentRelease, has, hash, writeAtomic } from './store'
@@ -76,7 +78,8 @@ app.get('/api/settings', (c) => {
 })
 
 // Generated API tokens: the value leaves the server once, in the POST response; only its SHA-256 is stored. A generated token cannot manage tokens.
-const manage = async (c: Context, next: Next) => !authConfig().enabled || (c.get('user') && !who(c).startsWith('token:')) ? next() : c.json({ error: 'this needs a signed-in user' }, 403)
+const trusted = (c: Context) => !authConfig().enabled || (!!c.get('user') && !who(c).startsWith('token:'))
+const manage = async (c: Context, next: Next) => trusted(c) ? next() : c.json({ error: 'this needs a signed-in user' }, 403)
 app.use('/api/tokens*', manage)
 app.get('/api/tokens', (c) => c.json(db.tokens(), 200, { 'Cache-Control': 'no-store' }))
 app.post('/api/tokens', async (c) => {
@@ -283,6 +286,26 @@ app.post('/api/actions/:id', manage, guard, jsonOnly, bodyLimit({ maxSize: 2048,
   if (r.ok && r.set) for (const k of scheduler.active()) if (k.endsWith(`@${node.id}`)) scheduler.recheck(k) // the node's other checks may depend on it
   return c.body(secrets.redact(JSON.stringify(r.ok ? { say: r.say, lost: !!r.lost, data: r.data } : { error: r.say })), r.ok ? 200 : HTTP[r.why], { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
 })
+// What happened, newest first, in pages (`before` is the `next` of the page before). The audit log is part of it only for those who may read it.
+app.get('/api/activity', (c) => {
+  const { before, kinds, node, estate, limit } = c.req.query(), g = graph.get(), nodes = g?.nodes.filter((n) => (!node || n.id === node) && (!estate || n.group === estate)) ?? [], ids = new Set(nodes.map((n) => n.id))
+  const names = nodes.flatMap((n) => [n.id, ...[(n as { repo?: unknown }).repo].filter((r) => typeof r === 'string'), ...(n.links ?? []).flatMap((l) => /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)/i.exec(l.url)?.[1] ?? [])]) // an action on a repo names the repo, not the node
+  return c.json({
+    readOnly: mode.readOnly, people: trusted(c),
+    ...activity(db, {
+      before, people: trusted(c), limit: Math.min(Math.max(Math.trunc(Number(limit)) || 100, 1), 200), kinds: kinds === undefined ? KINDS : kinds.split(',').filter((k): k is Kind => (KINDS as readonly string[]).includes(k)),
+      only: node || estate ? { nodes: [...ids], sources: (g?.edges ?? []).filter((e) => e.type === 'deploy' && ids.has(e.to) && !ids.has(e.from)), named: (t) => names.some((x) => t === x || t.startsWith(`${x} `) || t.startsWith(`${x}:`)) } : undefined,
+    }),
+  }, 200, { 'Cache-Control': 'no-store' })
+})
+// Every deploy the plugins know of, the running ones first. quiet: nodes whose deploys cannot be read now, and why.
+const DEPLOYS = 200
+app.get('/api/deploys', (c) => {
+  const on = scheduler.active(), kinds = host.checks().filter((k) => k.deploys), all = graph.get()?.nodes.flatMap((n) => kinds.filter((k) => on.has(`${k.id}@${n.id}`)).map((k) => ({ n, k }))) ?? []
+  const rows = all.flatMap(({ n, k }) => k.deploys!(n, { token: isToken(c) }).map((d) => ({ ...d, node: n.id }))).sort((a, b) => +b.live - +a.live || b.at - a.at)
+  const quiet = all.flatMap(({ n, k }) => db.nodeSnapshots(n.id).filter((s) => s.check_id === k.id && s.status === 'unknown').map((s) => ({ node: n.id, why: s.detail })))
+  return c.body(secrets.redact(JSON.stringify({ possible: kinds.length > 0, watched: all.length, quiet, rows: rows.slice(0, DEPLOYS) })), 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+})
 app.get('/api/audit', manage, (c) => c.json({ readOnly: mode.readOnly, entries: audit.list() }, 200, { 'Cache-Control': 'no-store' }))
 
 app.post('/api/estates', async (c) => {
@@ -311,6 +334,16 @@ const graph = createHolder(() => loadGraph(latestYaml()), bus.emit)
 export const scheduler = createScheduler({ db, emit: bus.emit, tell: bus.tell, redact: secrets.redact })
 export const alerts = createAlerts({ db, push, scheduler, held: flows.arriving, redact: secrets.redact, about: (id) => { const g = graph.get(), n = g?.nodes.find((x) => x.id === id); return g?.groups.find((x) => x.id === n?.group)?.label } })
 bus.on(alerts.on)
+// How sitegarden itself is doing: a problem shows at the watchtower, and is no part of how many nodes are well.
+export const health = createHealth({
+  db, dir: DATA, push, changed: (problems) => bus.emit('server.health', { problems }),
+  sample: () => ({ lag: scheduler.lag(), pruned: bus.pruned(), plugins: host.plugins().filter((p) => p.status === 'failed').map((p) => p.id), sources: host.problems(scheduler.active()), undelivered: push.failing().devices > 0 }),
+})
+const sizes = createSizes(DATA, ART)
+app.get('/api/server', async (c) => {
+  const s = health.last(), { db: stored, map } = await sizes(), failing = trusted(c) ? push.failing() : null // devices belong to people
+  return c.json({ problems: health.problems(), lag: s?.lag ?? null, disk: s?.disk ?? null, memory: s?.memory ?? null, archived: bus.pruned(), db: stored, map, checks: scheduler.active().size, undelivered: failing?.devices ? failing : null, update: updates.waiting(), backup: updates.backup() }, 200, { 'Cache-Control': 'no-store' })
+})
 paths.edges = () => graph.get()?.edges ?? []
 paths.followed = (k) => scheduler.active().has(k)
 paths.ended = ({ to }) => { if (to) for (const k of scheduler.active()) if (k.endsWith(`@${to}`)) scheduler.recheck(k) } // did the site survive it?
@@ -338,7 +371,7 @@ app.get('/api/status', (c) => {
       checks: own.map((s) => ({ id: s.check_id, status: s.status, detail: s.detail, at: s.at, ms: s.ms })),
     }
   }
-  return c.json({ lastEventId, demo: demo(), readOnly: mode.readOnly, flows: flows.active(), failed: flows.failed(), server: { version: VERSION, startedAt, now: Date.now() }, words, nodes }, 200, { 'Cache-Control': 'no-store' })
+  return c.json({ lastEventId, demo: demo(), readOnly: mode.readOnly, flows: flows.active(), failed: flows.failed(), server: { version: VERSION, startedAt, now: Date.now(), problems: health.problems() }, words, nodes }, 200, { 'Cache-Control': 'no-store' })
 })
 // What a check knows about a node beyond its status, for the open card.
 app.get('/api/details/:check', (c) => {
@@ -389,7 +422,15 @@ export function listenIssue(addr: string, a: { enabled: boolean; mode: string },
   if (!a.enabled) return `refusing to listen on ${addr} with auth off: turn auth on, or set SITEGARDEN_INSECURE=1 to accept the risk`
   return a.mode === 'tailscale' ? `refusing to listen on ${addr} in tailscale auth mode: the Tailscale-User-Login header is only trustworthy on loopback behind tailscale serve; use HOST=127.0.0.1, password mode, or SITEGARDEN_INSECURE=1` : null
 }
+// Another version than the last time: that is news, but not on the first start of all.
+function noteVersion(fresh: boolean) {
+  const kv = db.kv('core'), was = kv.get('version')
+  if (was === VERSION) return
+  kv.set('version', VERSION)
+  if (!fresh) bus.emit('app.updated', { version: VERSION, from: typeof was === 'string' ? was : null })
+}
 export function start(port: number, addr = '127.0.0.1') {
+  const fresh = !db.latestRev()
   bootstrap()
   const issue = listenIssue(addr, authConfig(), process.env.SITEGARDEN_INSECURE === '1')
   if (issue) return Promise.reject(new Error(issue))
@@ -397,9 +438,11 @@ export function start(port: number, addr = '127.0.0.1') {
   return new Promise<{ port: number; close(): void }>((resolve) => {
     const server = serve({ fetch: app.fetch, port, hostname: addr }, (i) => {
       log.info(`[server] http://localhost:${i.port}`)
+      noteVersion(fresh)
       void reloaded()
+      health.start()
       const updateTimer = setInterval(() => void updateTick(), 600_000).unref()
-      resolve({ port: i.port, close: () => { clearInterval(updateTimer); watcher.close(); scheduler.stop(); alerts.stop(); push.stop(); server.close() } })
+      resolve({ port: i.port, close: () => { clearInterval(updateTimer); health.stop(); watcher.close(); scheduler.stop(); alerts.stop(); push.stop(); server.close() } })
     })
   })
 }

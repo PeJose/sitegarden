@@ -76,6 +76,9 @@ export function createUpdates({ db, dir, current, enabled, now = Date.now, get =
       const found = enabled ? await latest() : null
       return { enabled, current, latest: found, checkedAt: known()?.fetched_at ?? null, failed, available: !!found && newer(found, current), auto: auto(), agent: agent(), last: last() }
     },
+    // For the watchtower, from what is known already: the version that waits, and the backup the updater made before the last update.
+    waiting: () => { const v = enabled ? known()?.value as string | undefined : undefined; return v && newer(v, current) ? v : null },
+    backup: () => { const l = last(); return l && (l.state === 'done' || l.state === 'rolledback') ? { version: l.version, at: l.at } : null },
     // The button in Settings: asks at most once in 30 s, whoever presses it.
     async check() { if (enabled) await latest(true) },
     async ask(version: unknown): Promise<string | null> {

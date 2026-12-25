@@ -1,0 +1,115 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import type { Db } from './core/db'
+import { log } from './core/log'
+import type { Message } from './push'
+
+// What keeps sitegarden itself from doing its job. Looked at once a minute; nothing here reads a table or asks the network.
+const MINUTE = 60_000, DAY = 24 * 60 * MINUTE, MB = 1024 * 1024, GB = 1024 * MB
+export const EVERY = MINUTE
+const LATE = 2 * MINUTE // checks run every 1 to 5 minutes: later than this, a status is older than it says it can be
+const STOPPED = 10 * MINUTE // two rounds of the default interval missed: the map does not show what is going on any more
+const PRUNE = 3 * DAY // it runs every day
+const SOURCE = 10 * MINUTE // a short break in the connection is nobody's business
+const LOW_MEMORY = 64 * MB // below this the system soon stops a process to get some back; for 5 minutes, as drawing a new map needs much for a short time
+
+// Not enough room for an update (an image and a backup) under 1 GB; under 200 MB the database and the backup of the next one are at risk. Less on a small disk.
+const lowDisk = (total: number) => Math.min(GB, total / 10), fullDisk = (total: number) => Math.min(200 * MB, total / 50)
+
+export interface Problem { id: string; text: string; since: number }
+export interface Sample {
+  lag: number // how late the checks were in the last minute
+  disk: { free: number; total: number } | null
+  memory: { free: number; total: number; used: number }
+  pruned: number | null
+  plugins: string[] // the ones that did not load
+  sources: { name: string; text: string }[]
+  undelivered: boolean // the last notification to some device
+}
+const size = (b: number) => b >= GB ? `${(b / GB).toFixed(1)} GB` : `${Math.round(b / MB)} MB`
+
+// The rules, apart from how the numbers are got. `after`: how long it must last before it is shown.
+export function judge(s: Sample, now: number, startedAt: number): { id: string; text: string; after: number }[] {
+  const out: { id: string; text: string; after: number }[] = [], say = (id: string, text: string, after = 0) => out.push({ id, text, after })
+  if (s.lag >= STOPPED) say('checks', `The checks do not run: one has waited ${Math.round(s.lag / MINUTE)} min for its turn. What the map shows is old.`)
+  else if (s.lag >= LATE) say('late', `The checks are late, by up to ${Math.round(s.lag / MINUTE)} min. The server has more to do than it can.`, MINUTE)
+  if (s.disk && s.disk.free < fullDisk(s.disk.total)) say('disk', `The disk is nearly full: ${size(s.disk.free)} free of ${size(s.disk.total)}. Soon nothing can be stored.`)
+  else if (s.disk && s.disk.free < lowDisk(s.disk.total)) say('space', `Little disk space is left: ${size(s.disk.free)} free of ${size(s.disk.total)}. An update may not have room.`)
+  if (s.memory.free < LOW_MEMORY) say('memory', `Little memory is left: ${size(s.memory.free)} free of ${size(s.memory.total)}.`, 5 * MINUTE)
+  if (now - (s.pruned ?? startedAt) > PRUNE) say('archive', 'Old rows have not been moved to the archive for 3 days. The server log says why.', MINUTE)
+  for (const p of s.plugins) say(`plugin:${p}`, `The plugin ${p} did not load. The server log says why.`)
+  for (const x of s.sources) say(`source:${x.name}`, `${x.name}: ${x.text}`, SOURCE)
+  if (s.undelivered) say('push', 'Some notifications are not delivered.') // every page gets this text, so it says nothing about the devices
+  return out
+}
+// The only ones worth a notification: without them sitegarden stops doing what it is there for. At most once a day each.
+const URGENT: Record<string, string> = { checks: 'The checks have stopped', disk: 'The server’s disk is nearly full' }
+
+interface Deps {
+  db: Db
+  dir: string
+  sample: () => Omit<Sample, 'disk' | 'memory'>
+  push: { any(): boolean; send(m: Message): void }
+  changed: (problems: Problem[]) => void
+  now?: () => number
+  measure?: () => Promise<Pick<Sample, 'disk' | 'memory'>>
+}
+export function createHealth({ db, dir, sample, push, changed, now = Date.now, measure = () => machine(dir) }: Deps) {
+  const kv = db.kv('_health'), startedAt = now(), seen = new Map<string, number>(), told = new Map(Object.entries((kv.get('told') ?? {}) as Record<string, number>))
+  let problems: Problem[] = [], last: Sample | null = null, timer: ReturnType<typeof setInterval> | undefined
+  // Once a day, also over a restart. When the disk takes nothing more, this process still remembers.
+  function tell(p: Problem) {
+    const t = now(), was = told.get(p.id)
+    if (!URGENT[p.id] || !push.any() || (was !== undefined && Math.abs(t - was) < DAY)) return
+    told.set(p.id, t)
+    try { kv.set('told', Object.fromEntries(told)) } catch { /* the disk is full */ }
+    try { push.send({ title: URGENT[p.id], body: p.text, tag: `server:${p.id}`, urgent: true }) } catch (e) { log.error(`[health] could not notify: ${(e as Error).message}`) }
+  }
+  async function look() {
+    const s = (last = { ...sample(), ...await measure() }), t = now(), found = judge(s, t, startedAt)
+    for (const id of seen.keys()) if (!found.some((p) => p.id === id)) seen.delete(id)
+    const before = problems
+    problems = found.flatMap(({ id, text, after }) => {
+      const since = Math.min(seen.get(id) ?? t, t) // the clock may have been set back
+      seen.set(id, since)
+      return t - since >= after ? [{ id, text, since }] : []
+    })
+    if (problems.map((p) => p.id).join() !== before.map((p) => p.id).join()) {
+      for (const p of problems) if (!before.some((x) => x.id === p.id)) log.warn(`[health] ${p.text}`)
+      changed(problems)
+    }
+    problems.forEach(tell)
+  }
+  const guarded = () => look().catch((e) => log.error(`[health] ${(e as Error).message}`))
+  return {
+    look: guarded,
+    problems: () => problems,
+    last: () => last,
+    start() { void guarded(); timer = setInterval(guarded, EVERY); timer.unref() },
+    stop: () => clearInterval(timer),
+  }
+}
+export type Health = ReturnType<typeof createHealth>
+
+// Free disk space where the data is, and memory: of the container when it has a limit, else of the machine.
+export async function machine(dir: string): Promise<Pick<Sample, 'disk' | 'memory'>> {
+  const d = await fs.promises.statfs(dir).catch(() => null), used = process.memoryUsage.rss(), limit = process.constrainedMemory(), limited = limit > 0 && limit < os.totalmem()
+  return { disk: d && d.blocks ? { free: d.bavail * d.bsize, total: d.blocks * d.bsize } : null, memory: { used, total: limited ? limit : os.totalmem(), free: limited ? Math.min(limit - used, os.freemem()) : os.freemem() } }
+}
+
+// Sizes for whoever opens the tower. Counting the map files takes a moment, so it is done at most every 10 minutes and never on a timer.
+export function createSizes(dir: string, art: string, now = Date.now) {
+  let files: Promise<{ n: number; bytes: number }> | null = null, at = 0
+  const of = (f: string) => fs.promises.stat(f).then((s) => s.size, () => 0)
+  async function count() {
+    let n = 0, bytes = 0
+    for await (const f of await fs.promises.opendir(art)) { n++; bytes += await of(path.join(art, f.name)) } // one by one: the checks go on in between
+    return { n, bytes }
+  }
+  return async () => {
+    if (!files || Math.abs(now() - at) > 10 * MINUTE) { at = now(); files = count().catch(() => ({ n: 0, bytes: 0 })) }
+    const name = path.join(dir, 'sitegarden.db')
+    return { db: await of(name) + await of(`${name}-wal`), map: await files }
+  }
+}

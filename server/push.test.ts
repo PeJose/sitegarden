@@ -90,8 +90,11 @@ test('404 and 410 delete the device, 403 keeps it, neither is tried again', asyn
   const log = await quiet(async () => { t.push.send(msg('1')); await t.settle(); await t.settle(60 * 60_000) })
   assert.equal(hits.length, 3)
   assert.equal(t.push.devices('owner').length, 1)
+  assert.deepEqual(t.push.failing(), { devices: 1, why: 'HTTP 403' })
   assert.match(log, /could not notify device \d \(Chrome on Android\) at push\.example: HTTP 403/)
   assert.doesNotMatch(log, /push\.example\//) // never the whole endpoint
+  t.push.send(msg('1')); await t.settle()
+  assert.deepEqual(t.push.failing(), { devices: 0, why: null }, 'the next one arrived')
 })
 
 test('429 and 5xx are tried again with growing waits, then given up', async () => {

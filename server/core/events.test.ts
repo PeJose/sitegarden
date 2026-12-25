@@ -102,3 +102,10 @@ test('tell reaches open pages without an id, is not stored, not replayed, and `o
   assert.ok(!text.includes('early'))
   assert.deepEqual([heard, bus.db.eventsAfter(0).map((e) => e.type)], [['x'], ['x']])
 })
+
+test('old rows are moved away at the start, and when that fails the server goes on and knows how long ago it worked', () => {
+  const { bus } = setup(), at = bus.pruned()!
+  assert.ok(Date.now() - at < 5000)
+  const db = { ...bus.db, prune: () => { throw new Error('disk full') } }
+  assert.equal(createBus(db as never).pruned(), at)
+})
