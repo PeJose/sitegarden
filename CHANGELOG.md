@@ -38,6 +38,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Upgrade notes
 - Once, by hand: an app that is still on 1.10.0 cannot find out about new versions, so it has to load 1.11.0 first. After updating the server, close the installed app completely (swipe it away in the list of recent apps) and open it again on a good connection. If Settings still looks the old way, one long page without categories, close and open it once more. From then on it takes care of itself.
+- Optional, for a small rented server (LXC) where Docker shows the memory of the whole physical machine: take the new `docker-compose.yml` once, so sitegarden knows how much memory is free. If you changed that file yourself, `git diff docker-compose.yml` shows it; add the two new lines under `volumes` by hand then.
+
+  ```sh
+  cd /opt/sitegarden
+  sudo git fetch origin
+  sudo git checkout origin/main -- docker-compose.yml
+  sudo SITEGARDEN_VERSION=1.11.0 docker compose up -d --no-deps sitegarden
+  ```
 - Nothing changes in the database.
 
 ## [1.10.0] - 2026-12-25
