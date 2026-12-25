@@ -48,11 +48,11 @@ There is no GitHub scheduled Action: the server does all scheduling.
 
 ### Map rendering: three layers
 
-HTML handles what it is good at (pins, selection, keyboard); server-rendered tiles handle terrain; one rAF loop handles motion. Pan and zoom are our own code (`src/map/viewport.ts`): one transform on a world layer, written imperatively, no library.
+HTML handles what it is good at (pins, selection, keyboard); server-rendered tiles handle terrain; the browser's own animations handle motion. Pan and zoom are our own code (`src/map/viewport.ts`): one transform on a world layer, written imperatively, no library.
 
 1. **World tiles (bottom):** paper, neighbourhood, plots and buildings, rendered **on the server** by the render pipeline below and served as immutable image tiles. The browser only draws images, never filters.
 2. **Pins and labels (middle):** DOM pins in the viewport layer, labels in a world-sized SVG; transparent background.
-3. **Flow canvas (top):** one rAF loop draws lanterns, pulses and pings from pre-sampled path points. Hundreds of particles cost almost nothing; the loop stops when nothing moves.
+3. **Flow layer (top):** lanterns, pulses and pings are a few small elements, moved along pre-sampled path points by the browser's own animations on its compositor. No loop of ours runs, and nothing is there when nothing moves.
 
 Flow events are `flow.started {id, kind, edgeId, t0}` and `flow.finished {id, t1, result}`. The browser computes position from `now − t0`, so a replay (time scrubber) is the same code fed from stored events. Details in [visual.md](visual.md#rendering-techniques).
 
@@ -218,7 +218,7 @@ Why: the first real-phone test (Android Chrome over Tailscale, 2026-11-25) showe
 
 1. GitHub source: CI status, runs, commits, open PRs (1.5 d). Done in 1.6.0 (`plugins/github`, off until turned on in Settings), still to be checked with a real fine-grained token on the server
 2. Deploy (`workflow_dispatch`, tracked run id), re-run, cancel (1.5 d). Done in 1.7.0 (off until a second token is set and a workflow is chosen in the node details), still to be checked with a real deploy token on the server
-3. Flow canvas: lantern, webhook pulse, check pings, watchtower node (3 d)
+3. Flow layer: lantern, webhook pulse, check pings, watchtower (3 d). Done in 1.8.0 as small elements moved by the browser's own animations instead of a canvas; webhooks are only the demo's until M6; still to be seen with a real deploy and on a real phone
 4. Edge health, heartbeat breathing, focus mode, ⌘K palette, keyboard nav (2 d)
 5. Deploys + Activity lists, audit log, read-only mode, self-monitoring (1.5 d). Audit log with its latest entries in Settings, and read-only mode, done in 1.7.0
 

@@ -113,7 +113,7 @@ export function Boring({ page }: { page: SettingsPage }) {
           <svg width="1000" height={bd.height} viewBox={`0 0 1000 ${bd.height}`} aria-hidden="true">
             {bd.boxes.map(({ g, ox, oy }) => <rect key={g.id} x={ox} y={oy} width={COL - 40} height={ROW - 24} rx="12" fill="#fff" stroke="#E5E7EB" />)}
             <g fill="none" stroke="#9CA3AF" strokeWidth="1.5">{Object.values(bd.lines).map((d) => <path key={d} d={d} />)}</g>
-            {edges.filter((e) => st.flows[e.id] && bd.lines[e.id]).map((e) => <path key={e.id} className="ink" d={bd.lines[e.id]} fill="none" stroke="#2563EB" strokeWidth="2" strokeDasharray="5 5" />)}
+            {edges.filter((e) => bd.lines[e.id] && st.deploys.some((d) => d.edgeId === e.id)).map((e) => <path key={e.id} className="ink" d={bd.lines[e.id]} fill="none" stroke="#2563EB" strokeWidth="2" strokeDasharray="5 5" />)}
           </svg>
           {bd.boxes.map(({ g, ox, oy }) => <div key={g.id} className="b-proj" style={{ left: ox + 20, top: oy + 16 }}>{g.label}</div>)}
           {nodes.map((n) => {

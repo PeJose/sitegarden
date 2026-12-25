@@ -3,6 +3,24 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.8.0] - 2026-12-25
+
+### Added
+- Lanterns: while a deploy runs, a lantern travels the path from the repo to the site, at the same place on every screen, also when you open the map in the middle of it. It arrives in green, stops in red when the deploy failed, and just fades when it was cancelled or nobody can say how it ended.
+- The watchtower: sitegarden itself stands on the map. Tap it to see the version, how long it has been running and when the last check ran. It is not one of your nodes: it is not counted, not in the config, and never moves a plot. It may move itself when you add a project where it stood.
+- When a check has run, a small dot flies from the watchtower to the node and back. At most eight fly together and then they rest for 20 seconds, so a big map stays calm. A check you ask for on a node flies at once.
+- A webhook flashes along its path. Only the demo sends them so far; the receivers come later.
+- Plugin API 1.6: `ctx.flows.pulse`. See `docs/plugins.md`.
+
+### Changed
+- With "reduce motion" set on your device nothing travels: a path with a deploy glows steadily instead. Changing the setting takes effect at once.
+- On the map the path of a deploy glows instead of having marching dashes, and the demo's deploys use the same lantern as real ones. Like real ones, they no longer hide a slow site behind "Deploying".
+- The plain view has the marching dashes for real deploys too, not only for the demo's. It no longer shows the demo's webhooks.
+- Nothing on the map moves while Settings covers it, in a hidden tab, or outside the visible part of the map.
+
+### Upgrade notes
+- Nothing to do: no database change and no part of the map is drawn again. A page that was open during the update has lanterns after its next reload.
+
 ## [1.7.0] - 2026-12-24
 
 ### Added

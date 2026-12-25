@@ -29,7 +29,7 @@ const world = (v: { x: number; y: number; zoom: number }, [x, y]: Pt): Pt => [(x
 const near = (a: Pt, b: Pt, by = 1.5) => { expect(Math.abs(a[0] - b[0])).toBeLessThan(by); expect(Math.abs(a[1] - b[1])).toBeLessThan(by) }
 // A spot of the map with nothing on it and no pin within reach.
 const empty = (page: Page) => page.evaluate(() => {
-  const pins = [...document.querySelectorAll('.pin')].map((p) => p.getBoundingClientRect()).map((b) => [b.x + b.width / 2, b.y + b.height / 2])
+  const pins = [...document.querySelectorAll('.pin, .tower svg')].map((p) => p.getBoundingClientRect()).map((b) => [b.x + b.width / 2, b.y + b.height / 2])
   for (let y = 160; y < innerHeight - 100; y += 20) for (let x = 120; x < innerWidth - 100; x += 20) {
     if (document.elementFromPoint(x, y)?.closest('.pane') && pins.every(([a, b]) => Math.hypot(a - x, b - y) > 70)) return [x, y] as [number, number]
   }
@@ -233,9 +233,10 @@ test('turning the phone keeps the place, the open node and the menu', async ({ p
 })
 
 // What answers a finger 21 px beside the middle of each thing that can be tapped; pseudo-elements that enlarge a target count.
+// Not the watchtower: like the pins it is picked by the pane, which looks for the nearest one within 22 px (lanterns.spec.ts taps beside it).
 const small = (page: Page) => page.evaluate(async () => {
   const bad: string[] = []
-  for (const e of document.querySelectorAll<HTMLElement>('button, a, input:not([type=checkbox]), label.switch')) {
+  for (const e of document.querySelectorAll<HTMLElement>('button:not(.tower), a, input:not([type=checkbox]), label.switch')) {
     if (!e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || e.closest('[inert]')) continue
     e.scrollIntoView({ block: 'center', behavior: 'instant' })
     const b = e.getBoundingClientRect(), x = b.x + b.width / 2, y = b.y + b.height / 2, hits = (dx: number, dy: number) => { const t = document.elementFromPoint(x + dx, y + dy); return !!t && (e.contains(t)) }

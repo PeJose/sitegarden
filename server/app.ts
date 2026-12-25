@@ -63,6 +63,7 @@ const act = async (c: Context, next: Next) => {
 app.use('/api/*', act)
 app.use('/a/*', act)
 const VERSION = (JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../package.json'), 'utf8')) as { version: string }).version
+const startedAt = Date.now()
 app.get('/api/health', (c) => c.json({ ok: true, version: VERSION }, 200, { 'Cache-Control': 'no-store' }))
 
 const demo = () => host.plugins().some((p) => p.id === 'mock' && p.status === 'loaded')
@@ -337,7 +338,7 @@ app.get('/api/status', (c) => {
       checks: own.map((s) => ({ id: s.check_id, status: s.status, detail: s.detail, at: s.at, ms: s.ms })),
     }
   }
-  return c.json({ lastEventId, demo: demo(), readOnly: mode.readOnly, flows: flows.active(), words, nodes }, 200, { 'Cache-Control': 'no-store' })
+  return c.json({ lastEventId, demo: demo(), readOnly: mode.readOnly, flows: flows.active(), server: { version: VERSION, startedAt, now: Date.now() }, words, nodes }, 200, { 'Cache-Control': 'no-store' })
 })
 // What a check knows about a node beyond its status, for the open card.
 app.get('/api/details/:check', (c) => {

@@ -12,6 +12,7 @@ export default definePlugin({
       type: 'mock',
       schema: {},
       run(_cfg, node) {
+        if (node.type === 'cms' && env.random() < 0.4) ctx.flows.pulse({ kind: 'webhook', node: node.id }) // somebody published
         const { baseMs = 0, initialStatus = 'ok' } = (node.mock ?? {}) as { baseMs?: number; initialStatus?: Status }
         const n = runs.get(node.id) ?? 0, down = `downUntil:${node.id}`, now = env.now()
         runs.set(node.id, n + 1)

@@ -8,6 +8,12 @@ export function ago(ts: number, now = Date.now()): string {
   return `${Math.floor(s / 3600)}h ago`
 }
 
+// How long something has gone on: the two largest units.
+export function lasted(ms: number): string {
+  const m = Math.max(0, Math.floor(ms / 60_000)), h = Math.floor(m / 60), d = Math.floor(h / 24)
+  return d ? `${d} d ${h % 24} h` : h ? `${h} h ${m % 60} min` : m ? `${m} min` : 'less than a minute'
+}
+
 export function useNow(ms = 1000) {
   const [now, setNow] = useState(Date.now())
   useEffect(() => {

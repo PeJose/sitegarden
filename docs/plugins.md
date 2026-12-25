@@ -80,6 +80,8 @@ Default map layers (from `@sitegarden/theme-garden`):
 
 `paper (0)` → `terrain (10)` → `plots (20)` → `edges (30)` → `nodes (50)` → `flows (60)` → `status (70)` → `labels (80)`
 
+Built so far: `layer:garden:tiles (10)`, `layer:garden:live (20)`, `layer:garden:labels (30)` and, since 1.8.0, `layer:garden:flows (40)`, which holds everything that travels; `extensions: { layer:garden:flows: { disabled: true } }` turns it off.
+
 ```ts
 export default defineWebPlugin({
   id: 'garden',
@@ -162,6 +164,7 @@ Stable until v2: additive changes bump the minor (`SDK_VERSION`, `WEB_SDK_VERSIO
   - `CheckResult.soon`: run again in so many milliseconds, when that is earlier than `every`.
   - `CheckDef.serial`: besides `true` also the name of a line that several checks share. A line never takes more than one of the scheduler's four places, so a slow service cannot hold up the outage checks.
   - `redirect: 'manual'` in the options of `ctx.http`, for requests that must not be sent anywhere else.
+- **Since 1.6**: `ctx.flows.pulse({ kind: 'webhook', node, to? })`: something that is over at once. The host sends `flow.pulse` to the pages that are open, one for each edge of that type that leaves the node (or only the one to `to`), at most one a second for each edge, and the map shows a short flash along it. Nothing is stored. A plugin that calls it needs `apiVersion: "^1.6"`.
 - **Manifest**: `offer: "<what it does>"` gives a plugin in the app's own `plugins/` a switch in Settings.
 - **Web** (`src/ext/sdk.ts`, `WEB_SDK_VERSION` 1.2.0): `defineWebPlugin({ id, register(ctx) })`, `WebPluginContext` (`id`, `add`, `override`), `useNodes()`, `useStatuses()` (with `CheckState`), `useDetails(check, nodeId)` (since 1.1: `{ data, failed, now }`, read again when the check has news and once a minute; since 1.2 also `reload()`), since 1.2 `useEdges()`, `useMode()` (`{ demo, readOnly }`) and `act(action, { node, run?, choice? })` (starts an action once, never again by itself; `{ ok, lost, say, data? }`), `Extension` (`id`, `slot`, `input`, `order?`, `title?`, `render`), `Render`, `Status`.
 - **Slots**: `map/layers` (`layer:*`) and `sidepanel/tabs` (`tab:*`; `title` labels the hero menu button, `render` gets `{ onClose, onPick(nodeId) }`), and since 1.1 `node/details` (`details:*`; `render` gets `{ nodeId }`, the host's CSS has `feed` classes for lists).

@@ -44,7 +44,7 @@ Researched 2026-11-20. Items marked **(from memory)** were not re-fetched.
 
 1. **World canvas** under the pin layer (this research predates the own viewport: it subscribed to React Flow's transform; now `viewport.subscribe`): paper, neighbourhood, plots. Subscribe to the viewport (`useStore(s => s.transform)` or `onMove`) outside React render, write it to a ref, redraw in rAF with `ctx.setTransform(zoom*dpr, 0, 0, zoom*dpr, x*dpr, y*dpr)`. Don't use React Flow's `<Background>` or `<ViewportPortal>` for this.
 2. **Pin layer** (React Flow at the time of this research, now the own viewport) with a transparent background: buildings, pins, labels, selection, drag. Custom nodes `memo`'d; never read the whole `nodes` array in a node. `onlyRenderVisibleElements` only past a few hundred nodes.
-3. **Flow canvas** on top: particles drawn from path points sampled once per edge (`getPointAtLength`). SVG `<animateMotion>` is fine under ~50 particles; the canvas handles hundreds.
+3. **Flow canvas** on top (built as elements instead, see Motion): particles drawn from path points sampled once per edge (`getPointAtLength`). SVG `<animateMotion>` is fine under ~50 particles; the canvas handles hundreds.
 
 Upgrade path: if a full-screen shader is ever wanted (weather, live paint), replace layer 1 with a PixiJS or raw WebGL canvas. The layer boundary stays the same.
 
@@ -70,10 +70,12 @@ Reference: [Tyler Hobbs, "A generative approach to simulating watercolor paints"
 
 ### Motion
 
-- One rAF loop owns all motion (particles, twinkle, campfire, windows). Clamp `dt` to ~50 ms. Stop the loop when no flows are active and it's daytime.
+- **Built in 1.8.0** (`src/map/stage.ts`): no loop of our own. Each lantern, dot and glow is a small element in world coordinates with a Web Animation of `transform` and `opacity`, which the compositor runs: 0 paints and 0 lines of our code per frame, and a pan only moves the layer they are in. A flow canvas would redraw a screen-sized layer each frame. Above some 50 moving things at once a canvas becomes the better choice.
+- A lantern takes 4.5 to 8 s for its path, in 30 steps a second, and rests a moment at the end. Its place follows from the start of the deploy, so all screens agree. Dots fly in waves of at most 8 with 20 s of rest between them.
+- Nothing is there while nothing moves, off the screen, in a hidden tab or with Settings over the map (`src/motion.ts` is the one place that decides).
 - Stars twinkle on a separate small canvas at ~10 fps; baked tiles stay static.
 - CSS animations for DOM bits (pin pulse, status ring); the Web Animations API for one-off UI motion.
-- Pause on `visibilitychange`. Cap ambient effects at 30 fps, 60 fps only during a visible flow, overlay dpr capped at 2.
+- Pause on `visibilitychange`. Cap ambient effects at 30 fps, 60 fps only during a visible flow, overlay dpr capped at 2 (if it is ever a canvas).
 - `prefers-reduced-motion` (listen for changes): no travelling particles; a flow shows as a steady glow on the path plus a list entry. Single non-looping fades are fine.
 - Vizceral's lesson: particle count and speed follow rate, colour follows status. Vizceral itself is no longer maintained; copy the idea, not the library.
 

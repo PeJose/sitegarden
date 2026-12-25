@@ -12,12 +12,12 @@ const baseDir = path.join(import.meta.dirname, '../..')
 const db = openDb(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sg-mock-')), 'sg.db'))
 // A fresh registration per test (its own run counts), driven by a fixed clock and a scripted random. The module is imported directly: the host's dynamic import may be another instance, with its own `env`.
 function setup(rolls: number[] = []) {
-  const t = { now: 1_000_000 }
+  const t = { now: 1_000_000 }, pulses: object[] = []
   let def!: CheckTypeDef
-  void plugin.register({ registerCheckType: (d: CheckTypeDef) => (def = d), store: { kv: db.kv('mock-test-' + Math.random()) } } as never)
+  void plugin.register({ registerCheckType: (d: CheckTypeDef) => (def = d), store: { kv: db.kv('mock-test-' + Math.random()) }, flows: { pulse: (p: object) => pulses.push(p) } } as never)
   env.now = () => t.now
   env.random = () => rolls.shift() ?? 0.5
-  return { t, run: (mock: object, id = 'n') => def.run({}, { id, type: 'site', mock }, undefined as never) as { status: string; ms?: number } }
+  return { t, pulses, run: (mock: object, id = 'n', type = 'site') => def.run({}, { id, type, mock }, undefined as never) as { status: string; ms?: number } }
 }
 
 test('the first run returns initialStatus, so the sample opens with its designed scene', async () => {
@@ -55,6 +55,12 @@ test('an ordinary run is ok with ms in range', async () => {
   const r = run(m)
   assert.equal(r.status, 'ok')
   assert.equal(r.ms, 110) // 100 * (0.7 + 0.5 * 0.8)
+})
+
+test('a check of a cms sometimes finds that somebody published: a flash along its webhooks', async () => {
+  const { run, pulses } = setup([0.39, 0.4])
+  run({ baseMs: 0 }, 'cms', 'cms'); run({ baseMs: 0 }, 'cms', 'cms'); run({ baseMs: 0 }, 'n')
+  assert.deepEqual(pulses, [{ kind: 'webhook', node: 'cms' }])
 })
 
 test('SITEGARDEN_DEMO loads mock once, whatever the list spells', async () => {

@@ -14,7 +14,7 @@ Estimates come from the research agents and are rough. Sources for ideas are in 
 | Seeded layout | Plots placed on a spiral, stable positions, drag saves a position | 2.5 | M4 | visual.md |
 | Focus mode | Click a node, everything unrelated fades | 0.5 | M3 | |
 | Command palette (⌘K) | Jump to a node, open a link, run an action | 1.5 | M3 | |
-| Watchtower node | sitegarden itself on the map; check pings start there | 0.5 | M3 | |
+| Watchtower node | sitegarden itself on the map; check pings start there | 0.5 | M3 (done in 1.8.0) | |
 | Old-map minimap | Downscaled world bitmap, sepia, viewport rectangle, click to pan | 2 | later | |
 | Per-project views | Zoom into one plot as its own page | 1.5 | later | Homelable multi-canvas |
 | Zoom-dependent detail (LOD) | Labels and annexes appear as you zoom in | 3.5 | later | |
@@ -23,9 +23,9 @@ Estimates come from the research agents and are rough. Sources for ideas are in 
 
 | Feature | What | Days | When | Inspired by |
 |---|---|---|---|---|
-| ★ Deploy lantern | A lantern travels the road while the GitHub run is `in_progress`; glows green or red at the end | 2 | M3 | Kiali, Vizceral |
-| Webhook pulse | Short flash along the edge when a hook fires | 0.5 | M3 | Kiali |
-| Check pings | Tiny dot from the watchtower to the node and back on each check | 0.5 | M3 | |
+| ★ Deploy lantern | A lantern travels the road while the GitHub run is `in_progress`; glows green or red at the end | 2 | M3 (done in 1.8.0) | Kiali, Vizceral |
+| Webhook pulse | Short flash along the edge when a hook fires | 0.5 | M3 (done in 1.8.0, demo only until M6) | Kiali |
+| Check pings | Tiny dot from the watchtower to the node and back on each check | 0.5 | M3 (done in 1.8.0) | |
 | Edge health | Path turns dashed red when a webhook or deploy failed | 1 | M3 | Kiali edge colours |
 | Heartbeat | Healthy nodes breathe slowly; down nodes go still and dark | 0.5 | M3 | |
 | Red bloom | Watercolour bloom around anything down; windows go dark | 1 | M4 | |
