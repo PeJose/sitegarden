@@ -6,10 +6,10 @@ import { commands, type Go } from './commands'
 const eg = () => [groups[groups.length - 1]?.id ?? 'estate', groups[0]?.id ?? 'estate']
 const hint = () => `Nothing found. Try “redeploy ${eg()[0]}”, “open ${eg()[1]} secrets” or “check everything”.`
 const ICON: Record<Item['kind'], string> = {
-  node: 'M12 21s7-6.3 7-11.5A7 7 0 0 0 5 9.500C5 14.700 12 21 12 21zM12 7.200v4.600M9.700 9.500h4.600',
+  node: 'M12 21s7-6.3 7-11.5A7 7 0 0 0 5 9.5C5 14.7 12 21 12 21zM12 7.2v4.6M9.7 9.5h4.6',
   estate: 'M4 9c2-5 9-6 13-4s4 9 1 12-11 3-13-1-2-4-1-7z',
   do: 'M13 3L5 14h6l-1 7 8-11h-6z',
-  link: 'M9 6H5v13h13v-4M13 4h7v7M20 4L10.500 13.500',
+  link: 'M9 6H5v13h13v-4M13 4h7v7M20 4L10.5 13.5',
 }
 let back: HTMLElement | null = null // had the focus before a shortcut took it
 export function openPalette() {
