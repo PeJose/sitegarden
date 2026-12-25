@@ -1,3 +1,4 @@
+import { SIGHT } from '../gen/tower'
 import type { Box, World } from '../gen/types'
 import { isPhone } from './layout'
 
@@ -38,9 +39,10 @@ export function levelFor(zoom: number, dpr: number): number {
   return Math.max(1, fit < 0 ? SCALE.length - 1 : fit)
 }
 
-// Frame all estates: on desktop in the area right of the hero text, on phones centred.
-export function initialViewport(w: number, h: number, world: Pick<World, 'estates' | 'bounds'>, collapsed = false, phone = isPhone(w)): { x: number; y: number; zoom: number } {
-  const bb = world.estates.reduce<Box>((a, e) => [Math.min(a[0], e.bb[0]), Math.min(a[1], e.bb[1]), Math.max(a[2], e.bb[2]), Math.max(a[3], e.bb[3])], [Infinity, Infinity, -Infinity, -Infinity])
+// Frame all estates and the watchtower: on desktop in the area right of the hero text, on phones centred.
+export function initialViewport(w: number, h: number, world: Pick<World, 'estates' | 'bounds'> & { tower?: World['tower'] }, collapsed = false, phone = isPhone(w)): { x: number; y: number; zoom: number } {
+  const t = world.tower, seat: Box = t ? [t.x + SIGHT[0], t.y + SIGHT[1], t.x + SIGHT[2], t.y + SIGHT[3]] : [Infinity, Infinity, -Infinity, -Infinity]
+  const bb = world.estates.reduce<Box>((a, e) => [Math.min(a[0], e.bb[0]), Math.min(a[1], e.bb[1]), Math.max(a[2], e.bb[2]), Math.max(a[3], e.bb[3])], seat)
   const left = heroInset(w, collapsed, phone)
   const min = minZoom(w, h, world.bounds)
   const desktop = !phone

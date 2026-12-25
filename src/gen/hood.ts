@@ -1,6 +1,7 @@
 import { bboxOf, distPoly, f1, inside, rot, smooth } from './geom'
 import { noise2, pick, range, rngFor, type Rng } from './rng'
-import type { Box, Cell, Estate, Gate, Hood, Pt } from './types'
+import { inClearing, lanes } from './tower'
+import type { Box, Cell, Estate, Gate, Hood, Pt, Seat } from './types'
 
 const C = 480 // district size, in the rotated street frame
 const WASH = ['#B7C291', '#D8C99E', '#C3C79D', '#CBC79F']
@@ -12,7 +13,7 @@ const lineAt = (seed: string, axis: 'h' | 'v', k: number): number | null => {
 
 // Neighbourhood: a seeded density field decides town / field / wood / empty per district. Streets sit on a global
 // rotated lattice, so districts join seamlessly and every cell is a pure function of (seed, cell index).
-export function genHood(seed: string, estates: Estate[], area: Box, angle: number): Hood {
+export function genHood(seed: string, estates: Estate[], area: Box, angle: number, centre?: Seat): Hood {
   const pivot: Pt = [0, 0] // fixed, so the street lattice never moves when the world grows
   const toW = (p: Pt) => rot(p, angle, pivot)
   const toL = (p: Pt) => rot(p, -angle, pivot)
@@ -20,7 +21,7 @@ export function genHood(seed: string, estates: Estate[], area: Box, angle: numbe
   const lb = bboxOf(corners)
   if (!area.every(Number.isFinite)) throw new Error('genHood: non-finite map area') // a loop over it would never end
   const i0 = Math.floor(lb[0] / C), i1 = Math.ceil(lb[2] / C), j0 = Math.floor(lb[1] / C), j1 = Math.ceil(lb[3] / C)
-  const clear = (p: Pt, m: number) => estates.every((e) => Math.hypot(p[0] - e.cx, p[1] - e.cy) > e.r + 80 || (!inside(e.poly, p[0], p[1]) && distPoly(e.poly, p[0], p[1]) > m))
+  const clear = (p: Pt, m: number) => !inClearing(centre, p, m - 18) && estates.every((e) => Math.hypot(p[0] - e.cx, p[1] - e.cy) > e.r + 80 || (!inside(e.poly, p[0], p[1]) && distPoly(e.poly, p[0], p[1]) > m))
   const cells: Cell[] = []
   const cuts: Pt[] = [] // where a street stops at a plot
   for (let i = i0; i < i1; i++) for (let j = j0; j < j1; j++) {
@@ -34,7 +35,9 @@ export function genHood(seed: string, estates: Estate[], area: Box, angle: numbe
     const cell = genCell(seed, kind, r, x0, y0, toW, clear, cuts)
     if (cell) cells.push(cell)
   }
-  return { angle, pivot, cells, gates: estates.flatMap((e) => gatesFor(seed, e, cuts)) }
+  if (!centre) return { angle, pivot, cells, gates: estates.flatMap((e) => gatesFor(seed, e, cuts)) }
+  const ends = cuts.filter((p) => inClearing(centre, p, 12)), rest = cuts.filter((p) => !ends.includes(p))
+  return { angle, pivot, cells, gates: estates.flatMap((e) => gatesFor(seed, e, rest)), lanes: lanes(centre, ends) }
 }
 
 // One or two entrances per plot: the nearest street end that stopped at the plot gets a gate on the plot edge, and a

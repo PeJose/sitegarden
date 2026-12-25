@@ -53,7 +53,7 @@ function hoodCrisp(w: World, v: Box, gates: Gate[]): string {
   const houses = cells.flatMap((c) => c.houses).map((h) => `<use href="#${h.k}" x="${h.x}" y="${h.y}" width="${h.k === 'hr' ? 26 : 30}" height="${h.k === 'hr' ? 16 : 18}"/>`).join('')
   const grid = (streets && `<g stroke-linecap="round" stroke-linejoin="round" fill="none">${street(streets)}</g>`) + houses + (stripes ? `<path d="${wobble(stripes)}" stroke="#B9C090" stroke-width="1.2" opacity="0.8" fill="none"/>` : '')
   // the road from the street grid to a gate stays grey until it passes the plot edge
-  return (grid ? `<g transform="rotate(${deg} ${px} ${py})">${grid}</g>` : '') + fg('fill="none" stroke-linecap="round" stroke-linejoin="round"', gates.map((g) => street(g.outer)).join(''))
+  return (grid ? `<g transform="rotate(${deg} ${px} ${py})">${grid}</g>` : '') + fg('fill="none" stroke-linecap="round" stroke-linejoin="round"', gates.map((g) => street(g.outer)).join('') + (w.hood.lanes ?? []).map(street).join(''))
 }
 
 // The coloured plots, in two parts: `soft` is the land (its watercolour edge is the costly filter, rendered at low resolution),

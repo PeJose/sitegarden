@@ -135,7 +135,7 @@ export async function removeLastEstate(): Promise<string | null> {
 }
 
 export const estateOf = (id: string): Estate | undefined => world?.estates.find((e) => e.id === id)
-export const towerPin = (w: WorldData): Pt => { const [x, y] = towerAt(w); return [x, y - 20] } // the middle of the building
+export const towerPin = (w: WorldData): Pt => { const [x, y] = towerAt(w); return [x, y - 45] } // the middle of the building
 export const pinAt = (nodeId: string): Pt => {
   if (nodeId === TOWER) return towerPin(world!)
   for (const e of world!.estates) if (e.pins[nodeId]) return e.pins[nodeId]
