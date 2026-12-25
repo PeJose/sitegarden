@@ -291,3 +291,27 @@ test('the server says its version and start; one that does not leaves nothing ol
   load(snap())
   assert.equal(st().server, null)
 })
+
+test('failed paths: from the snapshot, from events, until one gets through; played ones stay over a new snapshot and only in the demo', () => {
+  const E = 'fernhill-repo>fernhill-site', failed = () => st().failed
+  load(snap())
+  assert.deepEqual(failed(), {})
+  load(snap({ failed: [{ edgeId: E, at: 500 }] }))
+  assert.deepEqual(failed(), { [E]: 500 })
+  live.apply('flow.health', { node: 'fernhill-repo', edgeId: E, failed: null }, 10) // already in the snapshot
+  assert.deepEqual(failed(), { [E]: 500 })
+  live.apply('flow.health', { node: 'fernhill-repo', edgeId: E, failed: null }, 11)
+  assert.deepEqual(failed(), {})
+  live.apply('flow.health', { node: 'fernhill-repo', edgeId: E, failed: 700 }, 12)
+  load(null, 'offline')
+  assert.deepEqual(failed(), { [E]: 700 }) // last known
+  load(snap({ demo: true, lastEventId: 20 }))
+  const play = (r: 'ok' | 'failed' | 'cancelled') => { live.begin({ id: 'p', node: 'fernhill-repo', to: 'fernhill-site', edgeId: E, t0: 1, played: true }); live.end('p', r) }
+  play('failed'); play('cancelled')
+  load(snap({ demo: true, lastEventId: 21 }))
+  assert.deepEqual(Object.keys(failed()), [E])
+  load(snap({ lastEventId: 22 }))
+  assert.deepEqual(failed(), {})
+  load(snap({ demo: true, lastEventId: 23 })); play('ok')
+  assert.deepEqual(failed(), {})
+})

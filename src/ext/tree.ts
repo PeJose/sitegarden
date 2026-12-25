@@ -3,10 +3,10 @@ import { createPortal } from 'react-dom'
 
 // Every visual piece is an extension with an ID `kind:plugin:name`; a slot (`map`) takes the ones whose `input` (`layers`) it asks for.
 export type Render = (props: any, config: unknown) => ReactNode
-export interface Extension { id: string; slot: string; input: string; order?: number; title?: string; render: Render }
+export interface Extension { id: string; slot: string; input: string; order?: number; title?: string; takes?: Record<string, string>; render: Render } // takes: see useWish in sdk.ts
 export interface ExtensionConfig { disabled?: boolean; config?: unknown }
 export interface Replacement { id: string; replaced: string; by: string } // the plugin that lost and the one that won
-export interface Resolved { id: string; title?: string; render: (props: unknown) => ReactNode }
+export interface Resolved { id: string; title?: string; takes?: Record<string, string>; render: (props: unknown) => ReactNode }
 
 export const pluginOf = (id: string) => id.split(':')[1] ?? ''
 
@@ -45,7 +45,7 @@ export function createRegistry() {
         .map((x) => x.ext)
         .filter((e) => e.slot === slot && e.input === input && !config[e.id]?.disabled)
         .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
-        .map((e) => { const r = (wraps.get(e.id) ?? []).reduce((f, w) => w(f), e.render); return { id: e.id, title: e.title, render: (props: unknown) => createElement(ErrorBoundary, { key: e.id, id: e.id, float: slot === 'map' }, createElement(Call, { f: () => r(props, config[e.id]?.config) })) } })
+        .map((e) => { const r = (wraps.get(e.id) ?? []).reduce((f, w) => w(f), e.render); return { id: e.id, title: e.title, takes: e.takes, render: (props: unknown) => createElement(ErrorBoundary, { key: e.id, id: e.id, float: slot === 'map' }, createElement(Call, { f: () => r(props, config[e.id]?.config) })) } })
     },
   }
 }

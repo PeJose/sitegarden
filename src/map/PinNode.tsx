@@ -1,11 +1,12 @@
 import { memo } from 'react'
-import { nodeById } from '../mock/data'
+import { groups, nodeById } from '../mock/data'
 import { useEngine } from '../live/store'
 import type { NodeType, Status } from '../mock/types'
 import { WORD } from '../gen/labels'
 import type { Estate } from '../gen/types'
-import { Dot, COLOR, colorOf, shapeOf } from '../ui/Dots'
+import { Dot, colorOf, shapeOf } from '../ui/Dots'
 import { wordOf } from '../summary'
+import { failedAt } from '../ui/failed'
 import { roughPin } from './roughPin'
 
 // Icon paths from the design's pins, relative to the pin centre.
@@ -16,6 +17,8 @@ const ICON: Record<NodeType, { d: string; dot?: boolean }> = {
   job: { d: 'M0 -8v8l5 3M-8 0a8 8 0 1 0 16 0a8 8 0 1 0 -16 0' },
   db: { d: 'M-7 -5c0-3 14-3 14 0v10c0 3-14 3-14 0zM-7 -5c0 3 14 3 14 0M-7 0c0 3 14 3 14 0' },
 }
+
+const KIND: Record<NodeType, string> = { cms: 'studio', repo: 'repository', site: 'site', job: 'job', db: 'database' }
 
 function chipText(status: Status, host: string, word?: string): { text: string; color: string } | null {
   if (status === 'down') return null // the design shows no chip on the red diamond
@@ -29,17 +32,17 @@ function PinNodeInner({ id, data: slot }: { id: string; data: { chip: Estate['ch
   const def = nodeById(id)
   const status = useEngine((s) => s.nodes[id]?.status), live = useEngine((s) => s.link === 'live')
   const word = useEngine((s) => s.nodes[id] && wordOf(s.words, s.nodes[id]))
+  const red = useEngine((s) => failedAt(id, s.failed, 0).length > 0)
   if (!def || !status) return null
   const c = colorOf(status)
   const shape = shapeOf(status)
   const icon = ICON[def.type]
   const chip = chipText(status, def.host, word)
-  const stroke = shape === 'diamond' ? '#fff' : c
+  const stroke = c
   const iconD = shape === 'diamond' && def.type === 'site' ? 'M-7 1l7-6 7 6v6h-14z' : icon.d
   return (
+    <>
     <div className="pin" role="img" aria-label={`${def.name}: ${live || status === 'unknown' ? '' : 'last seen '}${status}`}>
-      {/* ring drawn once at its final size; only the wrapper's transform and opacity animate (compositor-only). The outer div carries the pin scale so the animation keyframes stay static */}
-      {shape === 'diamond' && <div className="pulse-wrap" aria-hidden="true"><div className="pulse"><svg width="78" height="78" viewBox="-39 -39 78 78"><circle r="38" fill="none" stroke={COLOR.down} strokeWidth="2" /></svg></div></div>}
       <svg width="34" height="34" viewBox="-17 -17 34 34" overflow="visible" aria-hidden="true">
         {roughPin(id, status, shape, c, iconD).map((p, i) => <path key={i} d={p.d} fill={p.fill ?? 'none'} stroke={p.stroke} strokeWidth={p.strokeWidth} strokeLinecap="round" strokeLinejoin="round" />)}
         {icon.dot && shape !== 'diamond' && <circle cx="5" cy="4" r="1.9" fill={stroke} />}
@@ -53,6 +56,9 @@ function PinNodeInner({ id, data: slot }: { id: string; data: { chip: Estate['ch
         </div>
       )}
     </div>
+    {/* the rest of what a sighted person sees around the pin; the name of the button is both together */}
+    <span className="sr">, {KIND[def.type]} in {groups.find((g) => g.id === def.group)?.label ?? def.group}{word && `, ${word}`}{red && ', the last deploy on its path failed'}</span>
+    </>
   )
 }
 export const PinNode = memo(PinNodeInner)

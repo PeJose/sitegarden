@@ -402,7 +402,7 @@ test('the keyboard focus stays with what is on top: details, menu, Settings', as
   await page.getByRole('button', { name: 'Show the menu' }).tap()
   await expect(page.getByRole('button', { name: 'Hide the menu' })).toBeFocused()
   expect(await tabs('Shift+Tab')).toEqual(['menu'])
-  await menu(page).getByRole('textbox', { name: 'Command' }).fill('nonsense')
+  await menu(page).getByRole('combobox', { name: 'Command' }).fill('nonsense')
   await page.keyboard.press('Enter')
   await expect(page.getByRole('status').filter({ hasText: 'Try' })).toBeVisible() // not inside what is inert
   await page.keyboard.press('Escape')
@@ -440,7 +440,7 @@ test('the close button of Settings covers no text wherever the page is scrolled'
 test('the on-screen keyboard does not change the layout under a text, and leaving the text decides again', async ({ browser, baseURL }) => {
   const page = await browser.newPage({ baseURL, viewport: { width: 1024, height: 700 }, hasTouch: true, isMobile: true })
   await page.goto('/?still=1')
-  const input = page.getByRole('textbox', { name: 'Command' })
+  const input = page.getByRole('combobox', { name: 'Command' })
   await input.tap()
   await page.keyboard.type('open fern')
   await page.setViewportSize({ width: 1024, height: 420 }) // what a keyboard does that resizes the page
@@ -470,7 +470,7 @@ test('turning the phone while typing changes the layout at once and keeps the te
   const page = await browser.newPage({ baseURL, viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true })
   await page.goto('/?still=1')
   await page.getByRole('button', { name: 'Show the menu' }).tap()
-  const input = page.getByRole('textbox', { name: 'Command' })
+  const input = page.getByRole('combobox', { name: 'Command' })
   await input.tap()
   await page.keyboard.type('open fern')
   await expect(page.locator('html')).toHaveClass(/sideways/)

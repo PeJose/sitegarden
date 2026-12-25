@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { act, useDetails, useEdges, useMode, useStatuses } from '@sitegarden/web-sdk'
+import { act, useDetails, useEdges, useMode, useStatuses, useWish } from '@sitegarden/web-sdk'
 import { Row, ago, dots, link, took } from './web-parts'
 import type { Choice, DeployDetails, DeployRun, Details } from './types'
 
@@ -55,6 +55,7 @@ export function DeployPanel({ d, now, nodeId, off, reload, changed }: { d: Deplo
     setBusy(false)
   }
   const ask = (what: Question['what'], r?: DeployRun) => { setSaid(null); setAsking({ what, run: r, repo: d.repo, workflow: d.workflow, ref: d.ref }) }
+  useWish(nodeId, 'deploy', () => { if (!why && !going && !question) ask('deploy') })
   const plan = asking && <>workflow <b>{asking.workflow}</b> on branch <b>{asking.ref}</b> of <b>{asking.repo}</b></>, of = asking?.run
   return (
     <section className="feed" aria-label="Deploy">

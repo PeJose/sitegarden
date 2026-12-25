@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { Scheme } from '../prefs'
 import { calm } from '../motion'
-import { clampViewport, heroInset, initialViewport, PULL, minZoom, panExtent, recentre, reveal, type Viewport } from '../lib/view'
+import { clampViewport, freeArea, heroInset, initialViewport, PULL, minZoom, panExtent, recentre, reveal, type Viewport } from '../lib/view'
 import { towerPin, type WorldData } from '../world'
 import type { Box } from '../gen/types'
 import { WorldLayer } from './WorldLayer'
@@ -9,6 +9,8 @@ import { endFlight, preloadTiles, startFlight } from './tiles'
 import { PinNode } from './PinNode'
 import { countRender } from './renders'
 import { nearestPin } from './taps'
+import { closest, next, type Dir } from './walk'
+import { Focus } from './Focus'
 import { TOWER, towerAt } from './tower'
 import { Tower } from './Tower'
 import { bindPane, frames, place, toWorld, useSettledZoom, viewport, type Limits } from './viewport'
@@ -43,6 +45,29 @@ export function showPin(pin: [number, number], free: Box, zoom?: number) {
   const to = clampViewport(v, extent(v.zoom), mapSize.w, mapSize.h)
   if (Math.hypot(to.x - now.x, to.y - now.y) > 1 || to.zoom !== now.zoom) fly(to, zoom ? FLY_MS : 320)
 }
+const places = () => scene.world ? [...scene.world.estates.flatMap((e) => Object.entries(e.pins)), [TOWER, towerPin(scene.world)] as [string, [number, number]]] : []
+const pinEl = (id: string) => document.querySelector<HTMLElement>(`[data-pin="${CSS.escape(id)}"]`)
+export const focusPin = (id: string) => pinEl(id)?.focus({ preventScroll: true })
+// An arrow key: from the pin with the focus to the next one that way, or into the map, to the node whose card is open or the one nearest to the middle.
+export function walk(dir: Dir, open?: string) {
+  const at = document.activeElement?.closest<HTMLElement>('[data-pin]')?.dataset.pin, left = heroInset(mapSize.w, mapSize.collapsed, mapSize.phone)
+  const to = at ? next(at, dir, places()) : open ?? closest(toWorld(viewport.current(), [left + (mapSize.w - left) / 2, mapSize.h / 2]), places())
+  if (to) focusPin(to)
+}
+// All pins together are one stop of the Tab key: the last one that had the focus. The map brings a pin into view when the keyboard gets to it.
+let stop: string | null = null
+function onPinFocus(e: FocusEvent) {
+  const el = (e.target as Element).closest<HTMLElement>('[data-pin]'), id = el?.dataset.pin
+  if (!el || !id) return
+  if (stop !== null && stop !== id) pinEl(stop)?.setAttribute('tabindex', '-1')
+  stop = id
+  el.setAttribute('tabindex', '0')
+  const pin = places().find(([p]) => p === id)?.[1]
+  if (!pin || !el.matches(':focus-visible')) return
+  const top = document.querySelector('.strip-wrap')?.getBoundingClientRect().bottom ?? 0
+  scene.moved = true
+  showPin(pin, mapSize.phone ? freeArea(mapSize, { w: mapSize.w, h: 64 }, top) : freeArea({ w: mapSize.w, h: mapSize.h - 60 }, { w: heroInset(mapSize.w, mapSize.collapsed, false), h: 0 }, top))
+}
 // The zoom buttons and taps: one step around a point, the middle of the map for the buttons (what d3-zoom's scaleBy did).
 export function zoomBy(factor: number, at: [number, number] = [mapSize.w / 2, mapSize.h / 2]) {
   const v = viewport.current()
@@ -50,13 +75,17 @@ export function zoomBy(factor: number, at: [number, number] = [mapSize.w / 2, ma
   viewport.animateTo(place(v.zoom * factor, at, toWorld(v, at), limits()), calm() ? 0 : 200)
 }
 
-export function MapView({ world, scheme, size, collapsed, phone, onSelect }: { world: WorldData; scheme: Scheme; size: { w: number; h: number }; collapsed: boolean; phone: boolean; onSelect: (id: string | null) => void }) {
+export function MapView({ world, scheme, size, collapsed, phone, focus, onSelect }: { world: WorldData; scheme: Scheme; size: { w: number; h: number }; collapsed: boolean; phone: boolean; focus: string | null; onSelect: (id: string | null, keys?: boolean) => void }) {
   countRender()
-  const pins = useMemo(() => world.estates.flatMap((e) => Object.entries(e.pins).map(([id, p]) => (
-    <div key={id} className="pinbox" data-pin={id} tabIndex={0} style={{ transform: `translate(${p[0] - 17}px, ${p[1] - 17}px)` }}>
+  const pins = useMemo(() => {
+    const all = world.estates.flatMap((e) => Object.keys(e.pins))
+    if (stop === null || (stop !== TOWER && !all.includes(stop))) stop = all[0] ?? TOWER
+    return world.estates.flatMap((e) => Object.entries(e.pins).map(([id, p]) => (
+    <div key={id} className="pinbox" data-pin={id} role="button" tabIndex={id === stop ? 0 : -1} style={{ transform: `translate(${p[0] - 17}px, ${p[1] - 17}px)` }}>
       <PinNode id={id} data={{ chip: e.chips[id], pin: p }} />
     </div>
-  ))), [world])
+  )))
+  }, [world])
   const tower = useMemo(() => towerAt(world), [world])
   // Until the user moves the map, keep it framed when the window resizes or estates are planted.
   mapSize.w = size.w; mapSize.h = size.h; mapSize.phone = phone
@@ -78,9 +107,17 @@ export function MapView({ world, scheme, size, collapsed, phone, onSelect }: { w
     const off = frames.onFrame(apply) // the canvas draws in the same frame
     const unbind = bindPane(pane.current!, viewport, limits, {
       start: () => { scene.moved = true; endFlight() }, end: endFlight, click: (pin) => select.current(pin), zoom: zoomBy,
-      hit: (p) => nearestPin([...scene.world!.estates.flatMap((e) => Object.entries(e.pins)), [TOWER, towerPin(scene.world!)]], viewport.current(), p),
+      hit: (p) => nearestPin(places(), viewport.current(), p),
     }) // the user took over mid-flight: show tiles for where it is now
-    return () => { off(); unbind() }
+    const el = pane.current!
+    const onKey = (e: KeyboardEvent) => {
+      const id = (e.target as Element).closest<HTMLElement>('.pinbox')?.dataset.pin
+      if (!id || e.repeat || e.ctrlKey || e.metaKey || e.altKey || (e.key !== 'Enter' && e.key !== ' ')) return
+      e.preventDefault()
+      select.current(id, true)
+    }
+    el.addEventListener('focusin', onPinFocus); el.addEventListener('keydown', onKey)
+    return () => { off(); unbind(); el.removeEventListener('focusin', onPinFocus); el.removeEventListener('keydown', onKey) }
   }, [])
   useEffect(() => {
     const old = framed.current
@@ -110,9 +147,10 @@ export function MapView({ world, scheme, size, collapsed, phone, onSelect }: { w
     <div style={{ display: 'contents', ...lod }}>
       <WorldLayer world={world} scheme={scheme} size={size} />
       <div className="pane" ref={pane}>
-        <div className="viewport" ref={vp}>
-          <Tower at={tower} onSelect={() => select.current(TOWER)} />
+        <div className="viewport" ref={vp} role="group" aria-label="Map. Arrow keys go from node to node, Enter shows the details.">
+          <Tower at={tower} stop={stop === TOWER} onSelect={() => select.current(TOWER, true)} />
           {pins}
+          <Focus world={world} node={focus} />
         </div>
       </div>
     </div>

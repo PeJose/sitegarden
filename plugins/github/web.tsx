@@ -54,7 +54,7 @@ function GitHub({ nodeId }: { nodeId: string }) {
 export default defineWebPlugin({
   id: 'github',
   register: (ctx) => {
-    ctx.add({ id: 'details:github:deploy', slot: 'node', input: 'details', order: -1, render: ({ nodeId }) => <DeployFor key={`deploy-${nodeId}`} nodeId={nodeId} /> })
+    ctx.add({ id: 'details:github:deploy', slot: 'node', input: 'details', order: -1, takes: { deploy: 'github' }, render: ({ nodeId }) => <DeployFor key={`deploy-${nodeId}`} nodeId={nodeId} /> })
     ctx.add({ id: 'details:github:repo', slot: 'node', input: 'details', render: ({ nodeId }) => <Watched key={nodeId} nodeId={nodeId} /> })
   },
 })

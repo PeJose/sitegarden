@@ -12,6 +12,7 @@ import { frames, viewport } from './viewport'
 // animations on its compositor: no component renders, no loop of ours runs, and a pan or a pinch only moves the layer they are in. What nobody can see is not there at all.
 const LANTERN = '<i class="halo"></i><svg width="22" height="30" viewBox="-11 -17 22 30" aria-hidden="true"><path class="ink-line" d="M-4 -11.2C-4.4 -17 4.6 -17.2 4 -11"/><path class="paper" d="M-5.8 -9.2C-9.6 -4.4 -9.2 4 -5.4 8.4L5.6 8.2C9.4 3.6 9.2 -4.8 5.8 -9.4Z"/><path class="ribs" d="M-2 -9C-4.4 -3.6 -4 3.6 -1.8 8.2M2.2 -9.2C4.2 -3.4 4.2 3.4 2 8.2"/><path class="ink-line" d="M-6.6 -9.6L6.6 -9.9M-6.2 8.9L6.4 8.6M0.1 9V11.6"/></svg>'
 const DOT = '<i class="halo"></i><i class="core"></i>'
+const BREATH_MS = 2400, BREATH_FPS = 24
 const PULSES = 6, FAR = 30 // px a lantern's light reaches past its path
 
 interface Trip { d: Deploy; road?: Road; at: Pt; path?: Track; ms: number; seen: boolean; parts: HTMLElement[]; lantern?: HTMLElement; run?: Animation }
@@ -90,12 +91,18 @@ export function createStage(host: HTMLElement) {
   })
 
   const pings = createPings((nodes) => {
-    const v = viewport.get(), to = nodes.map((n) => pins.get(n)).filter((p): p is Pt => !!p && inView(boxOf([tower, p], 0), v, viewport.size)).slice(0, WAVE)
+    const v = viewport.get(), on = nodes.filter((n) => pins.has(n) && inView(boxOf([tower, pins.get(n)!], 0), v, viewport.size)).slice(0, WAVE), to = on.map((n) => pins.get(n)!)
     if (!watched() || calm()) return 0
     return Math.max(0, ...to.map((p, i) => {
       const way = track(arc(tower, p)), half = Math.min(1000, Math.max(500, 350 + way.len * 0.9)), wait = i * 70, el = mover('ping', DOT), there = way.steps(12)
+      // A healthy node takes one slow breath when its check has reached it, and is still until the next one. It adds nothing to a map at rest: it only happens while a dot flies anyway.
+      const well = live.getState().nodes[on[i]]?.status === 'ok' && inView(boxOf([p], FAR), v, viewport.size)
+      if (well) {
+        const breath = mover('breath', '<i class="halo"></i>', p), size = (k: number) => `${move(p)} scale(${k})`
+        gone(breath, breath.animate([{ opacity: 0, transform: size(0.55) }, { opacity: 1, transform: size(1), offset: 0.45 }, { opacity: 0, transform: size(0.7) }], { duration: BREATH_MS, delay: wait + half, easing: `steps(${(BREATH_MS / 1000) * BREATH_FPS})`, fill: 'both' }))
+      }
       gone(el, el.animate([...there, ...there.slice(0, -1).reverse()].map((q, k, all) => ({ transform: move(q), opacity: k && k < all.length - 1 ? 1 : 0 })), { duration: 2 * half, delay: wait, fill: 'both' }))
-      return 2 * half + wait
+      return wait + half + (well ? Math.max(half, BREATH_MS) : half)
     }))
   })
 

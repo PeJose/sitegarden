@@ -8,7 +8,7 @@ import { known, useCard } from './Popover'
 import { useSheetDrag } from './useSheetDrag'
 
 const RISE_MS = 300 // the second tap of a double tap comes within this
-export interface Picked { id: string; zoom?: number } // a new object for every pick, `zoom` when the map flies to it
+export interface Picked { id: string; zoom?: number; keys?: boolean } // a new object for every pick, `zoom` when the map flies to it, `keys` when it was picked by keyboard
 
 // Node details on phones. It stays mounted, so it can slide both ways, and goes on showing the last node while it leaves.
 export function NodeSheet({ picked, size, onClose }: { picked: Picked | null; size: { w: number; h: number }; onClose: () => void }) {

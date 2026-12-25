@@ -2,9 +2,9 @@ import type { Pt } from '../gen/types'
 import { TOWER } from './tower'
 
 // Drawn here and not in the tiles, so a server that is updated has nothing to render again. A finger or the mouse picks it as it picks a pin (MapView), Enter does it here.
-export function Tower({ at: [x, y], onSelect }: { at: Pt; onSelect: () => void }) {
+export function Tower({ at: [x, y], stop, onSelect }: { at: Pt; stop: boolean; onSelect: () => void }) {
   return (
-    <button className="tower" data-pin={TOWER} aria-label="Watchtower: sitegarden itself" style={{ transform: `translate(${x}px, ${y}px)` }} onClick={(e) => { if (!e.detail) onSelect() }}>
+    <button className="tower" data-pin={TOWER} tabIndex={stop ? 0 : -1} aria-label="Watchtower: sitegarden itself" style={{ transform: `translate(${x}px, ${y}px)` }} onClick={(e) => { if (!e.detail) onSelect() }}>
       <i className="ground" />
       <svg width="52" height="70" viewBox="-26 -54 52 70" aria-hidden="true">
         <path d="M-15 12.5L18 13.2L21 9L-10 8Z" fill="#2A2A1E" opacity=".16" />

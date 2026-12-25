@@ -25,7 +25,7 @@ class Live {
   private ears = new Set<(s: Signal) => void>()
   private asked = new Set<string>()
   private replayed = 0 // until then events may be old ones, sent again after a break: those are news, but nothing that happens now
-  say?: (m: string) => void // the toast; set by the fun view (shortcut: the plain view shows none, when it gets a toast)
+  say?: (m: string) => void // the toast, set by the view (src/ui/useToast.ts)
 
   getState = () => this.state
   subscribe = (fn: () => void) => (this.subs.add(fn), () => void this.subs.delete(fn))

@@ -1,4 +1,4 @@
-import { flyTo, preloadFly } from '../map/MapView'
+import { preloadFly } from '../map/MapView'
 import { viewport } from '../map/viewport'
 import { live, useEngine } from '../live/store'
 import { deploy } from '../live/demo'
@@ -11,6 +11,7 @@ import { useMemo } from 'react'
 import type { Estate } from '../gen/types'
 import { extConfig, registry } from '../ext/registry'
 import { CommandBar } from './CommandBar'
+import type { Go } from './commands'
 import { Dot, colorOf } from './Dots'
 import { chev, logo } from './icons'
 import { MenuSheet } from './MenuSheet'
@@ -31,11 +32,10 @@ function HeroTab({ onToggle }: { onToggle: () => void }) {
   )
 }
 
-export function Hero({ onPanel, say, collapsed, onToggle, phone, menu, setMenu }: { onPanel: (tabId: string) => void; say: (m: string) => void; collapsed: boolean; onToggle: () => void; phone: boolean; menu: boolean; setMenu: (open: boolean) => void }) {
+export function Hero({ onPanel, say, collapsed, onToggle, phone, go, menu, setMenu }: { onPanel: (tabId: string) => void; say: (m: string) => void; collapsed: boolean; onToggle: () => void; phone: boolean; go: Go; menu: boolean; setMenu: (open: boolean) => void }) {
   const st = useEngine((s) => s)
   const now = useNow(15000)
   const sum = summarize(st, now)
-  const fly = (id: string) => { const e = estateOf(id); if (e) flyTo(e.cx, e.cy, Math.max(viewport.get().zoom, 1.3)); setMenu(false) }
   const warm = (id: string) => { const e = estateOf(id); if (e) preloadFly(e.cx, e.cy, Math.max(viewport.get().zoom, 1.3)) } // hover or focus: the tiles are ready when it is clicked
   useWorld()
   const redeploy = sum.first && edges.find((e) => e.type === 'deploy' && nodeById(e.from)?.group === sum.first!.group)
@@ -68,7 +68,7 @@ export function Hero({ onPanel, say, collapsed, onToggle, phone, menu, setMenu }
       <nav aria-label="Estates" className="estates">
         <div className="mono-label">ESTATES</div>
         {sum.estates.map((e) => (
-          <button key={e.id} className="estate" onClick={() => fly(e.id)} onPointerEnter={() => warm(e.id)} onFocus={() => warm(e.id)}>
+          <button key={e.id} className="estate" onClick={() => go.estate(e.id)} onPointerEnter={() => warm(e.id)} onFocus={() => warm(e.id)}>
             <EstateThumb id={e.id} />
             <span className="name">{e.label}</span>
             <span className="dots" role="img" aria-label={e.text}>
@@ -83,7 +83,7 @@ export function Hero({ onPanel, say, collapsed, onToggle, phone, menu, setMenu }
       </nav>
     </>
   )
-  if (phone) return <MenuSheet open={menu} setOpen={setMenu} title={sum.headline}><CommandBar say={say} />{body}</MenuSheet>
+  if (phone) return <MenuSheet open={menu} setOpen={setMenu} title={sum.headline}><CommandBar say={say} go={go} />{body}</MenuSheet>
   return (
     <>
     <section className="hero" inert={collapsed}>
