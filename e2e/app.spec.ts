@@ -239,7 +239,8 @@ test.describe('on a phone', () => {
 })
 
 test('Settings offers an update, asks for it, follows it, and tells about a rollback', async ({ page }) => {
-  const info = { enabled: true, current: '1.2.0', latest: '1.3.0', checkedAt: Date.now(), failed: false, available: true, auto: false, agent: false, last: null as { state: string; version: string } | null }
+  const own = (await (await page.request.get('/api/health')).json()).version as string
+  const info = { enabled: true, current: own, latest: '1.3.0', checkedAt: Date.now(), failed: false, available: true, auto: false, agent: false, last: null as { state: string; version: string } | null }
   const sent: [string, unknown][] = []
   await page.route('**/api/update', async (route) => {
     const request = route.request()
@@ -277,12 +278,14 @@ test('Settings offers an update, asks for it, follows it, and tells about a roll
   // The new version: its page names other files.
   await page.route((u) => u.pathname === '/' || u.pathname.startsWith('/settings'), async (route) => { const r = await route.fetch(); await route.fulfill({ response: r, body: (await r.text()).replace('/assets/index-', '/assets/next-') }) })
   await page.route('**/assets/next-*', async (route) => route.fulfill({ response: await route.fetch({ url: route.request().url().replace('/assets/next-', '/assets/index-') }) }))
+  await page.route('**/api/status', async (route) => { const r = await route.fetch(), s = await r.json(); s.server.version = info.current; await route.fulfill({ response: r, json: s }) })
   const reloaded = page.waitForEvent('load')
   await button.click()
   Object.assign(info, { current: '1.3.0', available: false, last: { state: 'done', version: '1.3.0' } })
   await reloaded
   await expect(page.locator('script[src*="/assets/next-"]')).toHaveCount(1)
   await expect(settings).toContainText('This is the newest version.')
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 test('a check that GitHub holds up is over for the person at once; what it finds shows up later', async ({ page }) => {

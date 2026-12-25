@@ -74,7 +74,7 @@ export function Updates({ of: { data: info, problem, slow, load, error, pressed,
     <Group title="Updates" spot="updates">
       <div className="update">
         <p role="status">{message} {available && !busy && <a href={`https://github.com/PeJose/sitegarden/releases/tag/v${latest}`} target="_blank" rel="noreferrer">What is new ↗</a>}</p>
-        {available && agent && !busy && !readOnly && <button key="update" className="btn primary" onClick={() => act('POST', { version: latest })}>Update to {latest}</button>}
+        {available && agent && !busy && !readOnly && <button key="update" className="btn primary" onClick={() => { follow(); void act('POST', { version: latest }) }}>Update to {latest}</button>}
         {!busy && <button key="check" className="btn ghost" aria-disabled={!!pressed} onClick={() => void check()}>{pressed === 'checking' ? 'Checking…' : 'Check for updates'}</button>}
       </div>
       {!busy && checkedAt && <p className="muted note">Last checked {new Date(checkedAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}{pressed === 'pause' && '. You can check again in half a minute'}.</p>}
