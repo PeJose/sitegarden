@@ -5,8 +5,8 @@ import { createFlows, type Flow, type FlowResult } from './flows'
 
 const EDGES = [{ from: 'r', to: 's', type: 'deploy' }, { from: 'r', to: 's2', type: 'deploy' }, { from: 'cms', to: 'r', type: 'webhook' }]
 function make(db = openDb(':memory:'), edges = EDGES) {
-  const c = { t: 1000 }, events: [string, any][] = [], ended: [Flow, FlowResult][] = []
-  return { c, db, events, ended, flows: createFlows({ db, emit: (t, d) => events.push([t, d]), edges: () => edges, now: () => c.t, ended: (f, r) => ended.push([f, r]) }) }
+  const c = { t: 1000 }, events: [string, any][] = [], ended: [Flow, FlowResult][] = [], told: [string, any][] = []
+  return { c, db, events, ended, told, flows: createFlows({ db, emit: (t, d) => events.push([t, d]), tell: (t, d) => told.push([t, d]), edges: () => edges, now: () => c.t, ended: (f, r) => ended.push([f, r]) }) }
 }
 const F = { id: 'run:1', kind: 'deploy' as const, node: 'r', check: 'deploy', t0: 900 }
 
@@ -43,4 +43,15 @@ test('a check that has just left the config starts nothing', () => {
   const db = openDb(':memory:'), flows = createFlows({ db, emit: () => assert.fail(), edges: () => EDGES, followed: (k) => k !== 'deploy@r' })
   flows.start(F)
   assert.deepEqual(flows.active(), [])
+})
+
+test('a pulse is told along its edges and never stored, at most one a second for each edge', () => {
+  const { c, db, events, told, flows } = make()
+  flows.pulse({ kind: 'webhook', node: 'cms' }); flows.pulse({ kind: 'webhook', node: 'cms' })
+  assert.deepEqual(told, [['flow.pulse', { kind: 'webhook', node: 'cms', to: 'r', edgeId: 'cms>r' }]])
+  c.t += 1000
+  flows.pulse({ kind: 'webhook', node: 'cms', to: 'r' })
+  assert.equal(told.length, 2)
+  flows.pulse({ kind: 'webhook', node: 'r' }); flows.pulse({ kind: 'webhook', node: 'cms', to: 'x' }) // deploy edges only, and no such edge
+  assert.deepEqual([told.length, events, flows.active(), make(db).flows.active()], [2, [], [], []])
 })

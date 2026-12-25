@@ -4,6 +4,7 @@ import { setConfig } from '../mock/data'
 import type { Config } from '../gen/types'
 import { live, type Snapshot } from './store'
 import { deploy } from './demo'
+import type { Signal } from './store'
 import { reasonOf, staleText, summarize, wordOf } from '../summary'
 
 const node = (id: string, type: string) => ({ id, type, name: `${id} name`, checks: [] })
@@ -21,7 +22,6 @@ test('load: snapshot nodes, unknown for the rest, null times become 0', () => {
   assert.deepEqual(st().nodes['fernhill-repo'].history, [])
   assert.equal(st().nodes['fernhill-site'].status, 'unknown') // not in the snapshot
   assert.equal(st().demo, false)
-  assert.deepEqual(Object.keys(st().edges), ['fernhill-repo>fernhill-site'])
 })
 
 test('events: node.status, check.result, old ids ignored, unknown node ignored, history cap', () => {
@@ -87,17 +87,21 @@ test('demo deploy: both ends working during the flow, the server status after; d
   stubFetch(1)
   load(snap({ demo: false }))
   deploy('fernhill-repo>fernhill-site')
-  assert.deepEqual(st().flows, {})
+  assert.deepEqual(st().deploys, [])
   load(snap({ demo: true }))
   deploy('fernhill-repo>fernhill-site')
-  assert.equal(st().flows['fernhill-repo>fernhill-site'], 'deploy')
+  assert.deepEqual(st().deploys.map((d) => [d.id, d.played]), [['played:fernhill-repo>fernhill-site', true]])
+  load(snap({ demo: true })) // the server does not know it, and it goes on
+  assert.equal(st().deploys.length, 1)
   assert.equal(st().nodes['fernhill-repo'].status, 'working')
   assert.equal(st().nodes['fernhill-site'].status, 'down') // down stays down
-  live.apply('node.status', { node: 'fernhill-repo', status: 'degraded' }, 50) // the server keeps writing underneath
-  assert.equal(st().nodes['fernhill-repo'].status, 'working')
-  mock.timers.tick(12_000)
-  assert.deepEqual(st().flows, {})
+  live.apply('node.status', { node: 'fernhill-repo', status: 'degraded' }, 50) // a problem shows through, as with a real deploy
   assert.equal(st().nodes['fernhill-repo'].status, 'degraded')
+  live.apply('node.status', { node: 'fernhill-repo', status: 'ok' }, 51)
+  assert.equal(st().nodes['fernhill-repo'].status, 'working')
+  mock.timers.tick(17_000)
+  assert.deepEqual(st().deploys, [])
+  assert.equal(st().nodes['fernhill-repo'].status, 'ok')
   mock.restoreAll()
 })
 
@@ -246,4 +250,44 @@ test('the same result again moves only the time of the check', () => {
   const { lastChecked, checks: [c], ...rest } = st().nodes['fernhill-repo'], { lastChecked: _l, checks: [old], ...was } = before
   assert.ok(lastChecked >= t && c.at >= t)
   assert.deepEqual([rest, { ...c, at: 0 }], [was, { ...old, at: 0 }])
+})
+
+const heard = async (f: () => unknown) => { const all: Signal[] = [], off = live.onSignal((x) => all.push(x)); await f(); off(); return all }
+test('signals: a check that ran is one ping, stored or not; asked for once; an event sent again after a break is none', async () => {
+  load(snap())
+  const result = (id: number, node = 'fernhill-repo') => live.apply('check.result', { node, check: 'http', status: 'ok', ms: 5 }, id)
+  assert.deepEqual(await heard(() => { result(11); live.same({ node: 'fernhill-site', check: 'http' }); result(11); result(12, 'nope'); live.apply('node.status', { node: 'fernhill-repo', status: 'ok' }, 13) }), [{ is: 'ping', node: 'fernhill-repo', asked: false }, { is: 'ping', node: 'fernhill-site', asked: false }])
+  stubFetch(1)
+  assert.deepEqual(await heard(async () => { await live.check('fernhill-repo'); result(14); result(15) }), [{ is: 'ping', node: 'fernhill-repo', asked: true }, { is: 'ping', node: 'fernhill-repo', asked: false }])
+  mock.restoreAll(); stubFetch(0)
+  assert.deepEqual(await heard(async () => { await live.check('fernhill-repo'); result(16) }), [{ is: 'ping', node: 'fernhill-repo', asked: false }]) // nothing was queued, so this one is not the answer
+  mock.restoreAll()
+  mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  live.opened()
+  assert.deepEqual(await heard(() => result(17)), [])
+  assert.equal(st().nodes['fernhill-repo'].lastChecked, Date.now()) // it counts all the same
+  mock.timers.tick(2000)
+  assert.equal((await heard(() => result(18))).length, 1)
+  mock.timers.reset()
+})
+
+test('signals: how a deploy ended is said before it leaves the list; a webhook flash changes nothing', async () => {
+  load(snap({ flows: [{ id: 'f1', node: 'fernhill-repo', to: 'fernhill-site', edgeId: null, t0: 1 }] }))
+  let left = -1
+  const off = live.onSignal(() => { left = st().deploys.length })
+  assert.deepEqual(await heard(() => live.apply('flow.finished', { id: 'f1', node: 'fernhill-repo', result: 'failed' }, 11)), [{ is: 'end', id: 'f1', result: 'failed' }])
+  off()
+  assert.deepEqual([left, st().deploys.length], [1, 0])
+  const was = st()
+  assert.deepEqual(await heard(() => live.pulse('a>b')), [{ is: 'pulse', edgeId: 'a>b' }])
+  assert.equal(st(), was)
+})
+
+test('the server says its version and start; one that does not leaves nothing old behind', () => {
+  load(snap({ server: { version: '1.8.0', startedAt: 5 } }))
+  assert.deepEqual(st().server, { version: '1.8.0', startedAt: 5 })
+  load(null, 'offline')
+  assert.equal(st().server?.version, '1.8.0')
+  load(snap())
+  assert.equal(st().server, null)
 })

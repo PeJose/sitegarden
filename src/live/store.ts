@@ -118,8 +118,9 @@ class Live {
     try {
       const r = await fetch('/api/refresh', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(node ? { node } : {}) })
       const { queued } = await r.json()
+      if (queued === 0 && node) this.asked.delete(node)
       if (queued === 0) this.say?.(node ? `No checks on ${nodeById(node)?.name ?? node}` : 'Nothing to check')
-    } catch { this.say?.('Could not reach the server') }
+    } catch { if (node) this.asked.delete(node); this.say?.('Could not reach the server') }
   }
   check = (id: string) => { this.asked.add(id); return this.refresh(id) }
   checkAll = () => this.refresh()
