@@ -846,3 +846,33 @@ At rest, no CPU throttling, CPU of the renderer and GPU processes together:
 | 100 checks a minute | 0 | 6.7 on average, moving 10.7 % of the time | 0 | 2.9 % |
 
 App code 59.8 to 63.9 kB and styles 6.9 to 7.6 kB, gzip.
+
+## 2026-12-25 focus (1.9.0): before and after in emulation
+
+Same set-up as the block above: phone 412x915, CPU slowed 4x, software WebGL, 1.8.0 against 1.9.0 on the same data, interleaved, 6 runs of each. Middle values of a frame, in ms.
+
+| gesture | build | frame p50 | frame p95 | main thread | script | component renders |
+|---|---|---|---|---|---|---|
+| pan | 1.8.0 | 33.3-33.4 | 83.5 | 38.5-38.9 | 4.2-4.4 | 0 |
+| pan | 1.9.0 | 33.3 | 83.4-100 | 38.5-39.7 | 4.2-4.5 | 0 |
+| pan | 1.9.0, a failed path | 33.2 | 83.4 | 36.7-36.8 | 4.1 | 0 |
+| pinch | 1.8.0 | 33.4 | 50 | 34.1-35.0 | 1.1-1.2 | 0 |
+| pinch | 1.9.0 | 33.4 | 50 | 34.1-34.6 | 1.3 | 0 |
+| pinch | 1.9.0, a failed path | 33.4 | 50 | 32.8-33.3 | 1.1 | 0 |
+
+Focus mode, the same scene with its veil hidden and shown (a busier machine, so compare only these two): pan 23.2-23.7 and 22.7-24.9 on the main thread, pinch 31.6-32.0 and 32.6-34.6; every p50 33.3-33.4 and p95 50.
+
+At rest, no CPU throttling, CPU of the renderer and GPU processes together:
+
+| scene | build | our frames asked for | frames drawn a second | moving | CPU |
+|---|---|---|---|---|---|
+| nothing under way | 1.8.0 | 0 | 0 | 0 | 0.4 % |
+| nothing under way, a failed path | 1.9.0 | 0 | 0 | 0 | 0.4 % |
+| a node down | 1.8.0 | 0 | 12 | all the time | 6.1 % |
+| a node down | 1.9.0 | 0 | 0 | 0 | 0.5 % |
+| 25 checks a minute | 1.8.0 | 29 in a minute | 5.8 on average | 9.2 % of the time | 2.2 % |
+| 25 checks a minute | 1.9.0 | 58 in a minute | 7.9 on average | 16.4 % of the time | 3 % |
+
+The breath makes a wave of dots longer, which is the last line; the ring that no longer turns around a node that is down is the one before it.
+
+App code 63.9 to 69.8 kB and styles 7.6 to 8.3 kB, gzip.

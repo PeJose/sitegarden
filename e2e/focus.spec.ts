@@ -225,6 +225,10 @@ test.describe('desktop', () => {
     await page.keyboard.type('copperleaf.example'); await page.keyboard.press('Enter')
     await expect(page.locator('[data-node="copperleaf-site"]')).toBeFocused()
     await page.keyboard.press('Control+k')
+    await page.keyboard.type('check everything'); await page.keyboard.press('Enter')
+    await expect(page.getByRole('status').filter({ hasText: 'Checking everything' })).toBeVisible()
+    await expect(page.locator('[data-node="copperleaf-site"]')).toBeFocused() // back where it was, and the message did not take its place
+    await page.keyboard.press('Control+k')
     await page.keyboard.type('fun look'); await page.keyboard.press('Enter')
     await expect(page.locator('.pane')).toBeVisible()
   })

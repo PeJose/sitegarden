@@ -95,7 +95,7 @@ export function createStage(host: HTMLElement) {
     if (!watched() || calm()) return 0
     return Math.max(0, ...to.map((p, i) => {
       const way = track(arc(tower, p)), half = Math.min(1000, Math.max(500, 350 + way.len * 0.9)), wait = i * 70, el = mover('ping', DOT), there = way.steps(12)
-      // A healthy node takes one slow breath when its check has reached it, and is still until the next one. It adds nothing to a map at rest: it only happens while a dot flies anyway.
+      // A healthy node takes one slow breath when its check has reached it, and is still until the next one. It never wakes a map at rest, but a wave of dots takes some two seconds longer with it.
       const well = live.getState().nodes[on[i]]?.status === 'ok' && inView(boxOf([p], FAR), v, viewport.size)
       if (well) {
         const breath = mover('breath', '<i class="halo"></i>', p), size = (k: number) => `${move(p)} scale(${k})`

@@ -73,7 +73,7 @@ function Side({ n }: { n: MockNode }) {
       </div>
       {failedAt(n.id, failed, now).map((why) => <p key={why} className="path-note">{why}</p>)}
       {st.history.length > 0 && (
-        <div>
+        <div key="history">
           <div className="b-h">Health check</div>
           <div className="b-grid"><span>Interval</span><b>5 min</b><span>Request</span><b>GET, expect 200</b><span>Keyword</span><b>“{n.name.replace(/\W.*/, '')}”</b><span>Timeout</span><b>10 s</b></div>
           <svg width="100%" height="48" viewBox="0 0 300 48" preserveAspectRatio="none" aria-hidden="true" style={{ marginTop: 10 }}>
@@ -83,13 +83,13 @@ function Side({ n }: { n: MockNode }) {
         </div>
       )}
       {nodeDetails(n.id)}
-      <div>
+      <div key="links">
         <div className="b-h">Links</div>
         <div className="b-links">{boringLinks(n).map((l) => <a key={l.url} href={l.url} target="_blank" rel="noreferrer">{l.label}</a>)}</div>
       </div>
-      <div className="b-actions">
-        {demo && <button className="p" disabled={st.status === 'working' || !edge} onClick={() => edge && deploy(edge.id)}>Deploy</button>}
-        <button onClick={() => live.check(n.id)}>Refresh</button>
+      <div key="actions" className="b-actions">
+        {demo && <button key="deploy" className="p" disabled={st.status === 'working' || !edge} onClick={() => edge && deploy(edge.id)}>Deploy</button>}
+        <button key="check" onClick={() => live.check(n.id)}>Refresh</button>
       </div>
     </aside>
   )
@@ -137,8 +137,8 @@ export function Boring({ page, setStyle, showKeys }: { page: SettingsPage; setSt
         </button>
         <button className="b-sq to-settings" aria-label="Settings" onClick={page.show}>{gear}</button>
       </header>
-      {toast && <div className="toast" role="status">{toast}</div>}
-      <div className="b-main" ref={side}>
+      {toast && <div key="toast" /* else it takes over the element after it, with the focus in there */ className="toast" role="status">{toast}</div>}
+      <div key="main" className="b-main" ref={side}>
         <div className="b-board"><div className="b-stage" style={{ height: bd.height }}>
           <svg width="1000" height={bd.height} viewBox={`0 0 1000 ${bd.height}`} aria-hidden="true">
             {bd.boxes.map(({ g, ox, oy }) => <rect key={g.id} x={ox} y={oy} width={COL - 40} height={ROW - 24} rx="12" fill="#fff" stroke="#E5E7EB" />)}

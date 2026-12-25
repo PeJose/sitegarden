@@ -73,8 +73,11 @@ Reference: [Tyler Hobbs, "A generative approach to simulating watercolor paints"
 - **Built in 1.8.0** (`src/map/stage.ts`): no loop of our own. Each lantern, dot and glow is a small element in world coordinates with a Web Animation of `transform` and `opacity`, which the compositor runs: 0 paints and 0 lines of our code per frame, and a pan only moves the layer they are in. A flow canvas would redraw a screen-sized layer each frame. Above some 50 moving things at once a canvas becomes the better choice.
 - A lantern takes 4.5 to 8 s for its path, in 30 steps a second, and rests a moment at the end. Its place follows from the start of the deploy, so all screens agree. Dots fly in waves of at most 8 with 20 s of rest between them.
 - Nothing is there while nothing moves, off the screen, in a hidden tab or with Settings over the map (`src/motion.ts` is the one place that decides).
+- **Built in 1.9.0:** a healthy node breathes once (2.5 s, 24 steps a second) when the dot of its check reaches it. An endless breath would keep the screen drawing for as long as the map is open, and would say "healthy" also when no check has run for an hour. A node that is down is dark with a red rim and never moves; paused and unknown stay light grey.
+- A path whose last deploy failed has red dashes over the painted path (`src/map/Edges.tsx`): one still element, no tile is drawn again.
+- Focus (`src/map/Focus.tsx`) is one paper-coloured sheet with a soft hole, painted once in the layer of the pins and faded in and out once. The pins of the estate, and every pin that is down or slow, lie above it.
 - Stars twinkle on a separate small canvas at ~10 fps; baked tiles stay static.
-- CSS animations for DOM bits (pin pulse, status ring); the Web Animations API for one-off UI motion.
+- CSS animations for DOM bits (status ring); the Web Animations API for one-off UI motion.
 - Pause on `visibilitychange`. Cap ambient effects at 30 fps, 60 fps only during a visible flow, overlay dpr capped at 2 (if it is ever a canvas).
 - `prefers-reduced-motion` (listen for changes): no travelling particles; a flow shows as a steady glow on the path plus a list entry. Single non-looping fades are fine.
 - Vizceral's lesson: particle count and speed follow rate, colour follows status. Vizceral itself is no longer maintained; copy the idea, not the library.

@@ -219,7 +219,7 @@ Why: the first real-phone test (Android Chrome over Tailscale, 2026-11-25) showe
 1. GitHub source: CI status, runs, commits, open PRs (1.5 d). Done in 1.6.0 (`plugins/github`, off until turned on in Settings), still to be checked with a real fine-grained token on the server
 2. Deploy (`workflow_dispatch`, tracked run id), re-run, cancel (1.5 d). Done in 1.7.0 (off until a second token is set and a workflow is chosen in the node details), still to be checked with a real deploy token on the server
 3. Flow layer: lantern, webhook pulse, check pings, watchtower (3 d). Done in 1.8.0 as small elements moved by the browser's own animations instead of a canvas; webhooks are only the demo's until M6; still to be seen with a real deploy and on a real phone
-4. Edge health, heartbeat breathing, focus mode, ⌘K palette, keyboard nav (2 d)
+4. Edge health, heartbeat breathing, focus mode, ⌘K palette, keyboard nav (2 d). Done in 1.9.0; the breath is one per check result instead of a loop, so that nothing is drawn at rest; failed webhooks join the red paths in M6; still to be seen with a real failed deploy and on a real phone
 5. Deploys + Activity lists, audit log, read-only mode, self-monitoring (1.5 d). Audit log with its latest entries in Settings, and read-only mode, done in 1.7.0
 
 ### M3.5 — First real garden (~2.5 days, asked 2026-12-24)

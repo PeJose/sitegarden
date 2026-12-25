@@ -34,12 +34,16 @@ export function CommandBar({ say, go }: { say: (m: string) => void; go: Go }) {
   const active = v.trim() ? Math.min(Math.max(at, 0), found.length - 1) : Math.min(at, found.length - 1)
   useEffect(() => { if (active >= 0) list.current?.children[active]?.scrollIntoView({ block: 'nearest' }) }, [active])
   const close = () => { setOpen(false); setV(''); setAt(-1) }
+  const leave = () => {
+    close()
+    input.current?.blur()
+    if (back?.isConnected) back.focus({ preventScroll: true })
+    back = null
+  }
   const choose = (i: Item) => {
     if (i.off) return say(`${i.off}.`)
     remember(i.id)
-    back = null
-    close()
-    input.current?.blur()
+    leave() // first: what runs may put the focus somewhere better
     i.run()
   }
   const submit = (e: FormEvent) => {
@@ -52,10 +56,7 @@ export function CommandBar({ say, go }: { say: (m: string) => void; go: Go }) {
     if (step && found.length) { e.preventDefault(); setOpen(true); setAt(active < 0 && step < 0 ? found.length - 1 : (active + step + found.length) % found.length) }
     if (e.key !== 'Escape') return
     e.preventDefault() // it closes nothing else
-    close()
-    input.current?.blur()
-    if (back?.isConnected) back.focus({ preventScroll: true })
-    back = null
+    leave()
   }
   const none = open && !!v.trim() && !found.length
   return (
