@@ -78,7 +78,7 @@ export function Hero({ onPanel, say, collapsed, onToggle, phone, go, menu, setMe
           </button>
         ))}
         <div className="more">
-          {registry.resolve('sidepanel', 'tabs', extConfig.extensions).map((t) => <button key={t.id} onClick={() => onPanel(t.id)}>{t.title ?? t.id} →</button>)}
+          {registry.resolve('sidepanel', 'tabs', extConfig.extensions).map((t) => <button key={t.id} data-list={t.id} onClick={() => onPanel(t.id)}>{t.title ?? t.id} →</button>)}
         </div>
       </nav>
     </>

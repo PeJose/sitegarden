@@ -24,7 +24,7 @@ db.storeRev(0, fs.readFileSync(process.env.SITEGARDEN_CONFIG!, 'utf8'), 'bootstr
 const gh = fakeGithub({ 'acme/fernhill': repo({ workflows: [{ id: 2, name: 'Deploy', path: D.path, state: 'active' }], runs: [run(20, D)] }) })
 gh.limit = gh.left = 5000
 http.forPlugin = (() => (url: string, init?: object) => gh.http(url, init)) as never
-const { app, engine, health, mode, scheduler, start } = await import('./app')
+const { app, engine, health, mode, push, start } = await import('./app')
 engine.apply = async () => ({ rendered: {}, tiles: 0, ms: 0, first: 0, aborted: false })
 const server = await start(0)
 await new Promise((r) => setTimeout(r, 200))
@@ -98,5 +98,5 @@ test('how the server is: the numbers for the card, and problems that every page 
   assert.ok(json.db > 0 && json.disk.total > 0 && json.memory.used > 0 && json.archived > 0 && json.checks === 2)
   assert.deepEqual([json.backup, json.update, json.undelivered], [null, null, null])
   assert.deepEqual((await call('GET', '/api/status')).json.server.problems, health.problems())
-  assert.ok(scheduler.lag() >= 0)
+  assert.equal((await call('GET', '/api/health', undefined, {})).json.map, true)
 })

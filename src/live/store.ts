@@ -89,16 +89,17 @@ class Live {
     this.set(this.state.link === 'live' ? { seen: now } : {})
     this.ping(node)
   }
-  apply(type: string, e: { id?: string; to?: string | null; edgeId?: string | null; t0?: number; node: string; status?: NodeState['status']; result?: FlowResult; ms?: number; check?: string; detail?: string; since?: number; failed?: number | null; problems?: { id: string; text: string; since: number }[] }, id: number) {
+  apply(type: string, e: { id?: string; to?: string | null; edgeId?: string | null; t0?: number; node: string; status?: NodeState['status']; result?: FlowResult; ms?: number; check?: string; detail?: string; since?: number; failed?: number | null; problems?: { id: string; text: string; since: number }[] }, id: number | null) { // null: the server could not store it, so it is in no snapshot
     this.count++
     this.recent.push([type, e, id])
     if (this.recent.length > 1000) this.recent.splice(0, 500)
     this.update(type, e, id)
     this.news(type, e.check)
   }
-  private update(...[type, e, id]: Parameters<Live['apply']>) {
+  private update(...[type, e, stored]: Parameters<Live['apply']>) {
     const cur = this.server[e.node]
-    if (still || id <= this.lastId) return
+    if (still || (stored !== null && stored <= this.lastId)) return
+    const id = stored ?? this.lastId
     if (type === 'flow.started' || type === 'flow.finished') {
       this.lastId = id
       return type === 'flow.finished' ? this.end(e.id!, e.result) : this.begin({ id: e.id!, node: e.node, to: e.to ?? null, edgeId: e.edgeId ?? null, t0: e.t0 ?? Date.now() })

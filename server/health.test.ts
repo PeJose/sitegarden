@@ -1,16 +1,22 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { test } from 'node:test'
-import { openDb } from './core/db'
+import { openDb, type Db } from './core/db'
+import { fill } from './core/full'
 import { createHealth, judge, machine, type Problem, type Sample } from './health'
 import type { Message } from './push'
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR, MB = 1024 * 1024, GB = 1024 * MB, T0 = 1_800_000_000_000
-const fine = (): Sample => ({ lag: 0, disk: { free: 10 * GB, total: 25 * GB }, memory: { free: 400 * MB, total: GB, used: 90 * MB }, pruned: T0, plugins: [], sources: [], undelivered: false })
+const fine = (): Sample => ({ late: 0, idle: 0, slow: null, map: true, disk: { free: 10 * GB, total: 25 * GB }, memory: { free: 400 * MB, total: GB, used: 90 * MB }, pruned: T0, plugins: [], sources: [], undelivered: false })
 const ids = (o: Partial<Sample>, now = T0) => judge({ ...fine(), ...o }, now, T0).map((p) => p.id)
 
 test('thresholds: nothing when all is well, and each cause just past its line', () => {
   assert.deepEqual(ids({}), [])
-  assert.deepEqual([ids({ lag: 2 * MIN - 1 }), ids({ lag: 2 * MIN }), ids({ lag: 10 * MIN })], [[], ['late'], ['checks']])
+  assert.deepEqual([ids({ late: 2 * MIN - 1 }), ids({ late: 2 * MIN }), ids({ late: HOUR }), ids({ late: HOUR, idle: 10 * MIN })], [[], ['late'], ['late'], ['checks']])
+  assert.deepEqual([ids({ slow: { name: 'GitHub', ms: 9 * MIN } }), ids({ slow: { name: 'GitHub', ms: HOUR } })], [[], ['slow:GitHub']], 'never the checks')
+  assert.deepEqual([ids({ map: false }, T0 + 9 * MIN), ids({ map: false }, T0 + 10 * MIN)], [[], ['checks']])
   const disk = (free: number, total: number) => ids({ disk: { free, total } })
   assert.deepEqual([disk(GB, 25 * GB), disk(GB - 1, 25 * GB), disk(200 * MB, 25 * GB), disk(200 * MB - 1, 25 * GB)], [[], ['space'], ['space'], ['disk']])
   assert.deepEqual([disk(300 * MB, 2 * GB), disk(100 * MB, 2 * GB), disk(30 * MB, 2 * GB)], [[], ['space'], ['disk']], 'a small disk has a lower line')
@@ -20,10 +26,10 @@ test('thresholds: nothing when all is well, and each cause just past its line', 
   assert.deepEqual(ids({ plugins: ['x'], sources: [{ name: 'GitHub', text: 'no' }], undelivered: true }), ['plugin:x', 'source:GitHub', 'push'])
 })
 
-function setup(db = openDb(':memory:'), any = true) {
+function setup(db: Pick<Db, 'kv' | 'attempt'> = openDb(':memory:'), any = true) {
   const s = fine(), sent: Message[] = [], told: Problem[][] = []
   let t = T0, broken = false
-  const h = createHealth({ db, dir: '.', now: () => t, sample: () => s, measure: async () => ({ disk: s.disk, memory: s.memory }), push: { any: () => any, send: (m) => { if (broken) throw new Error('disk full'); sent.push(m) } }, changed: (p) => told.push(p) })
+  const h = createHealth({ db, redact: (x) => x.replace('tok-1', '[secret:T]'), dir: '.', now: () => t, sample: () => s, measure: async () => ({ disk: s.disk, memory: s.memory }), push: { any: () => any, send: (m) => { if (broken) throw new Error('disk full'); sent.push(m) } }, changed: (p) => told.push(p) })
   return { db, s, sent, told, h, set broken(v: boolean) { broken = v }, pass: async (ms: number) => { for (const end = t + ms; t < end;) { t = Math.min(end, t + MIN); s.pruned = t; await h.look() } } }
 }
 
@@ -53,8 +59,8 @@ test('a notification only for a full disk and stopped checks, once a day for eac
   assert.deepEqual(x.sent.map((m) => m.tag), ['server:disk'])
   x.s.disk = fine().disk; await x.pass(HOUR); x.s.disk = { free: 50 * MB, total: 25 * GB }; await x.pass(HOUR)
   assert.equal(x.sent.length, 1, 'it came back the same day')
-  x.s.lag = 12 * MIN
-  await x.pass(MIN)
+  x.s.idle = 12 * MIN
+  await x.pass(2 * MIN)
   assert.deepEqual(x.sent.map((m) => m.tag), ['server:disk', 'server:checks'])
   const y = setup(x.db)
   y.s.disk = { free: 50 * MB, total: 25 * GB }
@@ -64,15 +70,61 @@ test('a notification only for a full disk and stopped checks, once a day for eac
   assert.equal(y.sent.length, 1)
 })
 
-test('without a device nothing is noted as told; a disk that takes nothing more does not make it repeat', async () => {
+test('a single late look is no news: after the machine was paused all is late for a moment', async () => {
+  const x = setup()
+  x.s.idle = x.s.late = 11 * MIN
+  await x.pass(MIN)
+  x.s.idle = x.s.late = 0
+  await x.pass(HOUR)
+  assert.deepEqual([x.sent, x.told], [[], []])
+  x.s.idle = 11 * MIN
+  await x.pass(2 * MIN)
+  assert.deepEqual([x.sent.map((m) => [m.tag, m.ttl]), x.told.length], [[['server:checks', 7200]], 1])
+})
+
+test('a slow service and a config that does not load: one is only shown, the other is told', async () => {
+  const x = setup()
+  x.s.slow = { name: 'GitHub', ms: HOUR }
+  await x.pass(HOUR)
+  assert.match(x.told[0][0].text, /^What comes from GitHub is up to 60 min late/)
+  assert.equal(x.sent.length, 0)
+  const y = setup()
+  y.s.map = false
+  await y.pass(HOUR)
+  assert.deepEqual(y.sent.map((m) => m.body), ['No check runs: the config or a plugin could not be loaded. The server log says why.'])
+})
+
+test('no secret gets into a text', async () => {
+  const x = setup()
+  x.s.sources = [{ name: 'GitHub', text: 'refused tok-1' }]
+  await x.pass(20 * MIN)
+  assert.equal(x.h.problems()[0].text, 'GitHub: refused [secret:T]')
+})
+
+test('noted as told only when it was sent: without a device it is not, and a failed try is made again', async () => {
   const x = setup(undefined, false)
   x.s.disk = { free: 0, total: 25 * GB }
   await x.pass(MIN)
   assert.equal(x.db.kv('_health').get('told'), undefined)
   const y = setup()
-  y.db.close(); y.s.disk = { free: 0, total: 25 * GB }
+  y.s.disk = { free: 0, total: 25 * GB }
+  y.broken = true
+  await y.pass(5 * MIN)
+  assert.deepEqual([y.sent.length, y.db.kv('_health').get('told')], [0, {}])
+  y.broken = false
   await y.pass(HOUR)
   assert.equal(y.sent.length, 1)
+})
+
+test('a disk that takes nothing more: told once by the server that saw it happen, not by each one that starts into it', async () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sg-health-')), 'sg.db'), x = setup(openDb(file))
+  await x.pass(MIN)
+  const room = fill(file)
+  x.s.disk = { free: 0, total: 25 * GB }
+  await x.pass(5 * HOUR)
+  assert.equal(x.sent.length, 1)
+  for (let i = 0; i < 3; i++) { const y = setup(openDb(file)); y.s.disk = x.s.disk; await y.pass(HOUR); assert.equal(y.sent.length, 0) }
+  room()
 })
 
 test('the numbers of this machine are read', async () => {

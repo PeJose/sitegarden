@@ -10,6 +10,7 @@ const MINUTE = 60_000, DAY = 24 * 60 * MINUTE, MB = 1024 * 1024, GB = 1024 * MB
 export const EVERY = MINUTE
 const LATE = 2 * MINUTE // checks run every 1 to 5 minutes: later than this, a status is older than it says it can be
 const STOPPED = 10 * MINUTE // two rounds of the default interval missed: the map does not show what is going on any more
+const SLOW = 10 * MINUTE // checks that wait for one slow service: nothing else is late, and such a service has its own pace
 const PRUNE = 3 * DAY // it runs every day
 const SOURCE = 10 * MINUTE // a short break in the connection is nobody's business
 const LOW_MEMORY = 64 * MB // below this the system soon stops a process to get some back; for 5 minutes, as drawing a new map needs much for a short time
@@ -19,7 +20,10 @@ const lowDisk = (total: number) => Math.min(GB, total / 10), fullDisk = (total: 
 
 export interface Problem { id: string; text: string; since: number }
 export interface Sample {
-  lag: number // how late the checks were in the last minute
+  late: number // how long a check has been waiting for its turn, now
+  idle: number // for how long none at all has begun meanwhile
+  slow: { name: string; ms: number } | null // the same for checks that wait for each other because they ask one service
+  map: boolean // whether there is a config to work with
   disk: { free: number; total: number } | null
   memory: { free: number; total: number; used: number }
   pruned: number | null
@@ -27,13 +31,17 @@ export interface Sample {
   sources: { name: string; text: string }[]
   undelivered: boolean // the last notification to some device
 }
+const mins = (ms: number) => `${Math.round(ms / MINUTE)} min`
 const size = (b: number) => b >= GB ? `${(b / GB).toFixed(1)} GB` : `${Math.round(b / MB)} MB`
 
 // The rules, apart from how the numbers are got. `after`: how long it must last before it is shown.
 export function judge(s: Sample, now: number, startedAt: number): { id: string; text: string; after: number }[] {
   const out: { id: string; text: string; after: number }[] = [], say = (id: string, text: string, after = 0) => out.push({ id, text, after })
-  if (s.lag >= STOPPED) say('checks', `The checks do not run: one has waited ${Math.round(s.lag / MINUTE)} min for its turn. What the map shows is old.`)
-  else if (s.lag >= LATE) say('late', `The checks are late, by up to ${Math.round(s.lag / MINUTE)} min. The server has more to do than it can.`, MINUTE)
+  // `after` 1: two looks in a row. After the machine was paused everything is late for a moment.
+  if (!s.map && now - startedAt >= STOPPED) say('checks', 'No check runs: the config or a plugin could not be loaded. The server log says why.', 1)
+  else if (s.idle >= STOPPED) say('checks', `The checks do not run: none has begun for ${mins(s.idle)}. What the map shows is old.`, 1)
+  else if (s.late >= LATE) say('late', `The checks are late, by up to ${mins(s.late)}. The server has more to do than it can.`, MINUTE)
+  if (s.slow && s.slow.ms >= SLOW) say(`slow:${s.slow.name}`, `What comes from ${s.slow.name} is up to ${mins(s.slow.ms)} late: it answers slowly, or there is much to ask. The other checks are on time.`, MINUTE)
   if (s.disk && s.disk.free < fullDisk(s.disk.total)) say('disk', `The disk is nearly full: ${size(s.disk.free)} free of ${size(s.disk.total)}. Soon nothing can be stored.`)
   else if (s.disk && s.disk.free < lowDisk(s.disk.total)) say('space', `Little disk space is left: ${size(s.disk.free)} free of ${size(s.disk.total)}. An update may not have room.`)
   if (s.memory.free < LOW_MEMORY) say('memory', `Little memory is left: ${size(s.memory.free)} free of ${size(s.memory.total)}.`, 5 * MINUTE)
@@ -44,30 +52,36 @@ export function judge(s: Sample, now: number, startedAt: number): { id: string; 
   return out
 }
 // The only ones worth a notification: without them sitegarden stops doing what it is there for. At most once a day each.
+const TTL = 7200 // seconds: a phone that was off for longer sees it on the map
 const URGENT: Record<string, string> = { checks: 'The checks have stopped', disk: 'The server’s disk is nearly full' }
 
 interface Deps {
-  db: Db
+  db: Pick<Db, 'kv' | 'attempt'>
   dir: string
   sample: () => Omit<Sample, 'disk' | 'memory'>
   push: { any(): boolean; send(m: Message): void }
   changed: (problems: Problem[]) => void
+  redact?: (s: string) => string
   now?: () => number
   measure?: () => Promise<Pick<Sample, 'disk' | 'memory'>>
 }
-export function createHealth({ db, dir, sample, push, changed, now = Date.now, measure = () => machine(dir) }: Deps) {
+export function createHealth({ db, dir, sample, push, changed, redact = (s) => s, now = Date.now, measure = () => machine(dir) }: Deps) {
   const kv = db.kv('_health'), startedAt = now(), seen = new Map<string, number>(), told = new Map(Object.entries((kv.get('told') ?? {}) as Record<string, number>))
+  const calm = new Set<string>() // what this process has seen being well
   let problems: Problem[] = [], last: Sample | null = null, timer: ReturnType<typeof setInterval> | undefined
   // Once a day, also over a restart. When the disk takes nothing more, this process still remembers.
   function tell(p: Problem) {
     const t = now(), was = told.get(p.id)
     if (!URGENT[p.id] || !push.any() || (was !== undefined && Math.abs(t - was) < DAY)) return
+    const save = () => db.attempt(() => kv.set('told', Object.fromEntries(told)))
+    if (!save() && !calm.has(p.id)) return // it cannot be noted, and it was like this when the server started: the one before has told it, and each restart would again
+    try { push.send({ title: URGENT[p.id], body: p.text, tag: `server:${p.id}`, urgent: true, ttl: TTL }) } catch (e) { return log.error(`[health] could not notify: ${(e as Error).message}`) } // tried again at the next look
     told.set(p.id, t)
-    try { kv.set('told', Object.fromEntries(told)) } catch { /* the disk is full */ }
-    try { push.send({ title: URGENT[p.id], body: p.text, tag: `server:${p.id}`, urgent: true }) } catch (e) { log.error(`[health] could not notify: ${(e as Error).message}`) }
+    save()
   }
   async function look() {
-    const s = (last = { ...sample(), ...await measure() }), t = now(), found = judge(s, t, startedAt)
+    const s = (last = { ...sample(), ...await measure() }), t = now(), found = judge(s, t, startedAt).map((p) => ({ ...p, text: redact(p.text) }))
+    for (const id of Object.keys(URGENT)) if (!found.some((p) => p.id === id)) calm.add(id)
     for (const id of seen.keys()) if (!found.some((p) => p.id === id)) seen.delete(id)
     const before = problems
     problems = found.flatMap(({ id, text, after }) => {

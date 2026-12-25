@@ -182,6 +182,8 @@ export function createHost({ baseDir, db, http = createHttp({ secrets: createSec
     })),
     checks: () => [...checks.values()].map((c) => c.def),
     action: (id: string) => actions.get(id),
+    // The name of the service a check asks, for people.
+    service: (check: string) => { const p = checks.get(check)?.plugin; return [...sources].find((s) => s.plugin === p)?.name ?? check },
     // What the plugins with a running check cannot use now. `active`: keys (`check@node`) of the checks that run.
     problems(active: Set<string>) {
       const on = new Set([...active].map((k) => k.slice(0, k.indexOf('@'))))

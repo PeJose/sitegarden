@@ -93,6 +93,8 @@ export function createDeploys(ctx: Pick<PluginContext, 'http' | 'secret' | 'stor
     const was = stored(p), next = past(was, d)
     if (JSON.stringify(next) !== JSON.stringify(was)) ctx.store.kv.set(pastKey(p), next)
   }
+  // What GitHub says next replaces it anyway, so a full disk is no reason to stop.
+  const trySave = (p: Pin, d: Deploys) => { try { save(p, d) } catch { /* the server says so in its log */ } }
   function get(p: Pin): Deploys {
     const k = keyOf(p)
     let d = known.get(k)
@@ -137,7 +139,7 @@ export function createDeploys(ctx: Pick<PluginContext, 'http' | 'secret' | 'stor
     const a = d.ask
     if (!a || a.state === 'sending') return
     const seen = d.at - a.at // how long after the start the list was read
-    const claim = (r: DeployRun, likely: boolean) => { d.mine = { run: r.id, attempt: r.attempt, by: a.by, likely }; d.ask = null; d.note = null }
+    const claim = (r: DeployRun, likely: boolean) => { d.mine = { run: r.id, attempt: r.attempt, by: a.by, likely, asked: a.act === 'deploy' ? a.at : undefined }; d.ask = null; d.note = null }
     const drop = (text: string) => { d.ask = null; d.note = { text, at: now() } }
     if (a.act === 'rerun') {
       const r = d.runs.find((x) => x.id === a.run)
@@ -224,7 +226,7 @@ export function createDeploys(ctx: Pick<PluginContext, 'http' | 'secret' | 'stor
       const early = wait(), held = github.held(true)
       if (early) return early
       if (held) return no('failed', `${held.text} Nothing was started.`, target)
-      try { await read(p, d) } catch (e) { return no('failed', `${(e as Error).message} Nothing was started.`, target) } finally { flow(n, p, d); save(p, d) }
+      try { await read(p, d) } catch (e) { return no('failed', `${(e as Error).message} Nothing was started.`, target) } finally { flow(n, p, d); trySave(p, d) }
       const late = wait(), newest = d.runs[0]
       if (late) return late
       if (act === 'rerun' && (newest?.id !== run || newest?.state !== 'failed')) return no('refused', newest?.id !== run ? 'There is a newer deploy, so the old one is not run again.' : 'This deploy did not fail, so there is nothing to run again.', target)
@@ -236,7 +238,7 @@ export function createDeploys(ctx: Pick<PluginContext, 'http' | 'secret' | 'stor
         ask.state = r.is === 'yes' ? 'taken' : 'lost'
         if (r.is === 'yes' && act === 'deploy' && id(r.json?.workflow_run_id) && r.json.workflow_run_id > ask.after) ask.run = r.json.workflow_run_id
       }
-      flow(n, p, d); save(p, d)
+      flow(n, p, d); trySave(p, d)
       if (r.is === 'no') return no('failed', `${r.text} Nothing was started.`, target)
       if (r.is === 'lost') return { ok: true, lost: true, say: 'GitHub did not answer, so it may or may not have started. The server is looking and sends nothing again.', target }
       return { ok: true, say: act === 'rerun' ? 'The failed jobs run again.' : ask.run ? `Deploy started (run ${ask.run}).` : 'Deploy started. GitHub has not shown its run yet.', target: label(p, ask.run ?? undefined) }
@@ -286,7 +288,7 @@ export function createDeploys(ctx: Pick<PluginContext, 'http' | 'secret' | 'stor
         await read(p, d).catch(() => {})
         settle(d)
         flow(n, p, d)
-        if (JSON.stringify(d) !== before) save(p, d)
+        if (JSON.stringify(d) !== before) trySave(p, d)
         return true
       })
       if (!looked) flow(n, p, d) // the config may have changed
@@ -302,9 +304,10 @@ export function createDeploys(ctx: Pick<PluginContext, 'http' | 'secret' | 'stor
     deploys: (n: CheckNode, token = false): DeployRow[] => {
       const p = pinOf(n)!, d = get(p), list = past(stored(p), d), a = d.ask, on = `https://github.com/${p.repo}/actions`
       const asked = a?.act === 'deploy' && a.state === 'taken' && !list.some((r) => r.id === a.run) // GitHub said yes and has not shown it yet
-        ? [{ id: `${p.repo}:asked`, title: 'Just started, GitHub has not shown it yet', name: p.workflow, branch: p.ref, who: '', state: 'waiting', live: true, at: a.at, ms: null, url: a.run ? `${on}/runs/${a.run}` : on, by: token ? undefined : a.by }] : []
+        ? [{ id: a.run ? `${p.repo}:${a.run}` : `${p.repo}:asked ${a.at}`, title: 'Just started, GitHub has not shown it yet', name: p.workflow, branch: p.ref, who: '', state: 'waiting', live: true, at: a.at, ms: null, url: a.run ? `${on}/runs/${a.run}` : on, by: token ? undefined : a.by }] : []
       return [...asked, ...list.map(({ id: run, attempt, title, name, who, state: s, live, at, ms, by }) => ({
         id: `${p.repo}:${run}`, title: title || `Run ${run}`, name: attempt > 1 ? `${name}, attempt ${attempt}` : name, branch: p.ref, who, state: s, live, at, ms, url: `${on}/runs/${run}`, by: token ? undefined : by,
+        was: d.mine?.run === run && d.mine.asked ? `${p.repo}:asked ${d.mine.asked}` : undefined,
       }))]
     },
     start: (n: CheckNode, by: string, was?: Partial<Record<string, string>>) => begin(n, by, 'deploy', was),

@@ -91,7 +91,8 @@ export function createPush({ db, secrets, request, allowed = () => true, subject
   const name = (d: PushDevice) => `device ${d.id} (${d.label}) at ${new URL(d.endpoint).host}`
 
   // Grows with every message, over restarts and a clock set back, so the worker can tell which of two is newer.
-  const stamp = () => { const at = Math.max(now(), Number(kv.get('last') ?? 0) + 1); kv.set('last', at); return at }
+  let newest = 0
+  const stamp = () => { newest = Math.max(now(), Number(kv.get('last') ?? 0) + 1, newest + 1); db.attempt(() => kv.set('last', newest)); return newest }
 
   async function attempt(d: PushDevice, m: Message & { at?: number }): Promise<{ outcome: Outcome; retry?: boolean; wait?: number; why?: string }> {
     const { urgent, ttl = 86_400 } = m, v = vapid()
@@ -110,7 +111,7 @@ export function createPush({ db, secrets, request, allowed = () => true, subject
       const why = (e as Error).message.replace(/https?:\/\/\S+/g, 'another address') // the text may name the endpoint
       return { outcome: 'unreachable', why, retry: !/^(blocked|more than|unsupported|message of)/.test(why) }
     }
-    if (res.status >= 200 && res.status < 300) { db.pushDelivered(d.id, now()); return { outcome: 'ok' } }
+    if (res.status >= 200 && res.status < 300) { db.attempt(() => db.pushDelivered(d.id, now())); return { outcome: 'ok' } }
     const why = `HTTP ${res.status}`
     if (res.status === 404 || res.status === 410) {
       db.removePushDevice(d.id)
@@ -169,8 +170,8 @@ export function createPush({ db, secrets, request, allowed = () => true, subject
   return {
     key: () => vapid()?.publicKey ?? null,
     any: () => audience().length > 0,
-    // How many devices did not get their last message, and why the latest of them did not.
-    failing() { const all = audience().flatMap((d) => failing.get(d.id) ?? []); return { devices: all.length, why: all.sort((a, b) => b.at - a.at)[0]?.why ?? null } },
+    // How many devices did not get their last message, and why the latest of them did not. After a day without another one it is old news.
+    failing() { const all = audience().flatMap((d) => failing.get(d.id) ?? []).filter((f) => Math.abs(now() - f.at) < 1440 * MINUTE); return { devices: all.length, why: all.sort((a, b) => b.at - a.at)[0]?.why ?? null } },
     // `user` null: auth is off, and everyone sees every device.
     devices: (user: string | null) => db.pushDevices().filter((d) => user === null || d.user === user),
     // `sync`: the page or the worker reports the subscription it has, without anyone asking. That does not bring back a device that was removed in Settings.

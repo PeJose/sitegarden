@@ -7,8 +7,8 @@ export const SDK_VERSION = '1.8.0'
 
 export type Disposer = () => void
 export type Status = 'ok' | 'degraded' | 'down' | 'working' | 'paused' | 'unknown'
-// One run of a deploy, for the list of all deploys. `state` ends as passed, failed or something else in one word; `live`: it is not over. ms: how long it took. url: where to read more. by: who started it here. id: its own in the plugin.
-export interface DeployRow { id: string; title: string; name: string; branch: string; who: string; state: string; live: boolean; at: number; ms: number | null; url: string; by?: string }
+// One run of a deploy, for the list of all deploys. `state` ends as passed, failed or something else in one word; `live`: it is not over. ms: how long it took. url: where to read more. by: who started it here. id: its own in the plugin. was: the id it had before the service gave it one, so that its row stays where it is.
+export interface DeployRow { id: string; title: string; name: string; branch: string; who: string; state: string; live: boolean; at: number; ms: number | null; url: string; by?: string; was?: string }
 export interface CheckNode { id: string; type: string; [k: string]: unknown }
 // soon: run again in this many milliseconds, when that is earlier than `every` says.
 // ms: response time, when the check measured one. same: nothing changed since the last result, so with the same status and detail only its time is stored.

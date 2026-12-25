@@ -32,7 +32,7 @@ export function parseCursor(v: string | undefined): { at: number; source: 'e' | 
 export function activity(db: Db, { before, kinds = KINDS, limit = 100, people, only }: Query): { entries: Entry[]; next: string | null } {
   const c = parseCursor(before) ?? { at: LAST, source: 'e', id: LAST }, rows = new Map<string, Row>(), want = limit + 1
   const put = (r: Row) => rows.set(`${r.source}${r.id}`, r)
-  for (const kind of kinds) for (const type of TYPES[kind] ?? []) {
+  for (const kind of new Set(kinds)) for (const type of TYPES[kind] ?? []) {
     const of: ([string, string?] | [])[] = !only ? [[]] : kind === 'config' ? [] : [...only.nodes.map((n): [string] => [n]), ...(kind === 'deploys' ? only.sources.map((s): [string, string] => [s.from, s.to]) : [])]
     for (const x of of) for (const e of db.logged(type, x, c.at, c.source === 'e' ? c.id : 0, want)) put({ at: e.at, source: 'e', id: e.id, entry: () => event(e.id, e.at, type, JSON.parse(e.data)) })
   }

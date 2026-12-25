@@ -211,7 +211,7 @@ export function createGithub(ctx: Pick<PluginContext, 'http' | 'secret' | 'store
       const turn = queue.then(() => visit(repo, r, asked))
       queue = turn.catch(() => {})
       const looked = await turn, after = all()
-      if (JSON.stringify(r) !== stored) ctx.store.cache.set(k, r)
+      if (JSON.stringify(r) !== stored) try { ctx.store.cache.set(k, r) } catch { /* a full disk; it is asked for again after a restart */ }
       told.set(node.id, after)
       if (asked || before !== after) return status(r, pinned())
       return looked || first ? { ...status(r, pinned()), same: true } : undefined

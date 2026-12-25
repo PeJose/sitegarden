@@ -20,7 +20,10 @@ export function createBus(db: Db, redact = (s: string) => s) {
     db,
     pruned: () => (kv.get('pruned') as number | undefined) ?? null, // when old rows were last moved away, which is done every day
     emit(type: string, data: unknown) {
-      const e = db.append(type, scrub(data))
+      const d = scrub(data)
+      let e: StoredEvent = { id: 0, at: Date.now(), type, data: d } // an id no page waits for
+      // Not stored (a full disk): the pages that are open are told all the same, without an id.
+      if (!db.attempt(() => { e = db.append(type, d) })) open.forEach((f) => f(type, d && typeof d === 'object' ? { ...d, unsaved: true } : d))
       listeners.forEach((f) => f(e))
       return e
     },

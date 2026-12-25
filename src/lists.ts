@@ -5,9 +5,19 @@ import { live } from './live/store'
 export const ACTIVITY = 'tab:essentials:activity'
 let take: ((tab: string) => void) | undefined, focus = false, filter: string | null = null
 export function onOpenList(f: (tab: string) => void) { take = f; return () => { if (take === f) take = undefined } }
-export function openList(tab: string, start?: string) { focus = true; filter = start ?? null; take?.(tab) }
+export function openList(tab: string, start?: string) { cameFrom(); focus = true; filter = start ?? null; take?.(tab) }
 export const wantsFocus = () => { const f = focus; focus = false; return f }
 export const startFilter = () => { const f = filter; filter = null; return f }
+
+// Closing a list gives the focus back to what opened it, or else to the button that opens it, or the one that shows the menu this is in.
+let from: Element | null = null
+export const cameFrom = () => { from = document.activeElement }
+export function goBack(tab: string) {
+  const all = [from, document.querySelector(`[data-list="${CSS.escape(tab)}"]`), document.querySelector('.hero-tab'), document.querySelector('.peek')]
+  from = null
+  const to = all.find((x): x is HTMLElement => x instanceof HTMLElement && x !== document.body && x.isConnected && !x.closest('[inert]') && x.getClientRects().length > 0)
+  to?.focus({ preventScroll: true })
+}
 
 const SPACING = 1500
 // Runs `f` soon after news that `wanted` accepts came, however much comes at once, and after the page was away. Nothing is asked on a timer.

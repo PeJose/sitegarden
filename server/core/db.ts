@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import { log } from './log'
 
 export interface StoredEvent { id: number; at: number; type: string; data: unknown }
 export interface Rev { rev: number; at: number; source: string; yaml: string }
@@ -29,6 +30,7 @@ const TROUBLE = "(type != 'node.status' OR json_extract(data, '$.status') IN ('d
 // Everything the server remembers besides render artifacts. One writer, WAL; `user_version` is for later migrations.
 export function openDb(file: string, now = Date.now) {
   const db = new DatabaseSync(file)
+  const undo = () => { try { db.exec('ROLLBACK') } catch { /* SQLite has done it already, as it does when the disk is full */ } }
   db.exec('PRAGMA journal_mode=WAL')
   if ((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version < 1) {
     db.exec(`
@@ -100,7 +102,7 @@ export function openDb(file: string, now = Date.now) {
         END;
         PRAGMA user_version=7;
         COMMIT`)
-    } catch (e) { db.exec('ROLLBACK'); throw e }
+    } catch (e) { undo(); throw e }
   }
   if ((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version < 8) {
     // Phone notifications. A device removed in Settings leaves the hash of its endpoint in push_removed, so it does not sign up again by itself.
@@ -148,7 +150,38 @@ export function openDb(file: string, now = Date.now) {
   const trimRefused = q("DELETE FROM audit WHERE result = 'refused' AND id NOT IN (SELECT id FROM audit WHERE result = 'refused' ORDER BY at DESC, id DESC LIMIT ?)"), trimRest = q("DELETE FROM audit WHERE result != 'refused' AND id NOT IN (SELECT id FROM audit WHERE result != 'refused' ORDER BY at DESC, id DESC LIMIT ?)")
   const olderAudit = q<AuditRow>('SELECT * FROM audit WHERE (at, id) < (?, ?) ORDER BY at DESC, id DESC LIMIT ?')
   const logged = (['', `AND ${NODE} = ?`, `AND ${NODE} = ? AND json_extract(data, '$.to') = ?`]).map((of) => ['events', 'archive_events'].map((t) => q<{ id: number; at: number; type: string; data: string }>(`SELECT id, at, type, data FROM ${t} WHERE ${LOGGED} AND type = ? ${of} AND ${TROUBLE} AND (at, id) < (?, ?) ORDER BY at DESC, id DESC LIMIT ?`)))
+  // For what may be lost: with a full disk the server goes on and says so in the log, now and then. False: it was not stored.
+  let said = -Infinity
+  function attempt(f: () => void): boolean {
+    try { f(); return true } catch (e) {
+      if (Math.abs(now() - said) > 600_000) { said = now(); log.error(`[db] could not store something, going on without it: ${(e as Error).message}`) }
+      return false
+    }
+  }
+  // Results that could not be stored, one for each check, until a later one can: the map shows them all the same. change: when it became this status, for `statusChanges`.
+  const loose = new Map<string, { row: Snapshot; change?: StatusChange }>()
+  function withLoose(rows: Snapshot[], node?: string) {
+    const mine = [...loose.values()].map((l) => l.row).filter((r) => node === undefined || r.node === node)
+    return mine.length ? [...rows.filter((r) => !loose.has(`${r.check_id}@${r.node}`)), ...mine].sort((a, b) => a.node < b.node ? -1 : a.node > b.node ? 1 : a.check_id < b.check_id ? -1 : 1) : rows
+  }
+  function keepLoose(row: Snapshot) {
+    const key = `${row.check_id}@${row.node}`, before = withLoose(ofNode.all(row.node), row.node).find((r) => r.check_id === row.check_id)
+    loose.set(key, { row, change: before?.status === row.status ? loose.get(key)?.change : { check_id: row.check_id, prev: before?.status ?? null, at: row.at } })
+  }
+  function saveSnapshot(node: string, checkId: string, status: string, detail?: string | null, ms?: number | null) {
+    const at = now(), stored = attempt(() => {
+      db.exec('BEGIN')
+      try {
+        upsert.run(node, checkId, status, at, detail ?? null, ms ?? null) // its triggers fill status_changes
+        hist.run(node, checkId, status, at, detail ?? null, ms ?? null)
+        db.exec('COMMIT')
+      } catch (e) { undo(); throw e }
+    })
+    if (stored) loose.delete(`${checkId}@${node}`)
+    else keepLoose({ node, check_id: checkId, status, at, detail: detail ?? null, ms: ms ?? null })
+  }
   return {
+    attempt,
     append(type: string, data: unknown): StoredEvent {
       const at = now(), r = insEvent.run(at, type, JSON.stringify(data))
       return { id: Number(r.lastInsertRowid), at, type, data }
@@ -174,7 +207,7 @@ export function openDb(file: string, now = Date.now) {
         q('DELETE FROM push_removed WHERE at < ?').run(now() - 365 * 86_400_000)
         db.exec('COMMIT')
         return n
-      } catch (e) { db.exec('ROLLBACK'); throw e }
+      } catch (e) { undo(); throw e }
     },
     addSession: (idHash: string, user: string, expires: number) => void insSession.run(idHash, user, now(), expires),
     session: (idHash: string, at: number) => getSession.get(idHash, at), // undefined when unknown or expired
@@ -207,21 +240,22 @@ export function openDb(file: string, now = Date.now) {
     trimAudit: (refused: number, rest: number) => { trimRefused.run(refused); trimRest.run(rest) },
     audit: (limit: number) => listAudit.all(limit), // newest first
     auditBefore: (at: number, id: number, limit: number) => olderAudit.all(at, id, limit),
-    saveSnapshot(node: string, checkId: string, status: string, detail?: string, ms?: number) {
-      const at = now()
-      db.exec('BEGIN')
-      try {
-        upsert.run(node, checkId, status, at, detail ?? null, ms ?? null) // its triggers fill status_changes
-        hist.run(node, checkId, status, at, detail ?? null, ms ?? null)
-        db.exec('COMMIT')
-      } catch (e) { db.exec('ROLLBACK'); throw e }
-    },
+    saveSnapshot,
     // The same result again: only its time changes, no history row and no status change.
-    touchSnapshot: (node: string, checkId: string) => void touch.run(now(), node, checkId),
+    touchSnapshot(node: string, checkId: string) {
+      const l = loose.get(`${checkId}@${node}`)?.row
+      if (l) return saveSnapshot(node, checkId, l.status, l.detail, l.ms)
+      if (attempt(() => touch.run(now(), node, checkId))) return
+      const row = ofNode.all(node).find((r) => r.check_id === checkId)
+      if (row) keepLoose({ ...row, at: now() })
+    },
     history: (node: string, limit: number) => recent.all(node, limit).reverse(), // oldest first
-    snapshots: () => q<Snapshot>('SELECT * FROM snapshots ORDER BY node, check_id').all(),
-    nodeSnapshots: (node: string) => ofNode.all(node),
-    statusChanges: (node: string) => changes.iterate(node) as Iterable<unknown> as Iterable<StatusChange>, // newest first, read as far as the caller goes
+    snapshots: () => withLoose(q<Snapshot>('SELECT * FROM snapshots ORDER BY node, check_id').all()),
+    nodeSnapshots: (node: string) => withLoose(ofNode.all(node), node),
+    *statusChanges(node: string): Iterable<StatusChange> { // newest first, read as far as the caller goes
+      yield* [...loose.values()].flatMap((l) => l.row.node === node && l.change ? [l.change] : []).sort((a, b) => b.at - a.at)
+      yield* changes.iterate(node) as Iterable<unknown> as Iterable<StatusChange>
+    },
     // The status each node was last announced with.
     announced: () => new Map(q<{ node: string; status: string }>('SELECT node, status FROM node_status').all().map((r) => [r.node, r.status])),
     setAnnounced: (node: string, status?: string) => void (status ? putStatus.run(node, status) : delStatus.run(node)),
@@ -243,7 +277,7 @@ export function openDb(file: string, now = Date.now) {
         insRev.run(l + 1, now(), source, yaml)
         db.exec('COMMIT')
         return l + 1
-      } catch (e) { db.exec('ROLLBACK'); throw e }
+      } catch (e) { undo(); throw e }
     },
     close: () => db.close(),
   }

@@ -15,13 +15,15 @@ status() {
   say "$1 $2"
   docker exec "$(container)" sh -c 'mkdir -p /data/update && echo "$1 $2" > /data/update/status.tmp && mv /data/update/status.tmp /data/update/status' sh "$1" "$2" </dev/null || say "could not record the status"
 }
+# The version, and "map" when it could load the config (from 1.10.0 on)
 running_version() {
-  docker exec "$(container)" node -e "fetch('http://127.0.0.1:8787/api/health').then(r=>r.json()).then(j=>console.log(j.version),()=>process.exit(1))" </dev/null 2>/dev/null
+  docker exec "$(container)" node -e "fetch('http://127.0.0.1:8787/api/health').then(r=>r.json()).then(j=>console.log(j.version+(j.map===true?' map':'')),()=>process.exit(1))" </dev/null 2>/dev/null
 }
 healthy() {
-  local version=$1 deadline=$((SECONDS + wait_s))
+  local version=$1 map=${2:-} answer deadline=$((SECONDS + wait_s))
   while ((SECONDS < deadline)); do
-    [[ $(running_version || true) == "$version" ]] && return 0
+    answer=$(running_version || true)
+    [[ $answer == "$version map" || ( $answer == "$version" && -z $map ) ]] && return 0
     sleep 2
   done
   return 1
@@ -50,11 +52,14 @@ tidy() {
 }
 
 update() {
-  local new=$1 old file
+  local new=$1 old file had
   [[ $new =~ ^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$ ]] || { say "ignored a request that is not a version"; return 1; }
   old=$(docker exec "$(container)" node -p "require('/app/package.json').version" </dev/null)
   [[ $old =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { say "unknown running version"; return 1; }
   [[ $new != "$old" && $(printf '%s\n' "$old" "$new" | sort -V | tail -1) == "$new" ]] || { say "ignored $new: not newer than $old"; return 1; }
+
+  had=$(running_version || true) # a config that did not load before is no reason to go back
+  had=${had#"$old"}
 
   status updating "$new"
   docker tag "$(docker inspect -f '{{.Image}}' "$(container)")" "$image:$old"
@@ -67,7 +72,7 @@ update() {
     status failed "$new"
     return 1
   fi
-  if compose "$new" up -d sitegarden && healthy "$new"; then
+  if compose "$new" up -d sitegarden && healthy "$new" "$had"; then
     docker tag "$image:$new" "$image:latest"
     status "done" "$new"
     tidy "$old" "$new"

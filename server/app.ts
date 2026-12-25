@@ -13,7 +13,7 @@ import { apply, want } from './apply'
 import { computePlan, estimateMs, missing } from './plan'
 import { createAuth } from './auth'
 import { addEstate, authConfig, bootstrap, canEditConfig, bus, db, flows, forgetPosition, host, http, latestYaml, loadGraph, loadPositions, offered, paths, removeLastEstate, savePositions, schemaJson, secretWarnings, secrets, setNode, setPlugin, TokenError, tokenPins, tokenSections, toRenderConfig, validate } from './config'
-import { activity, KINDS, type Kind } from './core/activity'
+import { activity, KINDS } from './core/activity'
 import { createAudit, type Outcome } from './core/audit'
 import { eventsHandler } from './core/events'
 import { log } from './core/log'
@@ -66,7 +66,8 @@ app.use('/api/*', act)
 app.use('/a/*', act)
 const VERSION = (JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../package.json'), 'utf8')) as { version: string }).version
 const startedAt = Date.now()
-app.get('/api/health', (c) => c.json({ ok: true, version: VERSION }, 200, { 'Cache-Control': 'no-store' }))
+// `map`: whether the config could be loaded. deploy/update.sh takes a version back that cannot load what the one before could.
+app.get('/api/health', (c) => c.json({ ok: true, version: VERSION, map: !!graph.get() }, 200, { 'Cache-Control': 'no-store' }))
 
 const demo = () => host.plugins().some((p) => p.id === 'mock' && p.status === 'loaded')
 const guard = async (c: Context, next: Next) => canEditConfig(c) ? next() : c.json({ error: 'config changes need an authorized user' }, 403)
@@ -293,8 +294,8 @@ app.get('/api/activity', (c) => {
   return c.json({
     readOnly: mode.readOnly, people: trusted(c),
     ...activity(db, {
-      before, people: trusted(c), limit: Math.min(Math.max(Math.trunc(Number(limit)) || 100, 1), 200), kinds: kinds === undefined ? KINDS : kinds.split(',').filter((k): k is Kind => (KINDS as readonly string[]).includes(k)),
-      only: node || estate ? { nodes: [...ids], sources: (g?.edges ?? []).filter((e) => e.type === 'deploy' && ids.has(e.to) && !ids.has(e.from)), named: (t) => names.some((x) => t === x || t.startsWith(`${x} `) || t.startsWith(`${x}:`)) } : undefined,
+      before, people: trusted(c), limit: Math.min(Math.max(Math.trunc(Number(limit)) || 100, 1), 200), kinds: kinds === undefined ? KINDS : KINDS.filter((k) => kinds.split(',').includes(k)),
+      only: node || estate ? { nodes: [...ids], sources: [...new Map((g?.edges ?? []).filter((e) => e.type === 'deploy' && ids.has(e.to) && !ids.has(e.from)).map((e) => [`${e.from}>${e.to}`, e])).values()], named: (t) => names.some((x) => t === x || t.startsWith(`${x} `) || t.startsWith(`${x}:`)) } : undefined,
     }),
   }, 200, { 'Cache-Control': 'no-store' })
 })
@@ -302,7 +303,7 @@ app.get('/api/activity', (c) => {
 const DEPLOYS = 200
 app.get('/api/deploys', (c) => {
   const on = scheduler.active(), kinds = host.checks().filter((k) => k.deploys), all = graph.get()?.nodes.flatMap((n) => kinds.filter((k) => on.has(`${k.id}@${n.id}`)).map((k) => ({ n, k }))) ?? []
-  const rows = all.flatMap(({ n, k }) => k.deploys!(n, { token: isToken(c) }).map((d) => ({ ...d, node: n.id }))).sort((a, b) => +b.live - +a.live || b.at - a.at)
+  const rows = all.flatMap(({ n, k }) => k.deploys!(n, { token: isToken(c) }).map((d) => ({ ...d, id: `${n.id} ${d.id}`, was: d.was && `${n.id} ${d.was}`, node: n.id }))).sort((a, b) => +b.live - +a.live || b.at - a.at)
   const quiet = all.flatMap(({ n, k }) => db.nodeSnapshots(n.id).filter((s) => s.check_id === k.id && s.status === 'unknown').map((s) => ({ node: n.id, why: s.detail })))
   return c.body(secrets.redact(JSON.stringify({ checks: kinds.map((k) => k.id), watched: all.length, quiet, rows: rows.slice(0, DEPLOYS) })), 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
 })
@@ -336,13 +337,13 @@ export const alerts = createAlerts({ db, push, scheduler, held: flows.arriving, 
 bus.on(alerts.on)
 // How sitegarden itself is doing: a problem shows at the watchtower, and is no part of how many nodes are well.
 export const health = createHealth({
-  db, dir: DATA, push, changed: (problems) => bus.emit('server.health', { problems }),
-  sample: () => ({ lag: scheduler.lag(), pruned: bus.pruned(), plugins: host.plugins().filter((p) => p.status === 'failed').map((p) => p.id), sources: host.problems(scheduler.active()), undelivered: push.failing().devices > 0 }),
+  db, dir: DATA, push, redact: secrets.redact, changed: (problems) => bus.emit('server.health', { problems }),
+  sample: () => { const { late, idle, slow } = scheduler.behind(); return { late, idle, slow: slow && { name: host.service(slow.check), ms: slow.ms }, map: !!graph.get(), pruned: bus.pruned(), plugins: host.plugins().filter((p) => p.status === 'failed').map((p) => p.id), sources: host.problems(scheduler.active()), undelivered: push.failing().devices > 0 } },
 })
 const sizes = createSizes(DATA, ART)
 app.get('/api/server', async (c) => {
   const s = health.last(), { db: stored, map } = await sizes(), failing = trusted(c) ? push.failing() : null // devices belong to people
-  return c.json({ problems: health.problems(), lag: s?.lag ?? null, disk: s?.disk ?? null, memory: s?.memory ?? null, archived: bus.pruned(), db: stored, map, checks: scheduler.active().size, undelivered: failing?.devices ? failing : null, update: updates.waiting(), backup: updates.backup() }, 200, { 'Cache-Control': 'no-store' })
+  return c.json({ problems: health.problems(), lag: s?.late ?? null, disk: s?.disk ?? null, memory: s?.memory ?? null, archived: bus.pruned(), db: stored, map, checks: scheduler.active().size, undelivered: failing?.devices ? failing : null, update: updates.waiting(), backup: updates.backup() }, 200, { 'Cache-Control': 'no-store' })
 })
 paths.edges = () => graph.get()?.edges ?? []
 paths.followed = (k) => scheduler.active().has(k)
@@ -436,9 +437,10 @@ export function start(port: number, addr = '127.0.0.1') {
   if (issue) return Promise.reject(new Error(issue))
   const watcher = fs.watch(DATA, debounce(30, () => { const k = key(currentRelease()); if (k && k !== last) { last = k; bus.emit('release', k) } }))
   return new Promise<{ port: number; close(): void }>((resolve) => {
-    const server = serve({ fetch: app.fetch, port, hostname: addr }, (i) => {
+    const server = serve({ fetch: app.fetch, serverOptions: { keepAliveTimeout: 65_000, headersTimeout: 66_000 }, // longer than proxies and browsers keep a connection: closing it first breaks a request that is just being sent
+      port, hostname: addr }, (i) => {
       log.info(`[server] http://localhost:${i.port}`)
-      noteVersion(fresh)
+      db.attempt(() => noteVersion(fresh))
       void reloaded()
       health.start()
       const updateTimer = setInterval(() => void updateTick(), 600_000).unref()
