@@ -5,6 +5,8 @@ import { parseEvery } from './scheduler'
 import type { CheckTypeDef, ShorthandDef } from './sdk'
 
 const STATUS = z.enum(['ok', 'degraded', 'down', 'working', 'paused', 'unknown'])
+// A link is opened with a tap in the owner's session, so it must never be script. Other schemes (mailto:, ssh:) and relative links stay allowed: refusing them would make stored configs invalid.
+const runsScript = (url: string) => /^(javascript|vbscript|data):$/.test(URL.parse(url, 'https://x.invalid')?.protocol ?? '')
 // The fields every node has. Mock-only fields stay under `mock:` until real checks replace them.
 const nodeBase = {
   id: z.string().min(1).describe('Unique node id'),
@@ -12,7 +14,7 @@ const nodeBase = {
   group: z.string().describe('Id of the group this node belongs to'),
   name: z.string().optional(),
   host: z.string().optional(),
-  links: z.array(z.object({ label: z.string(), url: z.string() })).optional(),
+  links: z.array(z.object({ label: z.string(), url: z.string().refine((u) => !runsScript(u), 'a link may not run script') })).optional(),
   notes: z.string().optional(),
   mock: z.object({ checks: z.array(z.string()).optional(), baseMs: z.number().optional(), initialStatus: STATUS.optional() }).optional().describe('Fake data for the mock UI'),
 }

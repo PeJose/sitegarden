@@ -1,11 +1,13 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import type { Context } from 'hono'
 import YAML from 'yaml'
 import type { Config, ConfigEstate, Positions } from '../src/gen/types'
 import { jsonSchema, parseGraph, type Graph } from './core/graph'
 import { openDb } from './core/db'
 import { createBus } from './core/events'
+import { createFlows, type Flow, type FlowResult } from './core/flows'
 import { createHttp } from './core/http'
 import { log, sink } from './core/log'
 import { createSecrets } from './core/secrets'
@@ -23,7 +25,10 @@ export const bus = createBus(db, secrets.redact)
 // Declared secrets that have no value: not an error, `sg plan` and the log say so.
 export const secretWarnings = (g: Graph) => secrets.missing(Object.keys(g.secrets))
 export const http = createHttp({ secrets })
-export const host = createHost({ baseDir: path.dirname(CONFIG_FILE), db, http, emit: bus.emit })
+// `edges`, `ended` and `followed` are filled in by app.ts, which has the running graph.
+export const paths: { edges: () => Graph['edges']; ended: (f: Flow, result: FlowResult) => void; followed: (check: string) => boolean } = { edges: () => [], ended: () => {}, followed: () => true }
+export const flows = createFlows({ db, emit: bus.emit, edges: () => paths.edges(), ended: (f, r) => paths.ended(f, r), followed: (k) => paths.followed(k) })
+export const host = createHost({ baseDir: path.dirname(CONFIG_FILE), db, http, emit: bus.emit, flows })
 let loaded = ''
 const pluginList = (text: string) => {
   try { const l = (YAML.parse(text) as { plugins?: unknown } | null)?.plugins; return withDemo(Array.isArray(l) ? l.filter((x): x is string => typeof x === 'string') : [], path.dirname(CONFIG_FILE)) } catch { return [] } // a syntax error is reported by parseGraph
@@ -63,6 +68,22 @@ export function authConfig(): Graph['auth'] {
 }
 // The one check point for config changes: with auth on, the request must have a user (the auth middleware sets it).
 export const canEditConfig = (c: Context) => !authConfig().enabled || !!c.get('user')
+// What a generated API token may not change, as it could get a deploy started that way (it may not start one itself): who may sign in, which code
+// the server loads, and what Deploy starts. Says what to do instead; null when there is nothing of it.
+export class TokenError extends Error {}
+const OR = 'or apply this with the server\'s own token (SITEGARDEN_API_TOKEN).'
+export function tokenSections(yaml: string): { auth: string | null; plugins: string | null } {
+  let was: Record<string, unknown> | null = null, is: Record<string, unknown> | null = null
+  try { is = YAML.parse(yaml); was = YAML.parse(latestYaml()) } catch { /* text that is no YAML is reported by parseGraph; next to an unreadable stored config everything is a change */ }
+  const differs = (k: string) => !isDeepStrictEqual(is?.[k], was?.[k])
+  return { auth: differs('auth') ? `A generated API token may not change "auth:". Leave that section as it is, ${OR}` : null, plugins: differs('plugins') ? `A generated API token may not change "plugins:". Turn the plugin on or off in Settings, ${OR}` : null }
+}
+const pin = (n: Graph['nodes'][number] & { deploy?: unknown; repo?: unknown }) => n.deploy && !n.mock ? { deploy: n.deploy, repo: n.repo ?? (n.links ?? []).map((l) => l.url).filter((u) => /^https:\/\/github\.com\//i.test(u)).sort() } : null
+export async function tokenPins(g: Graph): Promise<string | null> {
+  const was = new Map((await validate(latestYaml()).then((x) => x.nodes, () => [])).map((n) => [n.id, pin(n)]))
+  const ids = g.nodes.filter((n) => !isDeepStrictEqual(pin(n), was.get(n.id) ?? null)).map((n) => `"${n.id}"`)
+  return ids.length ? `A generated API token may not change what is deployed from ${ids.length > 5 ? `${ids.slice(0, 5).join(', ')} and ${ids.length - 5} more` : ids.join(', ')} (deploy, or the repo of a node with it). Choose the workflow in the app, ${OR}` : null
+}
 export function bootstrap() {
   if (!fs.existsSync(CONFIG_FILE)) return
   const rev = db.latestRev()
@@ -73,7 +94,7 @@ export const schemaJson = async (text?: string) => { await loadPlugins(text); re
 
 // What the render pipeline and the mock UI read: nodes and edges nested per group, mock fields flattened back onto the node.
 export function toRenderConfig(g: Graph): Config {
-  const drop = new Set(['checks', ...host.shorthands().map((s) => s.field)]) // the UI wants the final links and mock.checks, not the config that produced them
+  const drop = new Set(['checks', 'deploy', ...host.shorthands().map((s) => s.field)]) // the UI wants the final links and mock.checks, not the config that produced them
   const home = new Map(g.nodes.map((n) => [n.id, n.group]))
   return {
     accountSeed: g.world.seed,
@@ -122,6 +143,13 @@ export const setPlugin = (text: string, dir: string, on: boolean) => edit(text, 
   const list = seq(doc, 'plugins'), here = (item: unknown) => { const v = YAML.isScalar(item) ? item.value : item; return typeof v === 'string' && path.resolve(configDir, v) === dir }
   if (!on) list.items = list.items.filter((x) => !here(x))
   else if (!list.items.some(here)) { const rel = path.relative(configDir, dir); list.add(doc.createNode(rel.startsWith('.') ? rel : `./${rel}`)) }
+  return {}
+}).yaml
+// Sets fields on a node; null takes one out.
+export const setNode = (text: string, id: string, set: Record<string, unknown>) => edit(text, (doc) => {
+  const node = seq(doc, 'nodes').items.find((n) => YAML.isMap(n) && n.get('id') === id) as YAML.YAMLMap | undefined
+  if (!node) throw new Error(`no node "${id}" in the config`)
+  for (const [k, v] of Object.entries(set)) if (v === null) node.delete(k); else node.set(k, doc.createNode(v))
   return {}
 }).yaml
 // Bundled plugins with a switch in Settings, and whether their secrets have values (never the values).

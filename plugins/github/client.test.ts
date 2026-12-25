@@ -334,7 +334,7 @@ async function world(plugins: string[], file: string, text = yaml, slow = 0, han
   const c = clock(at), gh = fakeGithub({ 'acme/fernhill': repo({ runs: [run(10, FAIL)] }), 'acme/notes': repo() }, c.now)
   Date.now = c.now // the plugin takes the system's clock
   const db = openDb(path.join(dir, file), c.now), events: { type: string; data: any }[] = []
-  const host = createHost({ baseDir, db, http: { secretState: () => 'missing', forPlugin: (m: any) => { assert.ok(m.id !== 'github' || JSON.stringify(m.permissions) === '{"network":["api.github.com"],"secrets":["GITHUB_READ"],"actions":[]}'); return !slow || m.id !== 'github' ? gh.http : (u: string, i: any) => new Promise((ok, no) => void c.timers.set(() => { if (hang) no(new Error('timed out')); else gh.http(u, i).then(ok, no) }, slow)) } } as never })
+  const host = createHost({ baseDir, db, http: { secretState: () => 'missing', forPlugin: (m: any) => { assert.ok(m.id !== 'github' || JSON.stringify(m.permissions) === '{"network":["api.github.com"],"secrets":["GITHUB_READ","GITHUB_DEPLOY"],"actions":["deploy","rerun","cancel","deploy-options","deploy-setup"]}'); return !slow || m.id !== 'github' ? gh.http : (u: string, i: any) => new Promise((ok, no) => void c.timers.set(() => { if (hang) no(new Error('timed out')); else gh.http(u, i).then(ok, no) }, slow)) } } as never })
   await host.load(plugins)
   const graph = parseGraph(text, 'x.yaml', host.nodeTypes(), host.shorthands(), host.checkTypes())
   const s = createScheduler({ db, emit: (type, data) => events.push({ type, data }), random: () => 0.5, timers: c.timers, now: c.now })
@@ -375,11 +375,13 @@ test('a limit whose reset makes no sense is asked about less and less often', as
   assert.ok(s.asked().length <= 6)
 })
 
-test('slow or hung GitHub never holds up the other checks', async () => {
-  const text = `world: { seed: s }\ngroups: [{ id: g, label: G }]\nnodes:\n  - { id: site, type: site, group: g }\n${Array.from({ length: 20 }, (_, i) => `  - { id: r${i}, type: repo, group: g, repo: acme/r${i} }\n`).join('')}`
+const DEPLOY = { id: 2, name: 'Deploy', path: '.github/workflows/deploy.yml', state: 'active' }
+test('slow or hung GitHub never holds up the other checks, also while deploys run', async () => {
+  const text = `world: { seed: s }\ngroups: [{ id: g, label: G }]\nnodes:\n  - { id: site, type: site, group: g }\n${Array.from({ length: 20 }, (_, i) => `  - { id: r${i}, type: repo, group: g, repo: acme/r${i}${i < 6 ? ', deploy: { kind: workflow_dispatch, workflow: deploy.yml, ref: main }' : ''} }\n`).join('')}`
   for (const [slow, hang] of [[3000, false], [9000, false], [10_000, true]] as const) {
     const w = await world(['./plugins/essentials', './plugins/github'], `slow${slow}.db`, text, slow, hang), at: number[] = []
-    for (let i = 0; i < 20; i++) w.gh.repos[`acme/r${i}`] = repo()
+    for (let i = 0; i < 20; i++) w.gh.repos[`acme/r${i}`] = repo(i < 6 ? { workflows: [DEPLOY], runs: [run(10, { workflow_id: 2, path: DEPLOY.path, status: 'in_progress', conclusion: null })] } : {})
+    w.gh.limit = w.gh.left = 5000
     w.s.set(w.graph.nodes, [...w.host.checks(), { id: 'http', every: '30s', nodeTypes: ['site'], run: () => { at.push(w.c.now()); return { status: 'ok' } } }], [])
     await w.c.advance(10 * MIN)
     const n = at.length; w.s.refresh(); await w.c.advance(1)
@@ -388,6 +390,20 @@ test('slow or hung GitHub never holds up the other checks', async () => {
     assert.equal(at.length, again + 1, 'a confirmation runs at once')
     assert.ok(Math.max(...at.map((t, i) => t - (at[i - 1] ?? t))) <= 33_000)
     assert.ok(w.gh.log.length > 0 || hang)
+    if (!hang) assert.ok(w.db.snapshots().some((x) => x.check_id === 'deploy' && x.status === 'working'), 'deploys are followed meanwhile')
+    w.s.stop()
+  }
+})
+
+test('both checks share one line, and a failed deploy is left to the deploy check only on the branch it watches', async () => {
+  for (const [ref, status] of [['main', 'ok'], ['dev', 'degraded']]) {
+    const text = `world: { seed: s }\ngroups: [{ id: g, label: G }]\nnodes:\n  - { id: r, type: repo, group: g, repo: acme/r, deploy: { kind: workflow_dispatch, workflow: deploy.yml, ref: ${ref} } }\n`
+    const w = await world(['./plugins/essentials', './plugins/github'], `line-${ref}.db`, text), of = { workflow_id: 2, name: 'Deploy', path: DEPLOY.path }
+    w.gh.repos['acme/r'] = repo({ workflows: [DEPLOY], runs: [run(11, { ...of, ...FAIL }), run(10, { ...of, head_branch: 'dev' })] })
+    w.gh.limit = w.gh.left = 5000
+    assert.deepEqual(w.host.checks().map((c) => c.serial), ['github', 'github'])
+    await w.c.advance(10 * MIN)
+    assert.equal(w.db.snapshots().find((x) => x.check_id === 'github')?.status, status, ref)
     w.s.stop()
   }
 })
@@ -404,4 +420,28 @@ test('a restarted server knows how many repos it has before it asks about the fi
   await calm.c.advance(10 * MIN); calm.s.stop()
   const extra = again.gh.log.length - (calm.gh.log.length - before)
   assert.ok(extra <= 6, `${extra} requests more than without a restart`)
+})
+
+test('looks that cost more than usual are counted, and leave the last part of the limit alone', async () => {
+  const s = setup(Object.fromEntries(Array.from({ length: 4 }, (_, i) => [`acme/r${i}`, repo({ runs: [run(10)] })])))
+  s.gh.limit = s.gh.left = 120
+  let id = 200, least = Infinity
+  for (let m = 0; m < 6 * 60; m++) {
+    // Each time new failures that left the list at once: a look then asks for the long list, the workflows and three runs as well.
+    if (m % 10 === 0) for (const r of Object.values(s.gh.repos)) { r.runs = [...Array.from({ length: 95 }, () => run(id + 500, { event: 'pull_request', id: id++ + 5 })), run(id, { ...FAIL, workflow_id: id++ }), ...r.runs.filter((x) => x.conclusion === 'failure').slice(0, 5)].sort((a, b) => b.id - a.id) }
+    for (let i = 0; i < 4; i++) await s.look(`acme/r${i}`)
+    s.pass(MIN)
+    if (m > 60) least = Math.min(least, s.gh.left)
+  }
+  assert.ok(least > 12, `${least} left`)
+})
+
+test('a run that left the list while it was running is not shown as running for ever', async () => {
+  const s = setup({ 'acme/fernhill': repo({ runs: [run(12, { status: 'in_progress', conclusion: null }), run(11, { status: 'queued', conclusion: null }), run(10)] }) }, 'set')
+  await s.look(); s.pass(3 * MIN)
+  assert.deepEqual(s.details().runs!.map((r) => r.state), ['running', 'waiting', 'passed'])
+  const r = s.gh.repos['acme/fernhill']
+  r.runs = [run(140), ...Array.from({ length: 99 }, (_, i) => run(139 - i, { event: 'pull_request' })), ...r.runs]
+  await s.look()
+  assert.deepEqual(s.details().runs!.map((x) => [x.id, x.state]), [[140, 'passed'], [10, 'passed']])
 })

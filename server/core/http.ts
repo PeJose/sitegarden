@@ -38,7 +38,7 @@ export const checkedLookup = (lookup: Lookup, isBlocked = blocked): Lookup => ((
   })
 }) as Lookup
 
-export interface HttpInit { method?: string; headers?: Record<string, string>; body?: string | Uint8Array; allowPrivate?: boolean; timeoutMs?: number; maxBytes?: number }
+export interface HttpInit { method?: string; headers?: Record<string, string>; body?: string | Uint8Array; allowPrivate?: boolean; timeoutMs?: number; maxBytes?: number; redirect?: 'follow' | 'manual' } // manual: a redirect is the answer
 export interface HttpResponse { status: number; headers: Headers; text(): Promise<string>; json(): Promise<unknown> }
 
 // `isBlocked` is only replaced in tests: there is no public address a local test server could listen on.
@@ -70,7 +70,7 @@ export function createHttp({ secrets, lookup = dns.lookup, isBlocked = blocked }
           if (net.isIP(host) && (isMetadata(host) || (!init.allowPrivate && isBlocked(host)))) throw new HttpError(`blocked address ${host}`)
           const res = await fetch(u, { method, headers, body, redirect: 'manual', signal, dispatcher: init.allowPrivate ? agents.open : agents.guarded })
           const to = res.headers.get('location')
-          if (res.status >= 300 && res.status < 400 && to) {
+          if (res.status >= 300 && res.status < 400 && to && init.redirect !== 'manual') {
             await res.body?.cancel()
             if (hop === maxHops) throw new HttpError(`more than ${maxHops} redirects, last to ${u}`)
             const next = new URL(to, u)

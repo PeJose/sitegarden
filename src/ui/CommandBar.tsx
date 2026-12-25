@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react'
 import { edges, groups, nodeById, nodes } from '../mock/data'
 import { live } from '../live/store'
-import { NO_DEPLOY, deploy } from '../live/demo'
+import { deploy } from '../live/demo'
+import { askFor } from '../select'
 
 const eg = () => [groups[groups.length - 1]?.id ?? 'estate', groups[0]?.id ?? 'estate']
 const hint = () => `Try “redeploy ${eg()[0]}”, “open ${eg()[1]} secrets” or “check everything”.`
@@ -21,7 +22,7 @@ function run(text: string): string {
   if (redeploy && estate) {
     const e = edges.find((x) => x.type === 'deploy' && nodeById(x.from)?.group === estate.id)
     if (!e) return `${estate.id} has nothing to deploy.`
-    if (!live.getState().demo) return NO_DEPLOY + '.'
+    if (!live.getState().demo) return askFor(e.from), `Deploy ${estate.id} from its details.` // with the step that asks whether you mean it
     return live.getState().flows[e.id] ? `${estate.id} is already redeploying.` : (deploy(e.id), `Redeploying ${estate.id}…`)
   }
   const open = /^open\b.*?\b(secrets|actions|sanity|site)\b/.exec(t)

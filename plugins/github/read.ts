@@ -2,7 +2,7 @@ import type { CheckNode } from '../../server/core/sdk'
 import type { Commit, Failing, Pull, Run, RunState } from './types'
 
 // Reading GitHub's answers. Nothing in them is trusted: a row that is not what it should be is left out, a wrong shape throws.
-type Row = Record<string, any>
+export type Row = Record<string, any>
 const REPO = /^(?!\.{1,2}\/)[\w.-]{1,100}\/(?!\.{1,2}$)[\w.-]{1,100}$/
 export const isRepo = (v: unknown): v is string => typeof v === 'string' && REPO.test(v)
 
@@ -11,10 +11,10 @@ export function line(v: unknown, max: number): string {
   const t = [...(typeof v === 'string' ? v.trimStart().slice(0, 1000) : '').split(/[\r\n\u2028\u2029]/)[0].replace(/[\p{Cc}\p{Cf}\p{Co}]/gu, ' ').replace(/\s+/g, ' ').trim()]
   return t.length > max ? `${t.slice(0, max - 1).join('')}…` : t.join('')
 }
-const time = (v: unknown) => { const t = typeof v === 'string' ? Date.parse(v) : NaN; return Number.isFinite(t) ? t : 0 }
-const id = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0
-const sha = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{40,64}$/.test(v)
-const rows = (v: unknown, what: string): Row[] => { if (!Array.isArray(v)) throw new Error(`no ${what} in the answer`); return v.filter((x) => x && typeof x === 'object') }
+export const time = (v: unknown) => { const t = typeof v === 'string' ? Date.parse(v) : NaN; return Number.isFinite(t) ? t : 0 }
+export const id = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0
+export const sha = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{40,64}$/.test(v)
+export const rows = (v: unknown, what: string): Row[] => { if (!Array.isArray(v)) throw new Error(`no ${what} in the answer`); return v.filter((x) => x && typeof x === 'object') }
 
 // First parts of github.com addresses that are pages of GitHub, not accounts.
 const PAGES = new Set('about account apps blog codespaces collections contact copilot customer-stories dashboard discussions enterprise events explore features issues join login logout marketplace mobile models new nonprofit notifications organizations orgs pricing pulls readme resources search security sessions settings signup site solutions sponsors stars team topics trending users watching'.split(' '))
@@ -29,12 +29,12 @@ export function repoOf(n: CheckNode): string | null {
 }
 
 const FAILED = ['failure', 'timed_out', 'startup_failure'], PASSED = ['success', 'neutral']
-const state = (r: Row): RunState => r.status === 'completed'
+export const state = (r: Row): RunState => r.status === 'completed'
   ? FAILED.includes(r.conclusion) ? 'failed' : PASSED.includes(r.conclusion) ? 'passed' : r.conclusion === 'skipped' ? 'skipped' : r.conclusion === 'action_required' ? 'waiting' : 'cancelled'
   : r.status === 'in_progress' ? 'running' : 'waiting'
 // Started by the branch itself. A pull request from a fork whose branch has the same name is in the list too, and so are Dependabot's own jobs.
 const STARTED_BY = ['push', 'schedule', 'workflow_dispatch', 'repository_dispatch', 'workflow_run', 'dynamic']
-const counts = (r: Row) => STARTED_BY.includes(r.event) && !(typeof r.path === 'string' && r.path.startsWith('dynamic/dependabot'))
+export const counts = (r: Row) => STARTED_BY.includes(r.event) && !(typeof r.path === 'string' && r.path.startsWith('dynamic/dependabot'))
   && (!r.head_repository || !r.repository || r.head_repository.id === r.repository.id)
 
 // Newest first. `oldest`: how far back the answer reaches; null when it holds every run there is. `last`: the newest run, whether it counts or not.

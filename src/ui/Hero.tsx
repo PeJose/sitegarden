@@ -1,7 +1,7 @@
 import { flyTo, preloadFly } from '../map/MapView'
 import { viewport } from '../map/viewport'
 import { live, useEngine } from '../live/store'
-import { NO_DEPLOY, deploy } from '../live/demo'
+import { deploy } from '../live/demo'
 import { summarize } from '../summary'
 import { useNow } from '../lib/time'
 import { edges, nodeById } from '../mock/data'
@@ -51,14 +51,14 @@ export function Hero({ onPanel, say, collapsed, onToggle, phone, menu, setMenu }
             <span className="hl">{sum.subject}</span> {sum.quiet}.{' '}
             {sum.redeploying ? (
               <>A <u>redeploy</u> is already on its way; everything else is in bloom.</>
-            ) : redeploy && !sum.word ? (
-              <>A <button className="uline" disabled={!st.demo} title={st.demo ? undefined : NO_DEPLOY} onClick={() => deploy(redeploy.id)}>redeploy</button> might help; everything else is in bloom.</>
+            ) : redeploy && !sum.word && st.demo ? (
+              <>A <button className="uline" onClick={() => deploy(redeploy.id)}>redeploy</button> might help; everything else is in bloom.</>
             ) : (
               <>Everything else is in bloom.</>
             )}
           </>
         ) : (
-          <>Every estate answered its last check. {Object.keys(st.flows).length ? 'A deploy is on its way.' : 'Everything is in bloom.'}</>
+          <>Every estate answered its last check. {Object.keys(st.flows).length || st.deploys.length ? 'A deploy is on its way.' : 'Everything is in bloom.'}</>
         )}
       </p>
       <div className="row">

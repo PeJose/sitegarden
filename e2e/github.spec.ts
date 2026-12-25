@@ -24,7 +24,7 @@ test('an upgrade changes nothing until the plugin is turned on in Settings; then
   await box.click()
   await expect(box).toBeChecked({ timeout: 30_000 })
   await expect(page.getByText('GITHUB_READ is set')).toBeVisible()
-  await expect(page.locator('.irow', { hasText: 'github' })).toBeVisible()
+  await expect(page.locator('.irow', { hasText: /github.*loaded/ })).toBeVisible()
 
   await expect.poll(async () => (await (await page.request.get('/api/status')).json()).nodes['fernhill-repo'].status, { timeout: 30_000 }).toBe('degraded')
   const d = await show(page, 'fernhill-repo', 'acme/fernhill')
@@ -39,7 +39,7 @@ test('text from GitHub is text, links lead to github.com, the token stays on the
   const bodies: Promise<string>[] = []
   page.on('response', (r) => { if (r.url().includes('/api/') && !r.url().includes('/api/events')) bodies.push(r.text().catch(() => '')) })
   const c = await show(page, 'fernhill-repo', 'acme/fernhill')
-  await expect(c.locator('.feed').first()).toContainText('Deploy to the server')
+  await expect(c.getByRole('region', { name: 'GitHub' })).toContainText('Deploy to the server')
   await c.getByRole('button', { name: 'Show all 5' }).first().click()
   await expect(c.getByText('<img src=x onerror=').first()).toBeVisible()
   expect(await c.locator('img').count()).toBe(0)
@@ -55,7 +55,7 @@ test('text from GitHub is text, links lead to github.com, the token stays on the
 for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) test.describe(`${width}x${height}`, () => {
   test.use({ viewport: { width, height }, hasTouch: true, isMobile: true })
   test('fits the phone: nothing sticks out, everything to tap is 44 px high', async ({ page }) => {
-    const c = await show(page, 'fernhill-repo', 'acme/fernhill'), first = c.locator('.feed').first()
+    const c = await show(page, 'fernhill-repo', 'acme/fernhill'), first = c.getByRole('region', { name: 'GitHub' })
     await expect(first).toContainText('Deploy to the server')
     for (const more = c.getByRole('button', { name: /^Show all/ }); await more.count();) await more.first().click()
     const bad = await c.evaluate((el) => {
@@ -85,7 +85,7 @@ test('GitHub down: the last data stays with its age; the card catches up when it
   const c = await show(page, 'fernhill-repo', 'acme/fernhill', false)
   await expect(c.locator('.feed-note.warn')).toContainText(/GitHub does not answer\..*What you see is from/)
   await expect(c.getByText('CI failing')).toBeVisible()
-  await expect(c.locator('.feed').first()).toContainText('Deploy to the server')
+  await expect(c.getByRole('region', { name: 'GitHub' })).toContainText('Deploy to the server')
   await github({ down: false })
   await page.waitForTimeout(15_500)
   await page.request.post('/api/refresh', { data: { node: 'fernhill-repo' } })

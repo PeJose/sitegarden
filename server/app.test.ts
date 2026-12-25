@@ -203,9 +203,17 @@ test('with auth enabled, config changes need a user, and one signed in can still
   assert.equal((await app.request('/api/state', { headers: { 'Tailscale-User-Login': 'intruder@example.com' } })).status, 403)
   assert.equal(db.latestRev(), rev)
   const off = on.replace('auth: { enabled: true,', 'auth: { enabled: false,'), baseRev = db.latestRev()
-  const r = await app.request('/api/apply', { method: 'POST', headers: who, body: JSON.stringify({ yaml: off, baseRev, planId: hash(`${baseRev}:${off}`), render: 'server' }) })
+  const r = await app.request('/api/apply', { method: 'POST', headers: { ...who, 'Content-Type': 'application/json' }, body: JSON.stringify({ yaml: off, baseRev, planId: hash(`${baseRev}:${off}`), render: 'server' }) })
   assert.equal(r.status, 200)
   assert.equal((await app.request('/api/state')).status, 200)
+})
+
+test('an uploaded file is never served as a page, whatever its name', async () => {
+  for (const name of ['page.html', 'x.constructor', 'x.toString']) {
+    assert.equal((await app.request(`/a/${name}`, { method: 'PUT', body: '<script>1</script>' })).status, 200)
+    const r = await app.request(`/a/${name}`)
+    assert.deepEqual([r.status, r.headers.get('content-type'), r.headers.get('x-content-type-options')], [200, 'application/octet-stream', 'nosniff'], name)
+  }
 })
 
 test('serves the built app: assets cached for good, the page revalidated, deep links get the page, API and asset misses stay 404', async () => {
@@ -455,7 +463,7 @@ test('/api/details: only what an active check says about its node, with secrets 
 test('/api/plugins/:id turns a bundled plugin on and off in the config, keeps the rest of it, and knows no other name', async () => {
   const put = (id: string, body: unknown, headers = {}) => app.request(`/api/plugins/${id}`, { method: 'PUT', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', ...headers } })
   const offer = async () => (await json(app.request('/api/settings')))[1].offers.find((o: any) => o.id === 'github'), before = db.latestRev(), rests = db.getRev(before)!.yaml
-  assert.deepEqual([(await offer()).on, (await offer()).secrets], [false, [{ name: 'GITHUB_READ', state: 'missing' }]])
+  assert.deepEqual([(await offer()).on, (await offer()).secrets], [false, [{ name: 'GITHUB_READ', state: 'missing' }, { name: 'GITHUB_DEPLOY', state: 'missing' }]])
   for (const id of ['nope', 'mock', '..%2Fmock', 'essentials']) assert.equal((await put(id, { on: true })).status, 404, id)
   for (const b of [null, {}, { on: 'yes' }]) assert.equal((await put('github', b)).status, 400)
   assert.equal((await put('github', { on: true }, { 'Content-Type': 'text/plain' })).status, 415)

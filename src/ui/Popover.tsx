@@ -1,6 +1,6 @@
 import { edges, nodeById, nodes } from '../mock/data'
 import { live, useEngine } from '../live/store'
-import { NO_DEPLOY, deploy } from '../live/demo'
+import { deploy } from '../live/demo'
 import type { LinkItem, MockNode, NodeState, Words } from '../mock/types'
 import { minutesSince, statusTime, wordOf } from '../summary'
 import { ago, useNow } from '../lib/time'
@@ -100,7 +100,7 @@ export function useNodeCard(nodeId: string) {
           {links.map((l) => <a key={l.label} href={l.url} target="_blank" rel="noreferrer">{l.label} ↗</a>)}
         </div>
         <div className="row">
-          <button className="btn primary" disabled={st.status === 'working' || !edge || !demo} title={demo ? undefined : NO_DEPLOY} onClick={() => edge && deploy(edge.id)}>Redeploy</button>
+          {demo && <button className="btn primary" disabled={st.status === 'working' || !edge} onClick={() => edge && deploy(edge.id)}>Redeploy</button>}
           <button className="btn ghost" onClick={() => live.check(nodeId)}>Check now</button>
         </div>
       </>

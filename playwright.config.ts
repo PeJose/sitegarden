@@ -7,7 +7,7 @@ import { defineConfig } from '@playwright/test'
 // shortcut: a random port in 20000-40000 can collide with a busy one, rerun when it does
 process.env.E2E_PORT ??= String(20000 + Math.floor(Math.random() * 20000))
 process.env.E2E_DATA ??= mkdtempSync(path.join(os.tmpdir(), 'sg-e2e-'))
-const port = Number(process.env.E2E_PORT), authPort = port + 1, githubPort = port + 2 // and port + 3, see e2e/github-server.ts
+const port = Number(process.env.E2E_PORT), authPort = port + 1, githubPort = port + 2, deployPort = port + 4 // and port + 3 and + 5, see e2e/github-server.ts
 const server = (cmd: string, p: number, config: string) => ({
   command: `pnpm exec tsx ${cmd}`,
   url: `http://127.0.0.1:${p}/api/health`,
@@ -28,6 +28,7 @@ export default defineConfig({
     { name: 'app', testMatch: ['app.spec.ts', 'touch.spec.ts', 'pwa.spec.ts', 'push.spec.ts'], use: { browserName: 'chromium', baseURL: `http://127.0.0.1:${port}` } },
     { name: 'auth', testMatch: 'auth.spec.ts', use: { browserName: 'chromium', baseURL: `http://127.0.0.1:${authPort}` } },
     { name: 'github', testMatch: 'github.spec.ts', use: { browserName: 'chromium', baseURL: `http://127.0.0.1:${githubPort}` } },
+    { name: 'deploy', testMatch: 'deploy.spec.ts', use: { browserName: 'chromium', baseURL: `http://127.0.0.1:${deployPort}` } },
   ],
-  webServer: [server('server/index.ts', port, 'sitegarden.yaml'), server('e2e/auth-server.ts', authPort, 'sitegarden.auth.yaml'), server('e2e/github-server.ts', githubPort, 'sitegarden.github.yaml')],
+  webServer: [server('server/index.ts', port, 'sitegarden.yaml'), server('e2e/auth-server.ts', authPort, 'sitegarden.auth.yaml'), server('e2e/github-server.ts', githubPort, 'sitegarden.github.yaml'), server('e2e/github-server.ts', deployPort, 'sitegarden.deploy.yaml')],
 })

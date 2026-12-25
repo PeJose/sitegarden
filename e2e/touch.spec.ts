@@ -281,7 +281,8 @@ const settled = (page: Page, name?: string) => details(page, name).evaluate((el)
 const drag = async (cdp: CDPSession, from: Pt, to: Pt) => { await send(cdp, 'touchStart', from); for (let i = 1; i <= 8; i++) await send(cdp, 'touchMove', [from[0] + (to[0] - from[0]) * i / 8, from[1] + (to[1] - from[1]) * i / 8]); await send(cdp, 'touchEnd') }
 // Pans until the pin is at `to`, which zooms in first so that the edge of the map is far.
 const bring = async (page: Page, cdp: CDPSession, id: string, to: Pt) => {
-  for (let i = 0; i < 4; i++) { await page.getByRole('button', { name: 'Zoom in' }).click(); await still(page) }
+  const { zoom: from } = await still(page)
+  while ((await still(page)).zoom < Math.min(from * 2, 2.4)) await page.getByRole('button', { name: 'Zoom in' }).click() // how far, not how often: a zoom that has not begun yet looks like one that is over
   for (let i = 0; i < 6; i++) {
     const at = await centre(page, id), dx = to[0] - at[0], dy = to[1] - at[1], k = Math.min(1, 200 / Math.hypot(dx, dy))
     if (Math.hypot(dx, dy) < 4) return

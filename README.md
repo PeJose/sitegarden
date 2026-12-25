@@ -2,7 +2,7 @@
 
 A self-hosted map of everything you run: repositories, CMS studios, hosts and sites, drawn as a hand-painted garden. Each project is a plot; each repo, studio or site is a building on it. You see what connects to what, whether it is up, and what is moving right now, and every link and action is one click away.
 
-> **Status: 1.0, the first milestone (Seed).** The map shows real check results from the server, runs in Docker behind Tailscale with auth, and is updated with `sg deploy` (the sample config runs a `mock` plugin so it looks alive). Repos can show their CI, runs and pull requests ([GitHub status](#github-status)); deploys come next (see [Roadmap](#roadmap)); breaking config changes are listed in the [changelog](CHANGELOG.md).
+> **Status: 1.0, the first milestone (Seed).** The map shows real check results from the server, runs in Docker behind Tailscale with auth, and is updated with `sg deploy` (the sample config runs a `mock` plugin so it looks alive). Repos can show their CI, runs and pull requests ([GitHub status](#github-status)) and be deployed ([Deploy from the map](#deploy-from-the-map)); what comes next is in the [Roadmap](#roadmap); breaking config changes are listed in the [changelog](CHANGELOG.md).
 
 ## Why
 
@@ -13,6 +13,7 @@ Homelab mappers think in servers and racks, link dashboards are tiles, and uptim
 - **Garden map.** Projects are laid out as plots with streets, buildings and paths, generated from a seed so the layout is stable. Light and night themes, plus a plain list view ("Boring") with the same data.
 - **Status at a glance.** Every status has a colour, a shape and a label; nothing relies on colour alone.
 - **GitHub status.** A repo shows whether its CI passes, its recent runs, the latest commits and the pull requests waiting to ship. Read only, off until you turn it on.
+- **Deploy from the map.** Start a repo's deploy workflow, run its failed jobs again or cancel it, and follow that run to its end. Every action is written down.
 - **Rendered on the server.** The map is rendered once into content-addressed image tiles; the browser only downloads them. Unchanged config renders nothing.
 - **Config in git.** One `sitegarden.yaml` describes your projects. `plan` shows what would change on the server, `apply` stores it as the next revision and renders it.
 
@@ -94,7 +95,7 @@ The map, popover, status strip, Inventory and Links show the server's statuses: 
 
 ### Mock plugin and demo mode
 
-`plugins/mock` provides a `mock` check type that makes up statuses and response times from a node's `mock:` block (`initialStatus` for the first run, `baseMs` for the timing), with the occasional slow or broken site that recovers by itself. The sample config lists it and gives each mocked node `checks: [{ type: mock, every: 15s }]`. While it is loaded, the map also plays demo deploy and webhook flows; without it, deploy buttons are disabled: real deploys are not built yet. `SITEGARDEN_DEMO=1` loads it even when the config does not list it.
+`plugins/mock` provides a `mock` check type that makes up statuses and response times from a node's `mock:` block (`initialStatus` for the first run, `baseMs` for the timing), with the occasional slow or broken site that recovers by itself. The sample config lists it and gives each mocked node `checks: [{ type: mock, every: 15s }]`. While it is loaded, the map also plays demo deploy and webhook flows, and the server refuses to start anything real. `SITEGARDEN_DEMO=1` loads it even when the config does not list it.
 
 ### GitHub status
 
@@ -141,6 +142,79 @@ The map, popover, status strip, Inventory and Links show the server's statuses: 
 
 A new token goes into the same file (steps 2, then `docker compose restart sitegarden`). `GITHUB_READ` as a plain environment variable works too, but then `docker inspect` shows it. Instead of the switch you can add `./plugins/github` to `plugins:` in the config and run `sg apply`; the switch makes the same edit, so run `sg pull` afterwards if you keep the config in git.
 
+### Deploy from the map
+
+The details of a repo node, and of the site its `deploy` path leads to, can start one GitHub workflow of that repo, run the failed jobs of the last deploy again, and cancel a running one. The node names the workflow and the branch; the browser can choose neither when it starts a deploy. When they were changed while the question was open, nothing is started and you see the new ones.
+
+- **It starts once.** One deploy at a time per repo, workflow and branch, at least a minute apart and at most ten an hour. When GitHub's answer gets lost, the server sends nothing again: it looks whether the deploy started and says what it found, or that it does not know.
+- "Run failed jobs again" is offered only for the newest deploy, so an old version never lands on top of a newer one.
+- A running deploy is looked at every 15 seconds at first (every 3 minutes without the read token), also when it was started on GitHub.
+- **Who may:** people who are signed in, and `SITEGARDEN_API_TOKEN`. API tokens generated in Settings may not, and they cannot get there through the config either, see [below](#run-it-on-a-server). Choosing the workflow needs a signed-in person. With `auth` off, everyone who can open the map may.
+
+**Turn it on.** First turn on [GitHub status](#github-status). Then:
+
+1. The workflow must be one that can be started by hand: its file has `workflow_dispatch:` under `on:`, and asks for no required inputs.
+2. On GitHub make a **second** token, as before: your picture, Settings, Developer settings, Personal access tokens, Fine-grained tokens, "Generate new token". The owner of the repos, an expiry date, "Only select repositories" with only the repos you want to deploy from the map, and under Repository permissions **Read and write** for **Actions**. Nothing else (Metadata comes by itself). Copy it. This token can start any workflow in those repos, so do not give it more of them than you need.
+3. On the server, over SSH. Run these one at a time. The second one waits: paste the token and press Enter. It is not shown:
+
+   ```sh
+   cd /opt/sitegarden && install -d -m 700 secrets
+   ```
+
+   ```sh
+   read -rs T && (umask 077; printf %s "$T" > secrets/github_deploy); unset T
+   ```
+
+   ```sh
+   chown 1000:1000 secrets/github_deploy && chmod 400 secrets/github_deploy
+   ```
+
+4. Look at `docker-compose.override.yml`. If it has only what "GitHub status" put there, this replaces it with both tokens (the old file is kept as `.bak`); otherwise add the three lines with `github_deploy` or `GITHUB_DEPLOY` by hand:
+
+   ```sh
+   cat docker-compose.override.yml
+   ```
+
+   ```sh
+   cp docker-compose.override.yml docker-compose.override.yml.bak; cat > docker-compose.override.yml <<'EOF'
+   services:
+     sitegarden:
+       environment:
+         GITHUB_READ_FILE: /run/secrets/github_read
+         GITHUB_DEPLOY_FILE: /run/secrets/github_deploy
+       secrets: [github_read, github_deploy]
+   secrets:
+     github_read:
+       file: ./secrets/github_read
+     github_deploy:
+       file: ./secrets/github_deploy
+   EOF
+   docker compose up -d --no-deps sitegarden   # restarts the app only, not Tailscale
+   ```
+
+5. On the phone: tap the repo on the map, "Choose a workflow…", pick the one that deploys, "Use this one". It is started on the repo's default branch. The button "Deploy…" is there now, also on the site. Settings shows "GITHUB_DEPLOY is set".
+
+"Change" next to the workflow's name picks another one or turns it off. The choice is an edit of the config like any other made in the app, so run `sg pull` afterwards if you keep the config in git. In the file it looks like this, and there you can name another branch:
+
+```yaml
+  - id: fernhill-repo
+    type: repo
+    group: fernhill
+    repo: acme/fernhill
+    deploy: { kind: workflow_dispatch, workflow: deploy.yml, ref: main }
+edges:
+  - { from: fernhill-repo, to: fernhill-site, type: deploy }   # the site shows the deploy too
+```
+
+### Read-only mode
+
+`SITEGARDEN_READ_ONLY=1` in the app's `environment:` makes the server refuse everything that changes something, whoever asks:
+
+- Refused: deploys, re-runs and cancels, choosing a deploy workflow, updates of the app (automatic ones wait), changes to the config (`sg apply`, plugins, projects), and making or revoking API tokens.
+- Still works: looking at everything, "Check now", checking for updates, `sg plan` and `sg pull`, signing in and out, and notifications on your own device.
+
+Settings, "Who did what", lists the latest actions, refused ones included, and says when the mode is on.
+
 ### Secrets
 
 Secrets are declared by name in the config; the values never are. The server reads each value from the environment variable `NAME`, or else from the file named by `NAME_FILE` (surrounding whitespace is trimmed), so Docker secrets work as they are. A declared secret with no value does not stop the server: `sg plan` and the log warn, and a request that needs it fails with "secret NAME is not set".
@@ -181,6 +255,7 @@ Plugins never see a value. A plugin makes requests only through `ctx.http(url, i
 | `SITEGARDEN_DEMO` | unset | `1` loads the `mock` plugin (demo statuses and flows) |
 | `SG_RENDER_WORKERS` | CPU cores − 2 | parallel render workers |
 | `SITEGARDEN_VAPID_SUBJECT` | the project's URL | contact given to push services: an `https://` or `mailto:` address |
+| `SITEGARDEN_READ_ONLY` | unset | `1` refuses everything that changes something, see [Read-only mode](#read-only-mode) |
 | `SITEGARDEN_UPDATES` | on | `off` hides updates in Settings and never asks GitHub for new releases |
 
 ## Run it on a server
@@ -239,7 +314,7 @@ auth:
 - `mode: tailscale` (default): a request without the header gets 401, a login not in `users` gets 403. The header is only trustworthy on loopback behind `tailscale serve`, so the server refuses to start in this mode on another address.
 - `mode: password`: a login page, a 30-day session cookie (HttpOnly, Secure, SameSite=Strict) and 5 tries per 15 minutes. Make the hash with `pnpm sg hash-password` and pass it as the secret `SITEGARDEN_PASSWORD_HASH` (or `SITEGARDEN_PASSWORD_HASH_FILE`). Setting it in tailscale mode also gives tagged devices, which have no Tailscale login, a way in.
 - API token, both modes: requests with `Authorization: Bearer <token>` matching the secret `SITEGARDEN_API_TOKEN` are let in. The CLI sends `SITEGARDEN_TOKEN`, so `SITEGARDEN_TOKEN=... pnpm sg apply --server https://sitegarden.<tailnet>.ts.net` works against a locked server.
-- Generated API tokens: Settings (the gear beside Refresh, or `/settings`) has an "API tokens" section. Name a token, copy it once (only its SHA-256 is stored), revoke it in one click. It works like `SITEGARDEN_API_TOKEN` for API calls but cannot create or revoke tokens; the env token stays as the bootstrap and recovery token.
+- Generated API tokens: Settings (the gear beside Refresh, or `/settings`) has an "API tokens" section. Name a token, copy it once (only its SHA-256 is stored), revoke it in one click. It is meant for `sg plan` and `sg apply`, from CI for example. It cannot create or revoke tokens, start deploys or updates, read the log of actions, or apply a config that changes `auth:`, `plugins:` or what a node deploys (`deploy:`, or the repo of a node with it): `sg plan` warns, `sg apply` is refused and says so. Make those changes in the app, or apply them with `SITEGARDEN_API_TOKEN`. The env token stays as the bootstrap and recovery token.
 
 The server listens on `HOST` (default `127.0.0.1`) and refuses a non-loopback address while auth is off, unless `SITEGARDEN_INSECURE=1`. `GET /api/health` is open, for health checks.
 

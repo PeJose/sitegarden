@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -76,7 +77,7 @@ test('apply asks first, then stores the next rev and waits for the release', asy
 })
 
 test('a GUI edit makes plan and apply refuse until sg pull, which refuses over unapplied edits', async () => {
-  const gui = await app.request('/api/estates', { method: 'POST', body: JSON.stringify({ id: 'zeta', label: 'zeta', nodes: [{ id: 'zeta-repo', type: 'repo' }], edges: [] }) })
+  const gui = await app.request('/api/estates', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'zeta', label: 'zeta', nodes: [{ id: 'zeta-repo', type: 'repo' }], edges: [] }) })
   assert.equal(gui.status, 200)
   for (const cmd of ['plan', 'apply']) assert.deepEqual(await sg(cmd, '--yes').then((r) => [r.code, r.out.trim().split('\n').at(-1)]), [3, 'server is at rev 3, you are based on rev 2: run sg pull'])
   assert.equal(db.latestRev(), 3)
@@ -124,6 +125,12 @@ test('against a locked server sg needs SITEGARDEN_TOKEN: without or with a wrong
   }
   assert.match((await sgWith(tok, 'plan')).out, /no changes/)
   fs.writeFileSync(file, withAuth('{ enabled: false }'))
+  db.addToken('ci', createHash('sha256').update('sg_ci').digest('hex'), Date.now())
+  const ci = { SITEGARDEN_TOKEN: 'sg_ci' } // a generated token: the plan warns, the apply is refused, and both say what to do
+  const planned = await sgWith(ci, 'plan'), refused = await sgWith(ci, 'apply', '--yes')
+  assert.deepEqual([planned.code, refused.code, db.latestRev()], [1, 1, 6])
+  assert.match(planned.out, /warning: applying this will be refused\. A generated API token may not change "auth:"/)
+  assert.match(refused.out, /403 A generated API token may not change "auth:".*SITEGARDEN_API_TOKEN/)
   const r = await sgWith(tok, 'apply', '--yes')
   assert.deepEqual([r.code, db.latestRev()], [0, 7])
   assert.match(r.out, /release published/)

@@ -32,7 +32,7 @@ test('plugins load in dependsOn order, whatever the list order; registrations ar
 test('a plugin for a newer apiVersion is refused with both versions, others load', async () => {
   const h = createHost({ baseDir })
   await h.load(['./newer-api', './base'])
-  assert.match(status(h)['newer-api']!, /\^2.*1\.4\.0/)
+  assert.match(status(h)['newer-api']!, /\^2.*1\.5\.0/)
   assert.equal(status(h).base, 'loaded')
 })
 
@@ -130,4 +130,17 @@ test('ctx.secret says whether a listed secret has a value, never the value, and 
   await h.load(['./fetcher'])
   assert.deepEqual(seen, ['missing', 'plugin fetcher may not use secret GOOD'])
   assert.deepEqual(['GOOD', 'BAD', 'NONE'].map(secrets.state), ['set', 'unreadable', 'missing'])
+})
+
+test('an action needs its name in permissions.actions, is found by it, and goes with its plugin', async () => {
+  const run = async () => ({ ok: true as const, say: 'x' }), started: unknown[] = []
+  const h = createHost({ baseDir, flows: { start: (f) => void started.push(f.id), finish() {}, open: () => [] }, importModule: async () => ({ default: { id: 'base', register: (ctx) => { ctx.registerAction({ id: 'deploy', run }) } } }) })
+  await h.load(['./base'])
+  assert.match(status(h).base!, /may not register action "deploy"/)
+  assert.equal(h.action('deploy'), undefined)
+  const real = createHost({ baseDir: path.join(import.meta.dirname, '../..') })
+  await real.load(['./plugins/essentials', './plugins/github'])
+  assert.deepEqual(['deploy', 'rerun', 'cancel', 'deploy-options', 'deploy-setup'].map((a) => real.action(a)?.person ?? false), [false, false, false, true, true])
+  await real.unloadAll()
+  assert.equal(real.action('deploy'), undefined)
 })

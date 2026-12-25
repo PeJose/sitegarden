@@ -8,6 +8,7 @@ import type { Style } from '../prefs'
 import { WEB_SDK_VERSION } from '../ext/sdk'
 import { useLoad } from '../lib/load'
 import { ago } from '../lib/time'
+import { Activity } from './Activity'
 import { LoadFailed } from './LoadFailed'
 import { Notifications } from './Notifications'
 import { Updates } from './Updates'
@@ -29,7 +30,7 @@ function PluginSwitch({ id, offer, on, secrets }: Offer) {
     if (r?.ok) return location.reload()
     const { error, issues } = (await r?.json().catch(() => null)) as { error?: string; issues?: { line?: number }[] } ?? {}, line = issues?.[0]?.line
     setBusy(false)
-    setErr(r?.status === 401 || r?.status === 403 ? 'Sign in to change this.' : error === 'stored config is invalid' ? `The config on the server has a mistake${line ? ` in line ${line}` : ''}, so it cannot be changed here. Correct it with sg pull and sg apply first.` : r?.status === 422 ? 'The config does not allow it: something in it still uses this plugin.' : 'That did not work. Try again in a while.')
+    setErr(error?.includes('read-only') ? error : r?.status === 401 || r?.status === 403 ? 'Sign in to change this.' : error === 'stored config is invalid' ? `The config on the server has a mistake${line ? ` in line ${line}` : ''}, so it cannot be changed here. Correct it with sg pull and sg apply first.` : r?.status === 422 ? 'The config does not allow it: something in it still uses this plugin.' : 'That did not work. Try again in a while.')
   }
   return (
     <>
@@ -54,7 +55,7 @@ export function Settings({ onClose, style, setStyle }: { onClose: () => void; st
     e.preventDefault()
     setErr('')
     const r = await fetch('/api/tokens', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) })
-    if (!r.ok) return setErr(r.status === 400 ? 'Name it with 1 to 64 characters.' : 'Could not generate a token.')
+    if (!r.ok) { const { error } = (await r.json().catch(() => null)) as { error?: string } ?? {}; return setErr(r.status === 400 ? 'Name it with 1 to 64 characters.' : error?.includes('read-only') ? error : 'Could not generate a token.') }
     setMade(await r.json()); setCopied(false); setName(''); void loadTokens()
   }
   const revoke = async (id: number) => { setSure(null); await fetch(`/api/tokens/${id}`, { method: 'DELETE' }); void loadTokens() }
@@ -134,6 +135,8 @@ export function Settings({ onClose, style, setStyle }: { onClose: () => void; st
             </>
           )}
         </div>
+
+        <Activity />
 
         <div className="group">
           <div className="mono-label">DEV TOOLS</div>

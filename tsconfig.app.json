@@ -30,6 +30,6 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src", "plugins/*/web.tsx"],
+  "include": ["src", "plugins/*/web*.tsx"],
   "exclude": ["src/**/*.test.ts"]
 }

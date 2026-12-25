@@ -180,6 +180,7 @@ Budget: about **8–10 hobby days a month** (two evenings a week plus a weekend 
 | M1 | Seed | Nov 2026 (1.0.0, done) | A working map of your 2 projects behind Tailscale, with links and HTTP checks |
 | M2 | Pocket | Jan 2027 | The map on your phone: smooth zoom, phone layouts, installable PWA, push notifications |
 | M3 | Roots and lanterns | Feb 2027 | GitHub status and deploy button; lanterns travel the paths |
+| M3.5 | First real garden | Feb 2027 | Your real projects instead of the sample map, with the config in its own private repo |
 | M4 | Watercolour | Mar 2027 | The garden look: paper, painted plots, buildings, night |
 | M5 | Weather station | Apr 2027 | Expiries, heartbeats, richer checks, alerts on your phone |
 | M6 | Visitors | May 2027 | Instant webhooks, Sanity webhook inspector, logs, Lighthouse |
@@ -197,7 +198,7 @@ Budget: about **8–10 hobby days a month** (two evenings a week plus a weekend 
 6. One web plugin end to end, built at build time against the host's Preact, to prove the SDK before it freezes (0.5 d) Done in 0.10.0: `essentials` ships a Checks tab as a web plugin (Vite plugin generates the imports from the config, `/api/config` gates them at runtime), web SDK 1.0.0 and plugin API v1 frozen in `docs/plugins.md`
 7. Client performance pass, before more UI lands (1.5 d). Observed 2026-11-20: the browser's GPU process sits at ~300% while the POC map is open, even when idle and fully loaded, and pan/zoom animations feel slow. Profile first (Chrome Performance + Layers panels, dev vs production build), then fix what the data shows. Suspects (React Flow, since replaced by the own viewport and Preact, was the first): re-rendering every pin/chip/label per frame, `backdrop-filter` blur on panels over a moving map, many rough.js SVG pins, CSS opacity transitions, idle animations (deploy path, red wash) that never stop. Target: near-zero GPU when idle, 60 fps pan on a mid phone
 8. pre4, smaller and faster client: our own viewport instead of React Flow (0.6.0) and Preact instead of React (0.7.0). Main chunk 181 KB to 40 KB gzip, pan and zoom unchanged (budgets in `perf/results.md`)
-9. Settings page at `/settings`, after item 6 (1.5 d). Kept plain and simple: it exists to make the app debuggable and to give later work a home. **About:** app, plugin API and renderer versions, config revision with time and source, demo mode. **Plugins:** id, version, loaded or "failed to load" (the reason stays in the server log). **Dev tools:** the debug menu's buttons (deploy now, webhook now, plant / remove estate), which leave the map. **API tokens:** generate a named token (shown once, with a copy button), stored hashed in SQLite with created and last-used times, revoke in one click; the env `SITEGARDEN_API_TOKEN` stays as the bootstrap and recovery token. Opened from the hero menu. Better design, display prefs, enable / disable and settings forms come in later milestones (M7). Done in 0.11.0: `/settings` with About, Plugins, API tokens (generated, hashed, revocable; the env token stays the bootstrap) and Dev tools; the `mock +` tab left the map
+9. Settings page at `/settings`, after item 6 (1.5 d). Kept plain and simple: it exists to make the app debuggable and to give later work a home. **About:** app, plugin API and renderer versions, config revision with time and source, demo mode. **Plugins:** id, version, loaded or "failed to load" (the reason stays in the server log). **Dev tools:** the debug menu's buttons (deploy now, webhook now, plant / remove estate), which leave the map. **API tokens:** generate a named token (shown once, with a copy button), stored hashed in SQLite with created and last-used times, revoke in one click; the env `SITEGARDEN_API_TOKEN` stays as the bootstrap and recovery token. Opened from the hero menu (since 1.5.2 with the gear beside Refresh). Better design, display prefs, enable / disable and settings forms come in later milestones (M7). Done in 0.11.0: `/settings` with About, Plugins, API tokens (generated, hashed, revocable; the env token stays the bootstrap) and Dev tools; the `mock +` tab left the map
 
 Done in 1.0.0 (2026-11-29), with the mobile tile fixes (0.11.1 to 0.11.3), `sg deploy` (0.12.0) and memory given back after a render (0.12.1). The remaining phone zoom stutter moves to M2.
 
@@ -216,10 +217,22 @@ Why: the first real-phone test (Android Chrome over Tailscale, 2026-11-25) showe
 ### M3 — Roots and lanterns (~9 days)
 
 1. GitHub source: CI status, runs, commits, open PRs (1.5 d). Done in 1.6.0 (`plugins/github`, off until turned on in Settings), still to be checked with a real fine-grained token on the server
-2. Deploy (`workflow_dispatch`, tracked run id), re-run, cancel (1.5 d)
+2. Deploy (`workflow_dispatch`, tracked run id), re-run, cancel (1.5 d). Done in 1.7.0 (off until a second token is set and a workflow is chosen in the node details), still to be checked with a real deploy token on the server
 3. Flow canvas: lantern, webhook pulse, check pings, watchtower node (3 d)
 4. Edge health, heartbeat breathing, focus mode, ⌘K palette, keyboard nav (2 d)
-5. Deploys + Activity lists, audit log, read-only mode, self-monitoring (1.5 d)
+5. Deploys + Activity lists, audit log, read-only mode, self-monitoring (1.5 d). Audit log with its latest entries in Settings, and read-only mode, done in 1.7.0
+
+### M3.5 — First real garden (~2.5 days, asked 2026-12-24)
+
+Until now the server shows the sample map. This step puts the real projects on it. Mostly set-up and checking, little code. One instance only: the 1 GB server is not meant to run a sample and a real one side by side; to try something with made-up data, run it on your own machine.
+
+1. Back up the server's data first (the database with revisions, devices, tokens and the audit log), and restore the backup once on another machine to see that it works
+2. A private repo for the config: `sitegarden.yaml` and notes, no secret values. Start it with `sg pull`
+3. An Action in that repo: `sg plan` on pull requests, `sg apply` on merge, over Tailscale. No SSH from Actions. It gets a generated API token (Settings), and a tailnet ACL that lets the runner reach sitegarden's port and nothing else. Such a token cannot change `auth:`, `plugins:` or what a node deploys: those changes are made in the app or applied by the owner with the server's own token, and the plan says so on the pull request
+4. Replace the sample map with the real projects and take `mock` out of `plugins:`. Each project has the same shape as in the sample: a repo, a CMS if there is one, a site, and the edges between them (say acme/fernhill, fernhill-cms on Sanity, and a site on host.example over FTPS)
+5. Both GitHub tokens on the server (README), then the first real deploy, started by the owner from the phone, followed to its end, and one cancelled
+6. Decide how changes made in the app (plugin switches, the deploy workflow) get back to the repo. Today they make a new revision, and the next `sg apply` refuses until somebody ran `sg pull`. Candidates: pull and commit by hand, an Action that opens a pull request with what the server has, or the config only in the repo
+7. Check notifications on real sites: one real outage and one recovery on the phone, no false alarm for a week, quiet during a deploy
 
 ### M4 — Watercolour (~10 days)
 
@@ -244,12 +257,16 @@ Why: the first real-phone test (Android Chrome over Tailscale, 2026-11-25) showe
 4. Workflow log viewer (1.5 d)
 5. Lighthouse / PageSpeed history per site (2 d)
 
-### M7 — Toolshed (~11 days)
+### M7 — Toolshed (~13 days)
 
 1. Plugin gallery with permissions and enable / disable (2 d)
 2. `create-sitegarden-plugin` scaffolder + `sitegarden dev` hot reload (3 d)
 3. Extension inspector + layer toggles; settings forms from schema (4 d)
 4. CLI and MCP server (2 d, overlapping: the MCP server wraps the same API)
+5. Passkey plugin: asks for the fingerprint or face of the phone (WebAuthn, also in the installed app) before a sensitive action (2 d, asked 2026-12-24)
+   - Settings, with these defaults: it asks for deploy, re-run, cancel, choosing the workflow, API tokens, plugin switches and adding a device; not for viewing or for checks. After a confirmation it does not ask again for a few minutes, except for a deploy, which always asks
+   - The server core enforces the confirmation: it refuses an action that needs one and has none, whatever the browser says. The plugin only supplies the method, so another one can take its place
+   - Turning the plugin off, or loosening its settings, needs the passkey too. When it is lost: recovery over SSH on the server
 
 ### M8 — Seasons (~11 days)
 
@@ -294,13 +311,6 @@ A GPU VPS is not worth it for this: small always-on GPU servers cost around €2
 ### After M8
 
 Pick from the `later` items in [features.md](features.md): external status sources (Gatus / Kuma), importers queue, theme and building-pack editors, automations, weather, villagers, public status page, GitHub App, and more.
-
-## First real data
-
-| Project | Repo | CMS | Site / host |
-|---|---|---|---|
-| fernhill | acme/fernhill | fernhill-cms (Sanity) | FTPS on host.example |
-| copperleaf | copperleaf | copperleaf-cms (Sanity) | FTPS |
 
 ## Open decisions
 

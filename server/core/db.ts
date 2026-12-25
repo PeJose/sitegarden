@@ -17,6 +17,8 @@ export interface NodeStatus { status: string; since: number; checks: string }
 export interface PushDevice { id: number; endpoint: string; p256dh: string; auth: string; label: string; user: string; created: number; last_ok: number | null }
 // An outage somebody is, or is about to be, notified of (see server/alerts.ts). `at`: when the node went down; `grp`: the shared notification it is part of.
 export interface Alert { node: string; state: 'pending' | 'confirmed' | 'sent' | 'up'; at: number; grp: string | null }
+// Something somebody did, or tried to do (see server/core/audit.ts). `times`: how often the same refused attempt was made.
+export interface AuditRow { id: number; at: number; who: string; action: string; target: string; result: string; detail: string | null; times: number }
 export interface Snapshot { node: string; check_id: string; status: string; at: number; detail: string | null; ms: number | null }
 
 // Everything the server remembers besides render artifacts. One writer, WAL; `user_version` is for later migrations.
@@ -103,6 +105,11 @@ export function openDb(file: string, now = Date.now) {
       CREATE TABLE IF NOT EXISTS alerts(node TEXT PRIMARY KEY, state TEXT NOT NULL, at INTEGER NOT NULL, grp TEXT);
       PRAGMA user_version=8`)
   }
+  if ((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version < 9) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, who TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, result TEXT NOT NULL, detail TEXT, times INTEGER NOT NULL DEFAULT 1);
+      PRAGMA user_version=9`)
+  }
   for (const t of ['snapshots', 'snapshot_history']) if (!(db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).some((c) => c.name === 'ms')) db.exec(`ALTER TABLE ${t} ADD COLUMN ms INTEGER`)
   const q = <T>(sql: string) => { const s = db.prepare(sql); return { all: (...a: any[]) => s.all(...a) as T[], get: (...a: any[]) => s.get(...a) as T | undefined, run: (...a: any[]) => s.run(...a) } }
   const insEvent = q('INSERT INTO events(at, type, data) VALUES(?, ?, ?)'), after = q<{ id: number; at: number; type: string; data: string }>('SELECT * FROM events WHERE id > ? ORDER BY id'), idBefore = q<{ m: number | null }>('SELECT MAX(id) AS m FROM events WHERE at < ?')
@@ -124,6 +131,10 @@ export function openDb(file: string, now = Date.now) {
   const putDevice = q('INSERT INTO push_devices(endpoint, p256dh, auth, label, user, created) VALUES(?, ?, ?, ?, ?, ?) ON CONFLICT(endpoint) DO UPDATE SET p256dh=excluded.p256dh, auth=excluded.auth, label=excluded.label, user=excluded.user')
   const isRemoved = q('SELECT 1 FROM push_removed WHERE hash = ?'), addRemoved = q('INSERT OR REPLACE INTO push_removed(hash, at) VALUES(?, ?)'), delRemoved = q('DELETE FROM push_removed WHERE hash = ?')
   const listAlerts = q<Alert>('SELECT * FROM alerts ORDER BY at, node'), oneAlert = q<Alert>('SELECT * FROM alerts WHERE node = ?'), putAlert = q('INSERT OR REPLACE INTO alerts(node, state, at, grp) VALUES(?, ?, ?, ?)'), delAlert = q('DELETE FROM alerts WHERE node = ?')
+  const insAudit = q("INSERT INTO audit(at, who, action, target, result) VALUES(?, ?, ?, ?, 'asked')"), setAudit = q('UPDATE audit SET result = ?, target = COALESCE(?, target), detail = ? WHERE id = ?'), listAudit = q<AuditRow>('SELECT * FROM audit ORDER BY at DESC, id DESC LIMIT ?')
+  const oneAudit = q<AuditRow>('SELECT * FROM audit WHERE id = ?'), delAudit = q('DELETE FROM audit WHERE id = ?'), countAudit = q('UPDATE audit SET times = times + 1, at = ? WHERE id = ?')
+  const likeAudit = q<{ id: number }>('SELECT id FROM audit WHERE id < ? AND result = ? AND who = ? AND action = ? AND target = ? AND detail IS ? AND at >= ? ORDER BY id DESC LIMIT 1')
+  const trimRefused = q("DELETE FROM audit WHERE result = 'refused' AND id NOT IN (SELECT id FROM audit WHERE result = 'refused' ORDER BY at DESC, id DESC LIMIT ?)"), trimRest = q("DELETE FROM audit WHERE result != 'refused' AND id NOT IN (SELECT id FROM audit WHERE result != 'refused' ORDER BY at DESC, id DESC LIMIT ?)")
   return {
     append(type: string, data: unknown): StoredEvent {
       const at = now(), r = insEvent.run(at, type, JSON.stringify(data))
@@ -167,6 +178,15 @@ export function openDb(file: string, now = Date.now) {
     alert: (node: string) => oneAlert.get(node),
     setAlert: (a: Alert) => void putAlert.run(a.node, a.state, a.at, a.grp),
     removeAlert: (node: string) => void delAlert.run(node),
+    addAudit: (r: Pick<AuditRow, 'at' | 'who' | 'action' | 'target'>) => Number(insAudit.run(r.at, r.who, r.action, r.target).lastInsertRowid),
+    endAudit: (id: number, result: string, target: string | null, detail: string | null) => void setAudit.run(result, target, detail, id),
+    // Counts the entry on an equal one since `since`, when there is one.
+    foldAudit(id: number, since: number) {
+      const r = oneAudit.get(id), same = r && likeAudit.get(id, r.result, r.who, r.action, r.target, r.detail, since)
+      if (same) { countAudit.run(r.at, same.id); delAudit.run(id) }
+    },
+    trimAudit: (refused: number, rest: number) => { trimRefused.run(refused); trimRest.run(rest) },
+    audit: (limit: number) => listAudit.all(limit), // newest first
     saveSnapshot(node: string, checkId: string, status: string, detail?: string, ms?: number) {
       const at = now()
       db.exec('BEGIN')

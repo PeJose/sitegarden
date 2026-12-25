@@ -17,5 +17,5 @@
     "strict": true
   },
   "include": ["server", "plugins", "src/gen"],
-  "exclude": ["plugins/*/web.tsx", "plugins/*/web.test.ts"]
+  "exclude": ["plugins/*/web*.tsx", "plugins/*/web.test.ts"]
 }

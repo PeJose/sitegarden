@@ -46,12 +46,17 @@ export interface NodeState {
 export type Words = Record<string, Partial<Record<Status, string>>> // check id -> its own words for a status, in place of "Slow"
 export type Link = 'live' | 'offline' | 'signedout' // whether the statuses are current, and if not, why
 
+// A deploy from one node to another. shortcut: shown as a status only, until 1.8.0 lets it travel the path
+export interface Deploy { id: string; node: string; to: string | null; edgeId: string | null; t0: number }
+
 export interface EngineState {
   link: Link
   seen: number // when the server was last heard, 0 = never
   nodes: Record<string, NodeState>
   edges: Record<string, { lastResult: 'ok' | 'failed' | null }>
   flows: Record<string, 'deploy' | 'webhook'> // edge id -> flow in flight
+  deploys: Deploy[] // real ones under way, as the server says; `flows` are the demo's
+  readOnly: boolean
   demo: boolean // the server runs the mock plugin: the client may play deploy/webhook flows
   words: Words
   updatedAt: number

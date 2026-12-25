@@ -94,7 +94,7 @@ async function localRenderer() {
 }
 
 if (cmd === 'plan') {
-  await plan()
+  if ((await plan()).p.refused) process.exit(1) // a check of a pull request must not pass when the apply will be refused
 } else if (cmd === 'apply') {
   const render = flag('local-render') ? await localRenderer() : null // first: a renderer mismatch stops everything
   const { yaml, p } = await plan()

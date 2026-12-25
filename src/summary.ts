@@ -1,4 +1,4 @@
-import { groups, nodes } from './mock/data'
+import { groups, nodeById, nodes } from './mock/data'
 import { ago } from './lib/time'
 import type { Link, EngineState, NodeState, Status, Words } from './mock/types'
 
@@ -19,7 +19,7 @@ export const statusTime = ({ link, seen }: Pick<EngineState, 'link' | 'seen'>, n
 export function summarize(st: EngineState, now: number) {
   const bad = nodes.filter((n) => isBad(st.nodes[n.id].status)).sort((a, b) => +(st.nodes[b.id].status === 'down') - +(st.nodes[a.id].status === 'down')) // an outage is named before anything else
   const well = nodes.length - bad.length
-  const flowing = (g: string) => Object.keys(st.flows).some((e) => e.startsWith(g + '-'))
+  const flowing = (g: string) => Object.keys(st.flows).some((e) => e.startsWith(g + '-')) || st.deploys.some((d) => nodeById(d.node)?.group === g)
   const first = bad[0]
   const typeWord = { cms: 'studio', repo: 'repo', site: 'site', job: 'job', db: 'database' } as const
   const mins = first ? minutesSince(st.nodes[first.id].since, now) : 0

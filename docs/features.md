@@ -122,6 +122,7 @@ All actions: confirm, audit log, disabled in read-only mode.
 | ★ Plugin gallery | Installed plugins, contributions, permissions, enable / disable | 2 | M7 | |
 | Plugin scaffolder | `create-sitegarden-plugin` templates: theme, pack, node type, source | 1 | M7 | |
 | Dev mode with hot reload | `sitegarden dev ./my-plugin` | 2 | M7 | |
+| Passkey for sensitive actions | Fingerprint or face before deploys, tokens and switches; enforced by the server, method from a plugin | 2 | M7 | |
 | Extension inspector + layer toggles | What replaced what; show / hide map layers | 2 | M7 | Backstage |
 | Settings forms | Plugin settings UI generated from its schema | 2 | M7 | |
 | Theme editor | Edit DTCG tokens with live preview, export as a theme plugin | 4 | later | |
