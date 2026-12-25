@@ -1,13 +1,16 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { Scheme } from '../prefs'
+import { calm } from '../motion'
 import { clampViewport, heroInset, initialViewport, PULL, minZoom, panExtent, recentre, reveal, type Viewport } from '../lib/view'
-import type { WorldData } from '../world'
+import { towerPin, type WorldData } from '../world'
 import type { Box } from '../gen/types'
 import { WorldLayer } from './WorldLayer'
 import { endFlight, preloadTiles, startFlight } from './tiles'
 import { PinNode } from './PinNode'
 import { countRender } from './renders'
 import { nearestPin } from './taps'
+import { TOWER, towerAt } from './tower'
+import { Tower } from './Tower'
 import { bindPane, frames, place, toWorld, useSettledZoom, viewport, type Limits } from './viewport'
 
 // Centre a world point in the part of the map the hero does not cover.
@@ -15,7 +18,6 @@ const mapSize = { w: 1440, h: 900, collapsed: false, phone: false } // kept curr
 const bounds = { current: { x: 0, y: 0, w: 1, h: 1 } as WorldData['bounds'] }
 const scene = { world: null as WorldData | null, scheme: 'light' as Scheme, moved: false /* by hand, or on a phone by a flight: from then on it is not framed again */ }
 const FLY_MS = 700, MAX_ZOOM = 2.5
-const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 const extent = (zoom: number) => panExtent(bounds.current, mapSize.w, zoom, mapSize.collapsed, mapSize.phone)
 const limits = (): Limits => ({ w: mapSize.w, h: mapSize.h, min: minZoom(mapSize.w, mapSize.h, bounds.current), max: MAX_ZOOM, extent })
 const targetOf = (x: number, y: number, zoom: number) => {
@@ -55,6 +57,7 @@ export function MapView({ world, scheme, size, collapsed, phone, onSelect }: { w
       <PinNode id={id} data={{ chip: e.chips[id], pin: p }} />
     </div>
   ))), [world])
+  const tower = useMemo(() => towerAt(world), [world])
   // Until the user moves the map, keep it framed when the window resizes or estates are planted.
   mapSize.w = size.w; mapSize.h = size.h; mapSize.phone = phone
   const was = useRef(collapsed)
@@ -75,7 +78,7 @@ export function MapView({ world, scheme, size, collapsed, phone, onSelect }: { w
     const off = frames.onFrame(apply) // the canvas draws in the same frame
     const unbind = bindPane(pane.current!, viewport, limits, {
       start: () => { scene.moved = true; endFlight() }, end: endFlight, click: (pin) => select.current(pin), zoom: zoomBy,
-      hit: (p) => nearestPin(scene.world!.estates.flatMap((e) => Object.entries(e.pins)), viewport.current(), p),
+      hit: (p) => nearestPin([...scene.world!.estates.flatMap((e) => Object.entries(e.pins)), [TOWER, towerPin(scene.world!)]], viewport.current(), p),
     }) // the user took over mid-flight: show tiles for where it is now
     return () => { off(); unbind() }
   }, [])
@@ -102,12 +105,13 @@ export function MapView({ world, scheme, size, collapsed, phone, onSelect }: { w
     viewport.animateTo(to, ms, (t) => 1 - (1 - t) ** 3).then((arrived) => arrived && endFlight())
   }, [collapsed, size.w, size.h, world.bounds])
   // Level of detail by on-screen size, as CSS variables the pins and chips read: chips (11.5 px text) fade out below ~10 px, pins never shrink under ~24 px.
-  const lod = { '--pin-k': Math.max(1, 24 / (30 * zoom)), '--chip-o': Math.min(1, Math.max(0, (11.5 * zoom - 9) / 1.5)), '--hover-k': Math.min(2.5, Math.max(1, 11 / (11.5 * zoom))) } as CSSProperties
+  const lod = { '--pin-k': Math.max(1, 24 / (30 * zoom)), '--tower-k': Math.min(1.6, Math.max(1, 30 / (66 * zoom))), '--chip-o': Math.min(1, Math.max(0, (11.5 * zoom - 9) / 1.5)), '--hover-k': Math.min(2.5, Math.max(1, 11 / (11.5 * zoom))) } as CSSProperties
   return (
     <div style={{ display: 'contents', ...lod }}>
       <WorldLayer world={world} scheme={scheme} size={size} />
       <div className="pane" ref={pane}>
         <div className="viewport" ref={vp}>
+          <Tower at={tower} onSelect={() => select.current(TOWER)} />
           {pins}
         </div>
       </div>

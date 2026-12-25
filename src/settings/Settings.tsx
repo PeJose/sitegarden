@@ -141,7 +141,7 @@ export function Settings({ onClose, style, setStyle }: { onClose: () => void; st
         <div className="group">
           <div className="mono-label">DEV TOOLS</div>
           <div className="tools">
-            {info?.demo && <button className="btn ghost" onClick={() => { const free = edges.filter((e) => e.type === 'deploy' && !live.getState().flows[e.id]); if (free.length) deploy(pick(free).id) }}>deploy now</button>}
+            {info?.demo && <button className="btn ghost" onClick={() => { const free = edges.filter((e) => e.type === 'deploy' && !live.getState().deploys.some((d) => d.edgeId === e.id)); if (free.length) deploy(pick(free).id) }}>deploy now</button>}
             {info?.demo && <button className="btn ghost" onClick={() => { const w = edges.filter((e) => e.type === 'webhook'); if (w.length) webhook(pick(w).id) }}>webhook now</button>}
             <button className="btn ghost" onClick={() => plantEstate().then(fly)}>plant an estate</button>
             <button className="btn ghost" onClick={() => removeLastEstate()}>remove last estate</button>

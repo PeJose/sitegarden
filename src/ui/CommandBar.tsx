@@ -23,7 +23,7 @@ function run(text: string): string {
     const e = edges.find((x) => x.type === 'deploy' && nodeById(x.from)?.group === estate.id)
     if (!e) return `${estate.id} has nothing to deploy.`
     if (!live.getState().demo) return askFor(e.from), `Deploy ${estate.id} from its details.` // with the step that asks whether you mean it
-    return live.getState().flows[e.id] ? `${estate.id} is already redeploying.` : (deploy(e.id), `Redeploying ${estate.id}…`)
+    return live.getState().deploys.some((d) => d.edgeId === e.id) ? `${estate.id} is already redeploying.` : (deploy(e.id), `Redeploying ${estate.id}…`)
   }
   const open = /^open\b.*?\b(secrets|actions|sanity|site)\b/.exec(t)
   if (open && estate) {

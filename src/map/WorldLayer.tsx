@@ -1,18 +1,17 @@
 import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useEngine } from '../live/store'
-import { edges } from '../mock/data'
 import type { Scheme } from '../prefs'
 import { DEFS, twinkleSvg } from '../gen/render'
 import { lightsSvg } from '../gen/buildings'
 import type { WorldData } from '../world'
 import { extConfig, registry } from '../ext/registry'
 import { frames, useSettledZoom, viewport } from './viewport'
-import { Lantern, March, Wash } from './Fx'
+import { Wash } from './Fx'
 import { TilesHost } from './TileLayer'
 import { countRender } from './renders'
 
 // The baked world (server tiles, drawn into a canvas by the engine) sits under the pins and follows the viewport transform. On top of it,
-// everything that depends on live status is drawn from the World JSON: red wash, lit windows, fires, flows, labels.
+// everything that depends on live status is drawn from the World JSON: red wash, lit windows, labels, and what moves along the paths (Flows.tsx).
 // The transform is written straight to the DOM in the frame owner's frame (src/engine/frame.ts), the same one the canvas draws in; a pan or a pinch never renders a component.
 export const WorldLayer = memo(function WorldLayer({ world, scheme, size }: { world: WorldData; scheme: Scheme; size: { w: number; h: number } }) {
   countRender()
@@ -36,26 +35,23 @@ export const WorldLayer = memo(function WorldLayer({ world, scheme, size }: { wo
 })
 
 export const Live = memo(function Live({ world, scheme }: { world: WorldData; scheme: Scheme }) {
+  countRender()
   const night = scheme === 'night'
-  const flows = useEngine((s) => s.flows)
   const status = useEngine((s) => s.nodes)
   const { bounds: b } = world
   const stars = useMemo(() => twinkleSvg(world), [world])
-  const roads = useMemo(() => Object.fromEntries(world.estates.flatMap((e) => e.roads).map((r) => [r.id, r])), [world])
   const blds = world.estates.flatMap((e) => e.buildings)
   const at = { left: b.x, top: b.y, width: b.w, height: b.h }
   return (
     <>
       {/* one hidden copy of the defs for every live svg below to reference */}
       <svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden="true"><defs dangerouslySetInnerHTML={{ __html: DEFS[scheme] }} /></svg>
-      {/* each animation is its own layer in world coordinates; same stacking order as before: wash, stars and windows, lanterns, dashes */}
+      {/* each animation is its own layer in world coordinates; wash, then stars and windows */}
       {blds.map((bl) => <Wash key={bl.id} x={bl.x} y={bl.y} down={status[bl.id]?.status === 'down'} />)}
       <svg className="live" style={at} viewBox={`${b.x} ${b.y} ${b.w} ${b.h}`} aria-hidden="true">
         {night && stars.map((html, i) => <g key={'s' + i} dangerouslySetInnerHTML={{ __html: html }} />)}
         {night && blds.map((bl) => <g key={'l' + bl.id} dangerouslySetInnerHTML={{ __html: lightsSvg(bl, status[bl.id]?.status !== 'down') }} />)}
       </svg>
-      {edges.map((e) => roads[e.id] && flows[e.id] === 'deploy' && night && <Lantern key={'l' + e.id} d={roads[e.id].d} />)}
-      {edges.map((e) => roads[e.id] && flows[e.id] && <March key={e.id} d={roads[e.id].d} />)}
     </>
   )
 })

@@ -5,6 +5,7 @@ import { live, still } from './live/store'
 import { start } from './live/demo'
 import { configReady } from './ext/registry'
 import { backoff } from './lib/backoff'
+import { TOWER, towerAt } from './map/tower'
 
 export interface TileIndex { size: number; x0: number; y0: number; cols: number; rows: number; names: Record<'light' | 'night', (string | null)[][]> } // names[theme][zoom level][row * cols + col]
 export type WorldData = World & { id: string; tiles: TileIndex; previews: Partial<Record<'light' | 'night', string>>; textures: Record<'light' | 'night', string[]> }
@@ -88,9 +89,11 @@ function connect() {
   watch()
   es.addEventListener('release', () => void loadRelease())
   es.addEventListener('check.same', (m) => live.same(JSON.parse((m as MessageEvent).data)))
+  es.addEventListener('flow.pulse', (m) => live.pulse(JSON.parse((m as MessageEvent).data).edgeId))
   for (const t of ['node.status', 'check.result', 'flow.started', 'flow.finished']) es.addEventListener(t, (m) => live.apply(t, JSON.parse((m as MessageEvent).data), +(m as MessageEvent).lastEventId))
   es.onopen = () => {
     clearTimeout(blip); blip = undefined
+    live.opened()
     if (opened || live.getState().link !== 'live') void sync()
     opened = true
   }
@@ -128,7 +131,9 @@ export async function removeLastEstate(): Promise<string | null> {
 }
 
 export const estateOf = (id: string): Estate | undefined => world?.estates.find((e) => e.id === id)
+export const towerPin = (w: WorldData): Pt => { const [x, y] = towerAt(w); return [x, y - 20] } // the middle of the building
 export const pinAt = (nodeId: string): Pt => {
+  if (nodeId === TOWER) return towerPin(world!)
   for (const e of world!.estates) if (e.pins[nodeId]) return e.pins[nodeId]
   return [0, 0]
 }

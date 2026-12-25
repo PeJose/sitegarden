@@ -2,6 +2,7 @@ import { useCallback, type CSSProperties, useEffect, useLayoutEffect, useRef, us
 import { live, useEngine } from './live/store'
 import { nodeById } from './mock/data'
 import { usePrefs } from './prefs'
+import { cover } from './motion'
 import { HeroSmear } from './ui/HeroSmear'
 import { pinAt, useWorld, type WorldData } from './world'
 import { MapView, flyTo } from './map/MapView'
@@ -14,7 +15,7 @@ import { StatusStrip } from './ui/StatusStrip'
 import { CommandBar } from './ui/CommandBar'
 import { Stale, StaleAlert } from './ui/Stale'
 import { Controls } from './ui/Controls'
-import { Popover } from './ui/Popover'
+import { known, Popover } from './ui/Popover'
 import { NodeSheet, type Picked } from './ui/NodeSheet'
 import { extConfig, registry } from './ext/registry'
 import { Settings } from './settings/Settings'
@@ -30,6 +31,7 @@ function View() {
   const prefs = usePrefs(), page = useSettingsPage()
   const world = useWorld()
   const current = useEngine((s) => s.link === 'live')
+  useEffect(() => cover(page.open), [page.open])
   if (!world) return <div className="app">{!current && <div className="strip-wrap"><div className="strip bare"><Stale className="when" /></div></div>}</div>
   return (
     <>
@@ -131,8 +133,8 @@ function Fun({ scheme, toggleScheme, page, world, current }: ReturnType<typeof u
       <div className="mapbox" ref={box} inert={phone && menu}>
         {size && <MapView world={world} scheme={scheme} size={size} collapsed={collapsed} phone={phone} onSelect={(id) => { setPicked(id ? { id } : null); setPanel(null) }} />}
         <StatusStrip onPick={pickFromPanel} onSettings={page.show} />
-        {phone ? size && <NodeSheet picked={picked && nodeById(picked.id) ? picked : null} size={size} onClose={() => setPicked(null)} />
-          : selected && nodeById(selected) && <Anchored key={selected} id={selected} boxW={size?.w ?? 1440} />}
+        {phone ? size && <NodeSheet picked={picked && known(picked.id) ? picked : null} size={size} onClose={() => setPicked(null)} />
+          : selected && known(selected) && <Anchored key={selected} id={selected} boxW={size?.w ?? 1440} />}
         {panel && registry.resolve('sidepanel', 'tabs', extConfig.extensions).find((t) => t.id === panel)?.render({ onClose: () => setPanel(null), onPick: pickFromPanel })}
         {!phone && said}
         {!phone && <CommandBar say={say} />}

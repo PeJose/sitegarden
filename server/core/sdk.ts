@@ -1,9 +1,9 @@
 import type { z } from 'zod'
 import type { HttpInit, HttpResponse } from './http'
-import type { FlowResult, FlowStart } from './flows'
+import type { FlowResult, FlowStart, Pulse } from './flows'
 import type { SecretState } from './secrets'
 
-export const SDK_VERSION = '1.5.0'
+export const SDK_VERSION = '1.6.0'
 
 export type Disposer = () => void
 export type Status = 'ok' | 'degraded' | 'down' | 'working' | 'paused' | 'unknown'
@@ -63,7 +63,8 @@ export interface PluginContext {
   registerAction(def: ActionDef): Disposer
   // Something under way at a node, shown on the map along its `deploy` edges until it is finished. Starting or finishing it again does nothing.
   // `open`: the ids of what is on its way from a node; it is kept over a restart, and ends by itself when the check is gone from the config.
-  flows: { start(f: FlowStart): void; finish(id: string, node: string, result: FlowResult, t1?: number): void; open(node: string): string[] }
+  // `pulse`: something that is over at once, such as a webhook that arrived: a short flash along the node's edges of that type, for whoever looks at the map now. Nothing is stored.
+  flows: { start(f: FlowStart): void; finish(id: string, node: string, result: FlowResult, t1?: number): void; open(node: string): string[]; pulse(p: Pulse): void }
   store: { kv: { get(key: string): unknown; set(key: string, value: unknown): void; delete(key: string): void }; cache: { get(key: string): { value: unknown; fetched_at: number } | undefined; set(key: string, value: unknown): void } }
   emit(type: string, data: unknown): void
   // The only way out to the network: limited to the manifest's permissions.network, `${secret:NAME}` in the URL and headers only for permissions.secrets, internal addresses blocked.

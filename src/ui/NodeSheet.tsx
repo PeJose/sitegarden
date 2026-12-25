@@ -3,7 +3,8 @@ import { nodeById } from '../mock/data'
 import { freeArea } from '../lib/view'
 import { showPin } from '../map/MapView'
 import { pinAt } from '../world'
-import { useNodeCard } from './Popover'
+import { TOWER } from '../map/tower'
+import { known, useCard } from './Popover'
 import { useSheetDrag } from './useSheetDrag'
 
 const RISE_MS = 300 // the second tap of a double tap comes within this
@@ -25,20 +26,21 @@ export function NodeSheet({ picked, size, onClose }: { picked: Picked | null; si
     showPin(pinAt(picked.id), freeArea(size, { w, h }, document.querySelector('.strip-wrap')?.getBoundingClientRect().bottom ?? 0), flown.current === picked ? undefined : picked.zoom)
     flown.current = picked // after a turn of the phone the pin only has to stay visible
   }, [picked, size])
-  const id = shown.current?.id, node = id && nodeById(id)
-  if (!node) return null
-  const toPin = () => document.querySelector<HTMLElement>(`[data-pin="${CSS.escape(node.id)}"]`)?.focus({ preventScroll: true }) // closed by keyboard
+  const id = shown.current?.id
+  if (!id || !known(id)) return null
+  const name = id === TOWER ? 'Watchtower' : nodeById(id)!.name
+  const toPin = () => document.querySelector<HTMLElement>(`[data-pin="${CSS.escape(id)}"]`)?.focus({ preventScroll: true }) // closed by keyboard
   const close = (e: { detail: number }) => { onClose(); if (!e.detail) toPin() }
   const early = (e: MouseEvent<HTMLElement>) => { if (e.detail && performance.now() - since.current < RISE_MS) { e.preventDefault(); e.stopPropagation() } } // that second tap, on a sheet that has just come under the finger
   return (
-    <aside className={`pop${open ? ' open' : ''}`} ref={sheet} aria-label={`${node.name} details`} tabIndex={-1} inert={!open} onClickCapture={early} onKeyDown={(e: KeyboardEvent<HTMLElement>) => { if (e.key === 'Escape') toPin() }} {...handlers}>
-      <Card key={node.id} id={node.id} onClose={close} />
+    <aside className={`pop${open ? ' open' : ''}`} ref={sheet} aria-label={`${name} details`} tabIndex={-1} inert={!open} onClickCapture={early} onKeyDown={(e: KeyboardEvent<HTMLElement>) => { if (e.key === 'Escape') toPin() }} {...handlers}>
+      <Card key={id} id={id} onClose={close} />
     </aside>
   )
 }
 
 function Card({ id, onClose }: { id: string; onClose: (e: { detail: number }) => void }) {
-  const { bar, head, facts } = useNodeCard(id)
+  const { bar, head, facts } = useCard(id)
   const body = useRef<HTMLDivElement>(null)
   // Content that fits has nothing to scroll, so a swipe on it moves the sheet.
   useLayoutEffect(() => {

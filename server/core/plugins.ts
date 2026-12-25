@@ -40,7 +40,7 @@ type Configured = Omit<Planned, 'check'> & { check: Omit<CheckDef, 'run'> & { ru
 interface Entry extends PluginRecord { manifest: Manifest }
 export interface HostOptions { baseDir: string; db?: Db; http?: ReturnType<typeof createHttp>; emit?: (type: string, data: unknown) => void; flows?: PluginContext['flows']; importModule?: (file: string) => Promise<{ default?: Plugin }> }
 
-export function createHost({ baseDir, db, http = createHttp({ secrets: createSecrets() }), emit = () => {}, flows = { start() {}, finish() {}, open: () => [] }, importModule = (f) => import(pathToFileURL(f).href) }: HostOptions) {
+export function createHost({ baseDir, db, http = createHttp({ secrets: createSecrets() }), emit = () => {}, flows = { start() {}, finish() {}, open: () => [], pulse() {} }, importModule = (f) => import(pathToFileURL(f).href) }: HostOptions) {
   const records: PluginRecord[] = [], disposers = new Map<string, Disposer[]>()
   const types = new Map<string, { plugin: string; shape: z.ZodRawShape }>(), fragments: { plugin: string; type: string; shape: z.ZodRawShape }[] = [], checks = new Map<string, { plugin: string; def: CheckDef }>(), shorthands: { plugin: string; def: ShorthandDef }[] = [], checkTypes = new Map<string, { plugin: string; def: CheckTypeDef; ctx: PluginContext }>(), actions = new Map<string, ActionDef>()
 

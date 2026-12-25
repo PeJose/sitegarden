@@ -5,7 +5,9 @@ import type { LinkItem, MockNode, NodeState, Words } from '../mock/types'
 import { minutesSince, statusTime, wordOf } from '../summary'
 import { ago, useNow } from '../lib/time'
 import { extConfig, registry } from '../ext/registry'
+import { TOWER } from '../map/tower'
 import { Dot, COLOR } from './Dots'
+import { useTowerCard } from './TowerCard'
 
 const TYPE = { cms: 'STUDIO', repo: 'REPO', site: 'SITE', job: 'JOB', db: 'DATABASE' } as const
 const TITLE = { cms: 'The content studio', repo: 'The repository', site: 'The live site', job: 'The scheduled job', db: 'The database' } as const
@@ -108,12 +110,16 @@ export function useNodeCard(nodeId: string) {
   }
 }
 
+// The watchtower is picked like a node but is none. A card is mounted for one id (its key), so it keeps to one of the two.
+export const known = (id: string) => id === TOWER || !!nodeById(id)
+export const useCard = (id: string) => (id === TOWER ? useTowerCard : () => useNodeCard(id))()
+
 // x/y: the pin's position inside the map box. The card flips below the pin near the top and is clamped to the box.
 export function Popover({ nodeId, x, y, boxW }: { nodeId: string; x: number; y: number; boxW: number }) {
   const below = y < 430
   const style = { '--x': Math.min(Math.max(x, 147), Math.max(147, boxW - 147)), '--y': y } as React.CSSProperties
   const arrow = { '--x': x, '--y': y } as React.CSSProperties
-  const { name, bar, head, facts } = useNodeCard(nodeId)
+  const { name, bar, head, facts } = useCard(nodeId)
   return (
     <>
       <div className={`pop-arrow ${below ? 'below' : ''}`} style={arrow} />

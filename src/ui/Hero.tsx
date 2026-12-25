@@ -58,7 +58,7 @@ export function Hero({ onPanel, say, collapsed, onToggle, phone, menu, setMenu }
             )}
           </>
         ) : (
-          <>Every estate answered its last check. {Object.keys(st.flows).length || st.deploys.length ? 'A deploy is on its way.' : 'Everything is in bloom.'}</>
+          <>Every estate answered its last check. {st.deploys.length ? 'A deploy is on its way.' : 'Everything is in bloom.'}</>
         )}
       </p>
       <div className="row">

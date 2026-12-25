@@ -27,7 +27,7 @@ export const secretWarnings = (g: Graph) => secrets.missing(Object.keys(g.secret
 export const http = createHttp({ secrets })
 // `edges`, `ended` and `followed` are filled in by app.ts, which has the running graph.
 export const paths: { edges: () => Graph['edges']; ended: (f: Flow, result: FlowResult) => void; followed: (check: string) => boolean } = { edges: () => [], ended: () => {}, followed: () => true }
-export const flows = createFlows({ db, emit: bus.emit, edges: () => paths.edges(), ended: (f, r) => paths.ended(f, r), followed: (k) => paths.followed(k) })
+export const flows = createFlows({ db, emit: bus.emit, tell: bus.tell, edges: () => paths.edges(), ended: (f, r) => paths.ended(f, r), followed: (k) => paths.followed(k) })
 export const host = createHost({ baseDir: path.dirname(CONFIG_FILE), db, http, emit: bus.emit, flows })
 let loaded = ''
 const pluginList = (text: string) => {

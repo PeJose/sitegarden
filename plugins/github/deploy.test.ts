@@ -17,7 +17,7 @@ function setup(o: Partial<FakeRepo> = {}, tokens: Partial<Record<string, SecretS
   const kv = new Map<string, string>(), flows: unknown[][] = [], open = new Set<string>(), secret = (n: string) => tokens[n] ?? 'set' as SecretState, disk = { full: false }
   const make = () => {
     const ctx = {
-      http: gh.http, secret, flows: { start: (f: FlowStart) => { if (!open.has(f.id)) { open.add(f.id); flows.push(['start', f.id, f.t0]) } }, finish: (id: string, _n: string, r: FlowResult) => { if (open.delete(id)) flows.push(['finish', id, r]) }, open: () => [...open] },
+      http: gh.http, secret, flows: { start: (f: FlowStart) => { if (!open.has(f.id)) { open.add(f.id); flows.push(['start', f.id, f.t0]) } }, finish: (id: string, _n: string, r: FlowResult) => { if (open.delete(id)) flows.push(['finish', id, r]) }, open: () => [...open], pulse() {} },
       store: { cache: { get: () => undefined, set() {} }, kv: { get: (k: string) => (kv.has(k) ? JSON.parse(kv.get(k)!) : undefined), set: (k: string, v: unknown) => { if (disk.full) throw new Error('disk full'); kv.set(k, JSON.stringify(v)) }, delete: (k: string) => void kv.delete(k) } },
     }
     return createDeploys(ctx, createGithub(ctx, now).shared, now)
