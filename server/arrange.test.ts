@@ -183,6 +183,26 @@ test('going back whose drawing failed can be asked for again, or called off, and
   assert.deepEqual(await state().then((s) => [s.around, s.undo, s.drawing]), [false, false, false])
 })
 
+test('what is asked for while a drawing is about to fail is not forgotten', async () => {
+  fs.rmSync(STATE, { force: true })
+  savePositions(OLD)
+  await draw()
+  const was = engine.apply
+  let calls = 0, fail = () => {}
+  engine.apply = async () => {
+    if (++calls === 1) await new Promise<void>((_, no) => { fail = () => no(new Error('ENOSPC: no space left on device')) })
+    return { rendered: {}, tiles: 0, ms: 0, first: 0, aborted: false }
+  }
+  try {
+    assert.deepEqual(await ask('tower'), [200, ''])
+    assert.deepEqual(await ask('before'), [200, ''])
+    fail()
+    await until(async () => calls === 2)
+    assert.equal((await state()).stopped, false)
+  } finally { engine.apply = was }
+  await draw()
+})
+
 test('without room for a second map nothing is begun, and it says how much is needed', async () => {
   const small = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-room-')), d = fs.statfsSync(small), free = d.bavail * d.bsize
   room(1, dir, small) // an empty map fits

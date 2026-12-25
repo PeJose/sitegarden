@@ -426,13 +426,16 @@ async function runApply() {
   try {
     do {
       again = false
-      const s = await engine.apply((m) => log.info(`[apply] ${m}`), () => again, progress)
-      log.info(`[apply] ${s.aborted ? 'superseded' : 'done'} in ${s.ms} ms`, s.rendered)
+      try {
+        const s = await engine.apply((m) => log.info(`[apply] ${m}`), () => again, progress)
+        log.info(`[apply] ${s.aborted ? 'superseded' : 'done'} in ${s.ms} ms`, s.rendered)
+      } catch (e) {
+        log.error('[apply] failed, still serving the previous release:', (e as Error).message)
+        if (again) continue // something else was asked for meanwhile: that is drawn now
+        stopped = true
+        bus.emit('apply.failed', { rev: db.latestRev(), message: (e as Error).message }) // the CLI is waiting for this rev
+      }
     } while (again)
-  } catch (e) {
-    stopped = true
-    log.error('[apply] failed, still serving the previous release:', (e as Error).message)
-    bus.emit('apply.failed', { rev: db.latestRev(), message: (e as Error).message }) // the CLI is waiting for this rev
   } finally { running = false }
 }
 // A good reload re-plans the checks (plugins were reloaded first) and re-renders. A deploy under way, or a changed workflow, is looked at right away.
