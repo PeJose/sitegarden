@@ -3,6 +3,25 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.12.0] - 2026-12-25
+
+### Added
+- The watchtower is the centre of a new map. It stands in a clearing of its own, streets end there and lanes lead to it, and the estates are placed around it on all sides. It stays there however the map grows. A new map is one where no estate has a stored place yet, so also the one that replaces the sample map with your own projects.
+- "Arrange the map around the watchtower" in Settings, Advanced, for a map from before. It says what will happen and asks first. The present map stays until the new one is complete, and "Go back to the earlier map" takes it back, also halfway. The same from a terminal: `sg arrange` and `sg arrange --undo`. It is refused in read-only mode and for generated API tokens, and "Who did what" has it.
+
+### Changed
+- The watchtower is almost twice as big and drawn anew: a stone tower on a knoll, with a wide lookout that is lit at night. Its flag flies while sitegarden itself is well. When something needs a look, the flag is down and a sign with an exclamation mark hangs there.
+- On a map from before, the watchtower moves once, to the free spot nearest to the middle of the estates. It stays there when projects come and go: a new estate keeps clear of it. It only looks for another spot when an estate that grew reaches it.
+- Far away the watchtower stays at least 34 pixels high, and its sign 13.
+
+### Fixed
+- A small new estate could be planted inside a big one.
+
+### Upgrade notes
+- The update moves no estate and draws no part of the map again. Nothing changes in the database.
+- Arranging the map moves every estate and draws the whole map again. The sample map (6 estates, 23 nodes) took 3 to 4 minutes on one core and up to 380 MB of memory; expect longer on a small server. Until it is done both maps are on the disk, some 80 MB each. Going back afterwards draws the earlier map again and takes as long.
+- An update that is taken back to 1.11 keeps the places of the estates. A map that was arranged then loses its clearing, so the pieces around the watchtower are drawn again.
+
 ## [1.11.0] - 2026-12-25
 
 ### Added

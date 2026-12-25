@@ -65,6 +65,7 @@ pnpm sg pull    # first time: record the server's rev (and write its config to t
 pnpm sg plan    # validate the local file on the server: errors with lines, or what changes and what renders
 pnpm sg apply   # the same plan, asks for confirmation (--yes skips), stores the next rev and waits for the release
 pnpm sg pull    # bring server-side (GUI) edits home
+pnpm sg arrange # a map from before 1.12: lay it out around the watchtower (--undo takes it back); draws the whole map again
 pnpm sg schema  # write schema.json (git-ignored) for editor completion and validation
 ```
 
@@ -212,7 +213,7 @@ edges:
 
 `SITEGARDEN_READ_ONLY=1` in the app's `environment:` makes the server refuse everything that changes something, whoever asks:
 
-- Refused: deploys, re-runs and cancels, choosing a deploy workflow, updates of the app (automatic ones wait), changes to the config (`sg apply`, plugins, projects), and making or revoking API tokens.
+- Refused: deploys, re-runs and cancels, choosing a deploy workflow, updates of the app (automatic ones wait), changes to the config (`sg apply`, plugins, projects), arranging the map, and making or revoking API tokens.
 - Still works: looking at everything, "Check now", checking for updates, `sg plan` and `sg pull`, signing in and out, and notifications on your own device.
 
 Settings, Security says when the mode is on and shows the last actions; the Activity list has all of them under "Who did what", refused ones included.
@@ -286,7 +287,7 @@ Settings, Notifications has a switch that tells this device when something goes 
 
 ### When sitegarden itself has a problem
 
-Once a minute the server looks at itself. When something is wrong the watchtower on the map gets a sign, and its details say what; the plain view says it above the map. It never changes how many of your nodes are "growing well".
+Once a minute the server looks at itself. When something is wrong the watchtower on the map takes its flag down and gets a sign, and its details say what; the plain view says it above the map. It never changes how many of your nodes are "growing well".
 
 | What | When |
 |---|---|
@@ -345,7 +346,7 @@ auth:
 - `mode: tailscale` (default): a request without the header gets 401, a login not in `users` gets 403. The header is only trustworthy on loopback behind `tailscale serve`, so the server refuses to start in this mode on another address.
 - `mode: password`: a login page, a 30-day session cookie (HttpOnly, Secure, SameSite=Strict) and 5 tries per 15 minutes. Make the hash with `pnpm sg hash-password` and pass it as the secret `SITEGARDEN_PASSWORD_HASH` (or `SITEGARDEN_PASSWORD_HASH_FILE`). Setting it in tailscale mode also gives tagged devices, which have no Tailscale login, a way in.
 - API token, both modes: requests with `Authorization: Bearer <token>` matching the secret `SITEGARDEN_API_TOKEN` are let in. The CLI sends `SITEGARDEN_TOKEN`, so `SITEGARDEN_TOKEN=... pnpm sg apply --server https://sitegarden.<tailnet>.ts.net` works against a locked server.
-- Generated API tokens: Settings (the gear beside Refresh), Security, or `/settings/security`, has "API tokens". Name a token, copy it once (only its SHA-256 is stored), revoke it in one click. It is meant for `sg plan` and `sg apply`, from CI for example. It cannot create or revoke tokens, start deploys or updates, read the log of actions, or apply a config that changes `auth:`, `plugins:` or what a node deploys (`deploy:`, or the repo of a node with it): `sg plan` warns, `sg apply` is refused and says so. Make those changes in the app, or apply them with `SITEGARDEN_API_TOKEN`. The env token stays as the bootstrap and recovery token.
+- Generated API tokens: Settings (the gear beside Refresh), Security, or `/settings/security`, has "API tokens". Name a token, copy it once (only its SHA-256 is stored), revoke it in one click. It is meant for `sg plan` and `sg apply`, from CI for example. It cannot create or revoke tokens, start deploys or updates, arrange the map, read the log of actions, or apply a config that changes `auth:`, `plugins:` or what a node deploys (`deploy:`, or the repo of a node with it): `sg plan` warns, `sg apply` is refused and says so. Make those changes in the app, or apply them with `SITEGARDEN_API_TOKEN`. The env token stays as the bootstrap and recovery token.
 
 The server listens on `HOST` (default `127.0.0.1`) and refuses a non-loopback address while auth is off, unless `SITEGARDEN_INSECURE=1`. `GET /api/health` is open, for health checks.
 
