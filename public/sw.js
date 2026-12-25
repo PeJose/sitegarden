@@ -4,7 +4,7 @@
 const CACHE = 'sitegarden-v1' // the name and keys of the first worker: an installed copy keeps its map through an upgrade
 const PAGE = '/', RELEASE = '/api/release'
 const SAVED_AT = 'X-Saved-At' // on answers served from here: src/live/store.ts reads it to tell old statuses from current ones
-const SLOW_MS = 2000, GIVE_UP_MS = 30_000
+const SLOW_MS = 2000, RELOAD_MS = 10_000, GIVE_UP_MS = 30_000
 
 const good = (res) => res.status === 200 && !res.redirected // a redirect ends on someone's sign-in page
 const find = async (key) => { try { return await (await caches.open(CACHE)).match(key, { ignoreVary: true }) } catch { return undefined } } // broken storage must not break the app: it is the same as nothing saved
@@ -33,7 +33,15 @@ const savePage = (res) => save(async (c) => {
   const last = assets(await text(PAGE)) // a page opened from the saved copy a moment ago may still be loading these
   await c.put(PAGE, res)
   await drop(c, (p) => p.startsWith('/assets/') && !files.includes(p) && !last.includes(p))
+  pageAt = Date.now()
 })
+let pageAt = 0 // when the saved page was last found to be the server's
+// The app asks for the page before it loads itself again (src/version.ts): it hears back when the page is saved.
+const freshPage = async (e) => {
+  const res = await fetch(e.request)
+  if (good(res)) await savePage(res.clone())
+  return res
+}
 
 const files = (r) => [r.world, r.config, ...Object.values(r.previews), ...Object.values(r.textures).flat(), ...Object.values(r.tiles.names).flat(2)].filter(Boolean).map((n) => `/a/${n}`)
 const saveRelease = (res) => save(async (c) => {
@@ -59,7 +67,9 @@ const networkFirst = (e, key, keep) => {
   const net = fetch(e.request, e.request.mode === 'navigate' ? {} : { signal: AbortSignal.timeout(GIVE_UP_MS) }).then((res) => { if (good(res)) e.waitUntil(keep(res.clone())); return res })
   e.waitUntil(net.catch(() => {}))
   if (e.request.cache === 'no-store') return net
-  const slow = new Promise((r) => setTimeout(r, SLOW_MS)).then(() => find(key)).then((hit) => hit ?? net)
+  // Whoever reloads wants the newest: that is worth a longer wait, unless it was saved a moment ago.
+  const again = e.request.mode === 'navigate' && (e.request.isReloadNavigation || e.request.cache === 'no-cache' || e.request.cache === 'reload') && Date.now() - pageAt > 60_000
+  const slow = new Promise((r) => setTimeout(r, again ? RELOAD_MS : SLOW_MS)).then(() => find(key)).then((hit) => hit ?? net)
   return Promise.race([net, slow]).then(async (res) => (res.status >= 500 && (await find(key))) || res, async () => (await find(key)) ?? Response.error())
 }
 
@@ -78,6 +88,7 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || origin !== location.origin) return
   if (p.startsWith('/a/') || p.startsWith('/assets/')) e.respondWith(cacheFirst(e, p))
   else if (KEEP[p]) e.respondWith(networkFirst(e, p, KEEP[p]))
+  else if (p === PAGE && e.request.cache === 'no-store') e.respondWith(freshPage(e))
   else if (e.request.mode === 'navigate' && !/^\/(api\/|login$|logout$)|\.\w+$/.test(p)) e.respondWith(networkFirst(e, PAGE, savePage)) // any address of the app is the same page
 })
 

@@ -4,7 +4,7 @@ import { useEngine } from '../live/store'
 import { useLoad } from '../lib/load'
 import { ago, lasted, useNow } from '../lib/time'
 import { statusTime } from '../summary'
-import { LoadFailed } from '../settings/LoadFailed'
+import { NotYet } from '../settings/bits'
 import { Stale } from './Stale'
 import { COLOR } from './Dots'
 
@@ -13,12 +13,12 @@ interface Health { lag: number | null; disk: { free: number; total: number } | n
 const MB = 1024 * 1024, size = (b: number) => b >= 1024 * MB ? `${(b / 1024 / MB).toFixed(b < 10 * 1024 * MB ? 1 : 0)} GB` : b >= 10 * MB ? `${Math.round(b / MB)} MB` : `${(b / MB).toFixed(1)} MB`
 // Read when the card opens and when a problem comes or goes; an older server says nothing. page: in Settings, which tells about problems and updates by itself.
 export function Itself({ now, page }: { now: number; page?: boolean }) {
-  const { data: d, problem, load } = useLoad<Health>('/api/server'), problems = useEngine((s) => s.server?.problems), first = useRef(true)
+  const { data: d, problem, slow, load } = useLoad<Health>('/api/server', page), problems = useEngine((s) => s.server?.problems), first = useRef(true)
   useEffect(() => { if (first.current) first.current = false; else void load() }, [problems, load])
   return (
     <>
       {!page && problems?.map((p) => <p key={p.id} className="path-note">{p.text}</p>)}
-      {page && !d && (problem ? <LoadFailed what="how the server is" again={load} /> : <p className="muted note">Loading…</p>)}
+      {page && !d && <NotYet problem={problem} slow={slow} what="how the server is" to="see this" again={load} />}
       {d && (
         <dl key="itself" className="kv">
           <dt>Checks</dt><dd>{d.checks}{d.lag === null ? '' : d.lag < 60_000 ? ', on time' : `, up to ${lasted(d.lag)} late`}</dd>

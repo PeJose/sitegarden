@@ -13,12 +13,12 @@ import type { Info, Load } from './Settings'
 const pick = <T,>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)]
 const fly = (id: string | null) => { const e = id && estateOf(id); if (e) flyTo(e.cx, e.cy, Math.min(viewport.get().zoom, 0.9)) }
 
-export function Advanced({ info: { data: info, problem, load } }: { info: Load<Info> }) {
+export function Advanced({ info: { data: info, problem, slow, load } }: { info: Load<Info> }) {
   const now = useNow(60_000)
   return (
     <>
       <Group title="Versions and config" spot="versions">
-        {!info ? <NotYet problem={problem} what="this section" to="see this" again={load} /> : (
+        {!info ? <NotYet problem={problem} slow={slow} what="this section" to="see this" again={load} /> : (
           <dl className="kv">
             <dt>Config</dt><dd>{info.config ? `rev ${info.config.rev} · ${ago(info.config.at, now)} · ${info.config.source}` : 'none yet'}</dd>
             <dt>Version</dt><dd>{info.version}</dd>

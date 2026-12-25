@@ -17,7 +17,7 @@ function Choice({ label, spot, options, children }: { label: string; spot: strin
   )
 }
 
-export function General({ prefs: { style, setStyle, scheme, setScheme }, info: { data: info, problem, load }, updates }: { prefs: Prefs; info: Load<Info>; updates: ReturnType<typeof useUpdates> }) {
+export function General({ prefs: { style, setStyle, scheme, setScheme }, info: { data: info, problem, slow, load }, updates }: { prefs: Prefs; info: Load<Info>; updates: ReturnType<typeof useUpdates> }) {
   const always = useSyncExternalStore(onMotion, alwaysCalm), device = useSyncExternalStore(onMotion, deviceCalm)
   return (
     <>
@@ -35,7 +35,7 @@ export function General({ prefs: { style, setStyle, scheme, setScheme }, info: {
       </Group>
       <Updates of={updates} />
       <Group title="About">
-        {!info ? <NotYet problem={problem} what="the version" to="see this" again={load} /> : (
+        {!info ? <NotYet problem={problem} slow={slow} what="the version" to="see this" again={load} /> : (
           <p className="note">sitegarden {info.version}. <a href={`https://github.com/PeJose/sitegarden/releases/tag/v${info.version}`} target="_blank" rel="noreferrer">What changed in it ↗</a></p>
         )}
       </Group>

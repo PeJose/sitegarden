@@ -118,7 +118,7 @@ app.post('/api/update', async (c) => {
   log.info(`[update] asked by ${who(c)}`)
   return c.json({ ok: true }, 202)
 })
-app.post('/api/update/check', async (c) => { await updates.check(); return c.json({ ok: true }) })
+app.post('/api/update/check', async (c) => c.json(await updates.check() ? { ok: true } : { ok: true, pending: true }))
 app.put('/api/update', async (c) => {
   const b = (await c.req.json().catch(() => null)) as { auto?: unknown } | null
   if (typeof b?.auto !== 'boolean') return c.json({ error: 'auto must be true or false' }, 400)
@@ -146,7 +146,7 @@ app.post('/api/push/:id/test', jsonOnly, async (c) => {
   const d = push.devices(owner(c)).find((x) => x.id === Number(c.req.param('id')))
   if (!d) return c.json({ error: 'gone' }, 404)
   const outcome = await push.test(d)
-  return outcome === 'ok' ? c.json({ ok: true }) : c.json({ error: outcome ?? 'wait' }, outcome ? 502 : 429)
+  return outcome === 'slow' ? c.json({ ok: true, pending: true }, 202) : outcome === 'ok' ? c.json({ ok: true }) : c.json({ error: outcome ?? 'wait' }, outcome ? 502 : 429)
 })
 
 app.get('/schema.json', async (c) => c.json(await schemaJson(latestYaml())))

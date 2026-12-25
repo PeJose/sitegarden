@@ -28,7 +28,7 @@ export function useDetails<T>(check: string, nodeId: string): { data: T | null; 
   const at = useEngine((s) => s.nodes[nodeId]?.checks.find((c) => c.id === check)?.at), now = useNow(60_000)
   const loaded = useRef(false) // useLoad does the first one
   useEffect(() => { if (loaded.current) void load(); loaded.current = true }, [at, now, load])
-  return { data, failed: !!problem, now: Date.now(), reload: load }
+  return { data, failed: !!problem, now: Date.now(), reload: load as () => Promise<unknown> as () => Promise<void> }
 }
 
 export const useEdges = (): { from: string; to: string; type: string }[] => edges.map((e) => ({ from: e.from, to: e.to, type: e.type }))

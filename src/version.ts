@@ -1,0 +1,96 @@
+import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { live, still } from './live/store'
+import { keepPlace } from './select'
+
+// The page finds out that the server has another version than the one it was made for, a newer or an older one, saves the new page with its files and loads it:
+// by itself when nothing can be lost, else after a press. It asks for nothing until the server has said another version, with what it says anyway.
+declare const __APP_VERSION__: string
+const OWN = typeof __APP_VERSION__ === 'undefined' ? '' : __APP_VERSION__
+const HIDDEN_MS = 1000, BACK_MS = 15_000, WAITS = [1000, 3000, 8000], UPDATING_MS = 3000
+
+export interface Moment { hidden: boolean; back: boolean; touched: boolean; followed: boolean; held: boolean; tried: boolean }
+// hidden: nobody looks at the page; back: somebody has just come back to it, and not touched it yet (`touched`); followed: the update was followed in Settings.
+// held: something would be lost; tried: the page was already loaded again for this version.
+export const byItself = (m: Moment) => !m.tried && !m.held && (m.hidden || m.followed || (m.back && !m.touched))
+// What the server gives as the page, for a page that runs `mine`. 'same': the old one, whatever the server says about itself (a proxy may keep it); null: not the app at all, such as a sign-in page.
+export function pageSays(html: string, mine: string): 'same' | string[] | null {
+  const files = [...new Set(html.match(/\/assets\/[\w./-]+/g))]
+  return !files.length ? null : files.includes(mine) ? 'same' : files
+}
+
+let server: string | null = null, ready: string | null = null, busy = false, on = false, leaving = false
+let followed = false, backAt = -Infinity, touchedAt = 0
+const subs = new Set<() => void>(), holds = new Set<object>()
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+const TRIED = 'sitegarden-tried'
+const tried = (): string[] => { try { return JSON.parse(sessionStorage.getItem(TRIED) ?? '[]') } catch { return [] } }
+const note = (v: string) => { try { sessionStorage.setItem(TRIED, JSON.stringify([...tried(), v])); return tried().includes(v) } catch { return false } } // no memory, no loading by itself: it could go on for ever
+const typed = () => [...document.querySelectorAll<HTMLInputElement>('input:not([type=checkbox], [type=radio]), textarea')].some((e) => e.value !== '')
+const asked = () => !!document.querySelector('.ask') // a question of a plugin, such as "Deploy?"
+
+// While `active`, the page holds something that loading it again would lose.
+export function useHold(active: boolean) {
+  const me = useRef({}).current
+  useEffect(() => {
+    if (!active) return
+    holds.add(me)
+    return () => { holds.delete(me); consider() }
+  }, [active, me])
+}
+export const follow = () => { followed = true }
+export const useNewVersion = () => useSyncExternalStore((f) => (subs.add(f), () => void subs.delete(f)), () => ready)
+export function loadNew() { leaving = true; keepPlace(); location.reload() }
+
+function consider() {
+  if (!ready || leaving) return
+  const now = performance.now()
+  if (byItself({ hidden: document.hidden, back: now - backAt < BACK_MS, touched: touchedAt > backAt, followed, held: holds.size > 0 || typed() || asked(), tried: tried().includes(ready) }) && note(ready)) loadNew()
+}
+const tell = (v: string | null) => { if (v !== ready) { ready = v; subs.forEach((f) => f()) } }
+
+const updating = async () => {
+  try { const { last } = await (await fetch('/api/update', { signal: AbortSignal.timeout(10_000) })).json(); return last?.state === 'requested' || last?.state === 'updating' } catch { return false }
+}
+// The worker saves the page before it hands it over (public/sw.js), so the next load has it even on a slow line. Without a worker the browser keeps its files.
+async function fetchPage(): Promise<'new' | 'same' | 'failed'> {
+  try {
+    const res = await fetch('/', { cache: 'no-store', signal: AbortSignal.timeout(60_000) })
+    if (!res.ok) return 'failed'
+    const says = res.redirected ? null : pageSays(await res.text(), new URL(import.meta.url).pathname)
+    if (!says || says === 'same') return 'same'
+    for (const f of says) { const r = await fetch(f, { signal: AbortSignal.timeout(60_000) }); if (!r.ok) return 'failed'; await r.arrayBuffer() }
+    return 'new'
+  } catch { return 'failed' }
+}
+// Any answer of the server names its version. It may still go back to the one before while an update runs, so that ends first.
+export function hear(v: string) {
+  if (!on) return
+  server = v
+  if (v === OWN) { followed = false; return tell(null) }
+  if (ready !== v && !busy) void prepare()
+}
+async function prepare() {
+  busy = true
+  for (let i = 0; server !== OWN && ready !== server;) {
+    const v = server
+    if (await updating()) { await pause(UPDATING_MS); continue }
+    const got = await fetchPage()
+    if (v !== server) continue
+    if (got === 'new') tell(v)
+    else if (got === 'same' || i >= WAITS.length) break // asked again when the server is next heard after a break
+    else await pause(WAITS[i++])
+  }
+  busy = false
+  consider()
+}
+export function watchVersion() {
+  if (still || !OWN) return
+  on = true
+  live.onNews((t) => { const { link, server: s } = live.getState(); if (t === 'load' && link === 'live' && s) hear(s.version) })
+  for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => { touchedAt = performance.now() }, true)
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) setTimeout(() => { if (document.hidden) consider() }, HIDDEN_MS) // not while the page is being left for another one
+    else { backAt = performance.now(); consider() }
+  })
+}

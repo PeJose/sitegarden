@@ -40,8 +40,8 @@ function Deploys({ info }: { info: Info }) {
   )
 }
 
-export function Integrations({ info: { data: info, problem, load } }: { info: Load<Info> }) {
-  if (!info) return <Group title="Plugins" spot="plugins"><NotYet problem={problem} what="the plugins" to="see the plugins" again={load} /></Group>
+export function Integrations({ info: { data: info, problem, slow, load } }: { info: Load<Info> }) {
+  if (!info) return <Group title="Plugins" spot="plugins"><NotYet problem={problem} slow={slow} what="the plugins" to="see the plugins" again={load} /></Group>
   return (
     <>
       <Group title="Plugins" spot="plugins">

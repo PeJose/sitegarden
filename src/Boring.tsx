@@ -16,7 +16,8 @@ import { shortcut } from './keys'
 import { next } from './map/walk'
 import type { Style } from './prefs'
 import { Stale } from './ui/Stale'
-import { onAsk } from './select'
+import { lastPlace, onAsk, usePlace } from './select'
+import { NewVersion } from './ui/NewVersion'
 import { cameFrom, goBack, onOpenList } from './lists'
 import { extConfig, registry } from './ext/registry'
 import { plantEstate } from './world'
@@ -99,9 +100,10 @@ function Side({ n }: { n: MockNode }) {
 }
 
 export function Boring({ page, setStyle, showKeys }: { page: SettingsPage; setStyle: (s: Style) => void; showKeys: () => void }) {
-  const [sel, setSel] = useState(new URLSearchParams(location.search).get('select') ?? nodes[0].id)
+  const [sel, setSel] = useState(() => (lastPlace?.node && nodeById(lastPlace.node) ? lastPlace.node : new URLSearchParams(location.search).get('select') ?? nodes[0].id))
   const { leave } = page
-  const [panel, setPanel] = useState<string | null>(() => { const p = new URLSearchParams(location.search).get('panel'); return p && `tab:essentials:${p}` })
+  const [panel, setPanel] = useState<string | null>(() => { if (lastPlace) return lastPlace.panel; const p = new URLSearchParams(location.search).get('panel'); return p && `tab:essentials:${p}` })
+  usePlace(sel, panel)
   const tabs = registry.resolve('sidepanel', 'tabs', extConfig.extensions)
   useEffect(() => onAsk((id) => { leave(); setPanel(null); setSel(id) }), [leave])
   useEffect(() => onOpenList((tab) => { leave(); setPanel(tab) }), [leave])
@@ -146,6 +148,7 @@ export function Boring({ page, setStyle, showKeys }: { page: SettingsPage; setSt
         </button>
         <Gear className="b-sq" onClick={() => page.show()} />
       </header>
+      {!page.open && <NewVersion key="newer" />}
       <nav key="lists" className="b-lists" aria-label="Lists">{tabs.map((t) => <button key={t.id} className="b-btn" data-list={t.id} aria-expanded={panel === t.id} onClick={() => { cameFrom(); setPanel(panel === t.id ? null : t.id) }}>{t.title ?? t.id}</button>)}</nav>
       {!!st.server?.problems.length && <div key="server" className="b-warn" role="status"><b>sitegarden itself needs a look</b>{st.server.problems.map((p) => <span key={p.id}>{p.text}</span>)}</div>}
       {panel && <div key="panel">{tabs.find((t) => t.id === panel)?.render({ onClose: closePanel, onPick: (id: string) => { setPanel(null); show(id); boxOf(id)?.focus() } })}</div>}

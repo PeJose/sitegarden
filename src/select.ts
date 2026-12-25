@@ -1,5 +1,13 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 
+// What is open, for a page that loads itself again (version.ts): it comes back once, over what the address says.
+export interface Place { node: string | null; panel: string | null }
+const KEY = 'sitegarden-place'
+const open: Place = { node: null, panel: null }
+export function usePlace(node: string | null, panel: string | null) { useEffect(() => { open.node = node; open.panel = panel }, [node, panel]) }
+export const keepPlace = () => { try { sessionStorage.setItem(KEY, JSON.stringify(open)) } catch { /* it opens as the address says */ } }
+export const lastPlace: Place | null = (() => { try { const p = sessionStorage.getItem(KEY); sessionStorage.removeItem(KEY); return p && JSON.parse(p) } catch { return null } })()
+
 // The node of a notification that was tapped while the app was open. It waits here when the map is not on the screen yet.
 let waiting: string | null = null, take: ((id: string) => void) | undefined
 export const askFor = (id: string) => { if (take) take(id); else waiting = id }

@@ -11,9 +11,10 @@ import { shortcut, topmost } from './keys'
 import { viewport } from './map/viewport'
 import { heroInset } from './lib/view'
 import { isNarrow, useNarrow, usePhone } from './lib/usePhone'
-import { onAsk } from './select'
+import { lastPlace, onAsk, usePlace } from './select'
 import { cameFrom, goBack, onOpenList } from './lists'
 import { Hero } from './ui/Hero'
+import { NewVersion } from './ui/NewVersion'
 import { StatusStrip } from './ui/StatusStrip'
 import { CommandBar, openPalette } from './ui/CommandBar'
 import type { Go } from './ui/commands'
@@ -86,9 +87,10 @@ function useSettingsPage() {
 }
 
 function Fun({ scheme, toggleScheme, setStyle, page, world, current, showKeys }: ReturnType<typeof usePrefs> & { page: SettingsPage; world: WorldData; current: boolean; showKeys: () => void }) {
-  const [picked, setPicked] = useState<Picked | null>(world.estates.some((e) => params.get('select') && e.pins[params.get('select')!]) ? { id: params.get('select')! } : null)
+  const [picked, setPicked] = useState<Picked | null>(() => { const id = lastPlace ? lastPlace.node : params.get('select'); return id && world.estates.some((e) => e.pins[id]) ? { id } : null })
   const selected = picked?.id
-  const [panel, setPanel] = useState<string | null>(params.get('panel') && `tab:essentials:${params.get('panel')}`) // a tab id
+  const [panel, setPanel] = useState<string | null>(lastPlace ? lastPlace.panel : params.get('panel') && `tab:essentials:${params.get('panel')}`) // a tab id
+  usePlace(picked?.id ?? null, panel)
   const [toast, say] = useToast()
   const [size, setSize] = useState<{ w: number; h: number } | null>(null) // measured, so the first frame matches the design exactly
   const box = useRef<HTMLDivElement>(null)
@@ -183,6 +185,7 @@ function Fun({ scheme, toggleScheme, setStyle, page, world, current, showKeys }:
       <div className="mapbox" ref={box} inert={phone && menu}>
         {size && <MapView world={world} scheme={scheme} size={size} collapsed={collapsed} phone={phone} focus={focus} onSelect={(id, keys) => pick(id ? { id, keys } : null)} />}
         <StatusStrip onPick={pickFromPanel} onSettings={() => page.show()} />
+        {!page.open && <NewVersion key="newer" />}
         {phone ? size && <NodeSheet picked={picked && known(picked.id) ? picked : null} size={size} onClose={() => pick(null)} />
           : selected && known(selected) && <Anchored key={selected} picked={picked} boxW={size?.w ?? 1440} />}
         {panel && registry.resolve('sidepanel', 'tabs', extConfig.extensions).find((t) => t.id === panel)?.render({ onClose: closePanel, onPick: pickFromPanel })}

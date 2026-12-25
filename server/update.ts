@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { Db } from './core/db'
 import { log } from './core/log'
+import { soon } from './soon'
 import { writeAtomic } from './store'
 
 const RELEASE = 'https://github.com/PeJose/sitegarden/releases/latest'
@@ -18,10 +19,10 @@ export const newer = (a: string, b: string) => {
 const major = (v: string) => v.split('.')[0]
 
 export type UpdateState = 'requested' | 'updating' | 'done' | 'rolledback' | 'nopull' | 'failed'
-export interface UpdateInfo { enabled: boolean; current: string; latest: string | null; checkedAt: number | null; failed: boolean; available: boolean; auto: boolean; agent: boolean; last: { state: UpdateState; version: string; at: number } | null }
-interface Deps { db: Db; dir: string; current: string; enabled: boolean; now?: () => number; get?: typeof fetch }
+export interface UpdateInfo { enabled: boolean; current: string; latest: string | null; checkedAt: number | null; failed: boolean; available: boolean; checking: boolean; auto: boolean; agent: boolean; last: { state: UpdateState; version: string; at: number } | null }
+interface Deps { db: Db; dir: string; current: string; enabled: boolean; now?: () => number; get?: typeof fetch; patience?: { page: number; button: number } }
 
-export function createUpdates({ db, dir, current, enabled, now = Date.now, get = fetch }: Deps) {
+export function createUpdates({ db, dir, current, enabled, now = Date.now, get = fetch, patience = { page: 1000, button: 3000 } }: Deps) {
   const file = (name: string) => path.join(dir, 'update', name)
   const read = (name: string) => { try { return { text: fs.readFileSync(file(name), 'utf8').trim(), at: fs.statSync(file(name)).mtimeMs } } catch { return null } }
   let askedAt = 0, failed = false, running: Promise<void> | null = null
@@ -47,11 +48,14 @@ export function createUpdates({ db, dir, current, enabled, now = Date.now, get =
       log.warn(`[update] could not check for a new version: ${(e as Error).message}`)
     }
   }
-  // Whoever asks while a check runs waits for that one.
-  async function latest(byHand = false): Promise<string | null> {
+  // Whoever asks while a check runs waits for that one, but no longer than `wait`: GitHub may be slow, and what is known already is an answer too.
+  async function latest(byHand = false, wait = Infinity): Promise<string | null> {
     const last = known()
     const due = byHand ? now() - Math.max(askedAt, last?.fetched_at ?? 0) >= BY_HAND : failed ? now() - askedAt >= RETRY_AFTER : !last || now() - last.fetched_at >= CHECK_EVERY
-    if (running || due) await (running ??= check().finally(() => { running = null }))
+    if (running || due) {
+      running ??= check().finally(() => { running = null })
+      await (wait === Infinity ? running : soon(running, wait))
+    }
     return (known()?.value as string | undefined) ?? null
   }
   const settings = db.kv('core')
@@ -73,19 +77,19 @@ export function createUpdates({ db, dir, current, enabled, now = Date.now, get =
 
   return {
     async info(): Promise<UpdateInfo> {
-      const found = enabled ? await latest() : null
-      return { enabled, current, latest: found, checkedAt: known()?.fetched_at ?? null, failed, available: !!found && newer(found, current), auto: auto(), agent: agent(), last: last() }
+      const found = enabled ? await latest(false, patience.page) : null
+      return { enabled, current, latest: found, checkedAt: known()?.fetched_at ?? null, failed, checking: !!running, available: !!found && newer(found, current), auto: auto(), agent: agent(), last: last() }
     },
     // For the watchtower, from what is known already: the version that waits, and the backup the updater made before the last update.
     waiting: () => { const v = enabled ? known()?.value as string | undefined : undefined; return v && newer(v, current) ? v : null },
     backup: () => { const l = last(); return l && (l.state === 'done' || l.state === 'rolledback') ? { version: l.version, at: l.at } : null },
-    // The button in Settings: asks at most once in 30 s, whoever presses it.
-    async check() { if (enabled) await latest(true) },
+    // The button in Settings: asks at most once in 30 s, whoever presses it. Whether the check is over; if not, `info` tells when it is.
+    async check() { if (enabled) await latest(true, patience.button); return !running },
     async ask(version: unknown): Promise<string | null> {
       if (!enabled) return 'updates are turned off'
       if (!agent()) return 'the updater is not running on the server'
       if (busy()) return 'an update is already under way'
-      const found = await latest()
+      const found = await latest(false, patience.button)
       if (!found || version !== found || !newer(found, current)) return 'no such update'
       request(found)
       return null

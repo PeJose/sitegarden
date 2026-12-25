@@ -3,7 +3,7 @@ import type { Category } from './route'
 // The one line each category says about itself in the list. `mark`: something is wrong, or something new waits; the text always says it too.
 export interface Line { text: string; mark?: 'bad' | 'new' }
 export interface Problem { id: string; text: string }
-export type Got<T> = { data: T | null; problem: 'failed' | 'denied' | null }
+export type Got<T> = { data: T | null; problem: 'failed' | 'denied' | null; slow?: boolean }
 
 // Where a problem of sitegarden itself (server/health.ts) is dealt with.
 export const placeOf = (id: string): Category => (/^(plugin|source):/.test(id) ? 'integrations' : id === 'push' ? 'notifications' : 'advanced')
@@ -12,7 +12,7 @@ export const needsOwner = (p: Problem) => !/^(late$|slow:)/.test(p.id)
 const short = (p: Problem) => (p.id.startsWith('source:') ? `${p.id.slice(7)} needs a look` : p.text.split(/[:.](?=\s|$)/)[0])
 const wrong = (ps: Problem[]): Line => ({ text: ps.length === 1 ? short(ps[0]) : `${ps.length} things need a look`, mark: 'bad' })
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
-const waiting = (g: Got<unknown>): Line => ({ text: g.problem === 'denied' ? 'Sign in to see this' : g.problem ? 'Could not be loaded' : 'Loading…' })
+const waiting = (g: Got<unknown>): Line => ({ text: g.problem === 'denied' ? 'Sign in to see this' : g.problem ? 'Could not be loaded' : g.slow ? 'The server is slow to answer' : 'Loading…' })
 
 export interface UpdateLike { enabled: boolean; current: string; latest: string | null; failed: boolean; available: boolean; last: { state: string; version: string } | null }
 export function generalLine(update: Got<UpdateLike>, version: string | undefined): Line {

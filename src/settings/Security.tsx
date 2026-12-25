@@ -3,6 +3,7 @@ import { useLoad } from '../lib/load'
 import { ago } from '../lib/time'
 import { Activity } from './Activity'
 import { Group, NotYet, ReadOnly, Sure } from './bits'
+import { useHold } from '../version'
 import type { Info, Load } from './Settings'
 
 interface Tok { id: number; name: string; created: number; last_used: number | null }
@@ -10,8 +11,9 @@ const day = (t: number) => new Date(t).toLocaleDateString()
 
 // It belongs to the whole of Settings: a new token is shown once, and must not be lost by looking into another category.
 export function useTokens() {
-  const { data, problem, load } = useLoad<Tok[]>('/api/tokens')
+  const { data, problem, slow, load } = useLoad<Tok[]>('/api/tokens', true)
   const [made, setMade] = useState<{ name: string; token: string } | null>(null) // the one time the value is shown
+  useHold(!!made)
   const [copied, setCopied] = useState(false) // the app's toast sits under this page, so the button says it
   const [err, setErr] = useState('')
   const refused = async (r: Response | null, text: string) => { const { error } = (await r?.json().catch(() => null)) as { error?: string } ?? {}; setErr(error?.includes('read-only') ? error : text) }
@@ -35,7 +37,7 @@ export function useTokens() {
     void load()
   }
   const copy = () => navigator.clipboard.writeText(made!.token).then(() => setCopied(true), () => setErr('Could not copy; select the token and copy it by hand.'))
-  return { data, problem, load, made, copied, err, generate, revoke, copy }
+  return { data, problem, slow, load, made, copied, err, generate, revoke, copy }
 }
 
 const HOW = { password: 'with the password', tailscale: 'through Tailscale', server: 'with the server’s own token', token: 'with an API token' }
@@ -52,11 +54,11 @@ function Access({ info }: { info: Info }) {
   )
 }
 
-export function Security({ info: { data: info, problem, load }, tokens: t }: { info: Load<Info>; tokens: ReturnType<typeof useTokens> }) {
+export function Security({ info: { data: info, problem, slow, load }, tokens: t }: { info: Load<Info>; tokens: ReturnType<typeof useTokens> }) {
   const [name, setName] = useState(''), token = info?.signIn?.by === 'token'
   return (
     <>
-      <Group title="Access" spot="access">{info ? <Access info={info} /> : <NotYet problem={problem} what="who is signed in" to="see this" again={load} />}</Group>
+      <Group title="Access" spot="access">{info ? <Access info={info} /> : <NotYet problem={problem} slow={slow} what="who is signed in" to="see this" again={load} />}</Group>
       <Group title="API tokens" spot="tokens">
         <p className="note">Lets a program such as <code>sg</code> or a GitHub Action read statuses and change the map without signing in. It cannot sign in, switch plugins, choose deploys or start them.</p>
         {info?.readOnly ? <ReadOnly what="no token can be generated or revoked" /> : t.problem !== 'denied' && (
@@ -73,7 +75,7 @@ export function Security({ info: { data: info, problem, load }, tokens: t }: { i
             <button className="btn ghost" onClick={t.copy}>{t.copied ? 'Copied' : 'Copy'}</button>
           </div>
         )}
-        {(t.problem || !t.data) && <NotYet key="not" problem={t.problem} token={token} what="the list of tokens" to="manage tokens" again={t.load} />}
+        {(t.problem || !t.data) && <NotYet key="not" problem={t.problem} slow={t.slow} token={token} what="the list of tokens" to="manage tokens" again={t.load} />}
         {t.problem !== 'denied' && t.data?.map((x) => (
           <div key={x.id} className="irow">
             <b>{x.name}</b>

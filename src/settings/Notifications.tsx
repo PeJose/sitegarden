@@ -14,13 +14,14 @@ const WHY: Record<Obstacle, string> = {
 const FAILED = { dismissed: 'Notifications stay off, because the question was closed without an answer.', blocked: '', full: 'Too many devices get notifications. Remove one first.', failed: 'Could not turn notifications on. Reload the page and try again.' }
 const TESTED = {
   ok: 'Sent. It should show up in a few seconds.', wait: 'A test was sent a moment ago. Try again in a few seconds.',
+  slow: 'The push service has not answered yet. The test may still show up.',
   gone: 'This device is no longer subscribed. Turn notifications off and on again.', refused: 'The browser’s push service refused the message. Turn notifications off and on again.',
   unreachable: 'The server could not reach the browser’s push service. Try again in a while.', failed: 'Could not ask the server for a test. Try again in a while.',
 }
 
 // Asked for when Settings opens, as the list of categories says whether they are on here.
 export function useNotifications() {
-  const { data: info, problem, load } = useLoad<PushInfo>('/api/push')
+  const { data: info, problem, slow, load } = useLoad<PushInfo>('/api/push', true)
   const [why, setWhy] = useState(obstacle)
   const [mine, setMine] = useState<number | null>(null) // this device's id while notifications are on here
   const [unsure, setUnsure] = useState(false) // they were on, but the server did not confirm it
@@ -45,6 +46,11 @@ export function useNotifications() {
     return () => { stopped = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, why])
+  // The list was read again: this device was removed from another one, or the server can be asked now.
+  useEffect(() => {
+    if (info && !busy && (unsure || (mine !== null && !info.devices.some((d) => d.id === mine)))) void check()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [info])
 
   // Changes run one at a time; the list is read again after each.
   const act = async (f: () => Promise<string>) => {
@@ -63,14 +69,14 @@ export function useNotifications() {
   })
   const self = mine ?? (unsure ? lastId() : null), others = info?.devices.filter((d) => d.id !== self) ?? []
 
-  return { data: info, problem, load, why, mine, self, unsure, busy, said, others, act, toggle, again: () => { setBusy(true); void check() } }
+  return { data: info, problem, slow, load, why, mine, self, unsure, busy, said, others, act, toggle, again: () => { setBusy(true); void check() } }
 }
 
-export function Notifications({ of: { data: info, problem, load, why, mine, self, unsure, busy, said, others, act, toggle, again }, token }: { of: ReturnType<typeof useNotifications>; token: boolean }) {
+export function Notifications({ of: { data: info, problem, slow, load, why, mine, self, unsure, busy, said, others, act, toggle, again }, token }: { of: ReturnType<typeof useNotifications>; token: boolean }) {
   return (
     <div className="push">
       <Group title="This device">
-        {!info ? <NotYet problem={problem} token={token} what="the notification settings" to="get notifications" again={load} /> : (
+        {!info ? <NotYet problem={problem} slow={slow} token={token} what="the notification settings" to="get notifications" again={load} /> : (
           <>
             {why ? <p className="note">{WHY[why]}</p>
               : !info.key ? <p className="note">Notifications are off: the keys set on the server do not work. Its log says why.</p>

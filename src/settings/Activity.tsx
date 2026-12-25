@@ -7,10 +7,10 @@ import { Group, NotYet } from './bits'
 const FEW = 3
 // The last things that were started or changed from here, by whom. All of them are in the Activity list.
 export function Activity({ token }: { token: boolean }) {
-  const { data, problem, load } = useLoad<{ entries: PersonEntry[] }>('/api/audit')
+  const { data, problem, slow, load } = useLoad<{ entries: PersonEntry[] }>('/api/audit', true)
   return (
     <Group title="Who did what" className="log">
-      {!data ? <NotYet problem={problem} token={token} what="this list" to="see this" again={load} /> : !data.entries.length && <p className="muted note">Nothing yet.</p>}
+      {!data ? <NotYet problem={problem} slow={slow} token={token} what="this list" to="see this" again={load} /> : !data.entries.length && <p className="muted note">Nothing yet.</p>}
       {data?.entries.slice(0, FEW).map((e) => (
         <div key={`${e.at} ${e.action} ${e.who}`} className="irow">
           <span className="entry"><b>{doing(e.action, e.target)}</b>

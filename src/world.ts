@@ -6,6 +6,7 @@ import { start } from './live/demo'
 import { configReady } from './ext/registry'
 import { backoff } from './lib/backoff'
 import { TOWER, towerAt } from './map/tower'
+import { hear } from './version'
 
 export interface TileIndex { size: number; x0: number; y0: number; cols: number; rows: number; names: Record<'light' | 'night', (string | null)[][]> } // names[theme][zoom level][row * cols + col]
 export type WorldData = World & { id: string; tiles: TileIndex; previews: Partial<Record<'light' | 'night', string>>; textures: Record<'light' | 'night', string[]> }
@@ -91,7 +92,7 @@ function connect() {
   es.addEventListener('check.same', (m) => live.same(JSON.parse((m as MessageEvent).data)))
   es.addEventListener('flow.pulse', (m) => live.pulse(JSON.parse((m as MessageEvent).data).edgeId))
   for (const t of ['node.status', 'check.result', 'flow.started', 'flow.finished', 'flow.health', 'server.health']) es.addEventListener(t, (m) => { const d = JSON.parse((m as MessageEvent).data); live.apply(t, d, d.unsaved ? null : +(m as MessageEvent).lastEventId) })
-  for (const t of ['config.applied', 'app.updated']) es.addEventListener(t, () => live.news(t))
+  for (const t of ['config.applied', 'app.updated']) es.addEventListener(t, (m) => { live.news(t); const { version } = JSON.parse((m as MessageEvent).data); if (version) hear(version) })
   es.onopen = () => {
     clearTimeout(blip); blip = undefined
     live.opened()
