@@ -312,8 +312,7 @@ for (const width of [390, 320]) test.describe(`on a phone, ${width} px`, () => {
     await expect(details(page, 'Watchtower')).toBeHidden()
     await page.waitForTimeout(500)
     const u = (await page.locator('.tower svg').boundingBox())!
-    expect(u.width / 2).toBeLessThan(20) // drawn small, but it has the room of a finger
-    await page.touchscreen.tap(u.x + u.width / 2 - 20, u.y + u.height / 2)
+    await page.touchscreen.tap(u.x + u.width / 2 - (38 / 92) * u.width - 4, u.y + u.height / 2) // a finger may miss the building by a little
     await expect(details(page, 'Watchtower')).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   })

@@ -31,12 +31,12 @@ export function Tower({ at: [x, y], stop, onSelect }: { at: Pt; stop: boolean; o
           <path className="wall" d="M-28 -54L-28.6 -76L28.6 -76.4L28 -54.2Z" />
           <path className="side" d="M13 -54L13.4 -76.2L28.6 -76.4L28 -54.2Z" />
           <path className="glass" d="M-24.6 -73L24.6 -73.4L24.2 -61L-24.2 -60.6Z" />
-          <path className="ink" d="M-14.6 -73V-60.8M-5 -73V-60.8M5 -73V-60.8M14.6 -73V-60.8" />
+          <path className="lines" d="M-14.6 -73V-60.8M-5 -73V-60.8M5 -73V-60.8M14.6 -73V-60.8" />
           <path className="roof" d="M-37 -75C-25 -79 -15 -84 -8.4 -88.6L8.6 -88.8C16 -84 26 -79.4 37 -75.6Z" />
           <path className="tile" d="M-24 -79.4C-8 -78 9 -78 25 -80M-14 -84.4C-5 -83.6 6 -83.6 15 -84.8" />
           <path className="glass" d="M-7 -88.6L-7.2 -97.6L7.2 -97.8L7 -88.8Z" />
           <path className="roof" d="M-10.6 -97C-5 -99.6 -2.6 -102.6 0.2 -105.4C3 -102.6 5.6 -99.6 10.8 -97.4Z" />
-          {!trouble && <g className="flag"><path className="ink" d="M0.3 -105V-119" /><path className="cloth" d="M0.3 -119C5 -121 8 -116 14.6 -118L11.4 -114.4L14.6 -110.8C8 -109 5 -113.6 0.3 -111.4Z" /></g>}
+          {!trouble && <g className="pennant"><path className="lines" d="M0.3 -105V-119" /><path className="cloth" d="M0.3 -119C5 -121 8 -116 14.6 -118L11.4 -114.4L14.6 -110.8C8 -109 5 -113.6 0.3 -111.4Z" /></g>}
         </g>
         {trouble && <g className="alarm"><circle cx="31" cy="-93" r="14.5" /><path d="M31 -100.6V-91.4" /><path d="M31 -85.5V-85.4" /></g>}
       </svg>
