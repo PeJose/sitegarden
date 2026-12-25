@@ -12,6 +12,11 @@ const ALL = ['General', 'Notifications', 'Integrations', 'Security', 'Advanced']
 const problems = (page: Page, list: { id: string; text: string }[], more: object = {}) => page.route('**/api/status', async (r) => { const a = await r.fetch(), j = await a.json(); return r.fulfill({ json: { ...j, server: { ...j.server, problems: list.map((p) => ({ ...p, since: 1 })) }, ...more } }) })
 const update = (page: Page, more: object = {}) => page.route('**/api/update', (r) => r.fulfill({ json: { enabled: true, current: VERSION, latest: '99.0.0', checkedAt: Date.now(), failed: false, available: true, auto: false, agent: true, last: null, ...more } }))
 
+// The server is the same for all files: no tokens that others have made.
+test.beforeEach(async ({ request }) => {
+  for (const { id } of await (await request.get('/api/tokens')).json()) expect((await request.delete(`/api/tokens/${id}`)).ok()).toBe(true)
+})
+
 test.describe('on a phone', () => {
   test.use(PHONE)
 
