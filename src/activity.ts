@@ -78,7 +78,7 @@ export function tell({ e, flaps, to, rev }: Line, n: Names): Told {
     const [mark, what]: [Mark, string] = e.result === null ? ['run', 'Deploy started'] : e.result === 'ok' ? ['ok', 'Deployed'] : e.result === 'failed' ? ['bad', 'Deploy failed'] : ['', e.result === 'cancelled' ? 'Deploy cancelled' : 'Deploy ended, how is not known']
     return { mark, title: `${what}: ${way}`, more: [], node: e.node }
   }
-  if (e.kind === 'people') return { mark: '', title: doing(e.action, e.target), more: [e.who, ...(e.result === 'done' ? [] : [RESULT[e.result]]), ...(rev ? [`config revision ${rev}`] : []), ...(e.times > 1 ? [`${e.times} times`] : []), ...(e.detail ? [e.detail] : [])], odd: e.result !== 'done', node: e.target }
+  if (e.kind === 'people') return { mark: '', title: doing(e.action, e.target), more: [e.who, ...(e.result === 'done' ? [] : [RESULT[e.result]]), ...(rev ? [`config revision ${rev}`] : []), ...(e.times > 1 ? [`${e.times} times`] : []), ...(e.detail && e.result !== 'done' ? [e.detail] : [])], odd: e.result !== 'done', node: e.target }
   if (e.version) return { mark: '', title: `sitegarden is now ${e.version}`, more: e.from ? [`before it was ${e.from}`] : [] }
   return { mark: '', title: `Config revision ${e.rev}`, more: SOURCE[e.source ?? ''] ? [SOURCE[e.source!]] : [] }
 }

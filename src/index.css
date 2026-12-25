@@ -208,12 +208,12 @@ html.tab-hidden *, html.tab-hidden *::before, html.tab-hidden *::after { animati
 .irow b { font-weight: 500; } .irow .muted { font-size: 11.5px; color: var(--muted); } .irow .grow { flex: 1; } .irow .mono { font-family: 'JetBrains Mono', monospace; font-size: 10.5px; }
 
 /* lists: the filters over them, and lines of what happened */
-.sheet:focus { outline: none; } .sheet.list { scrollbar-gutter: stable; }
+.sheet:focus { outline: none; }
 .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; } .filters input, .filters select { min-width: 0; min-height: 44px; padding: 0 12px; font: inherit; font-size: 13px; color: var(--ink); background-color: var(--solid); border: 1px solid var(--round-line); border-radius: 8px; } .filters input { flex: 2 1 160px; } .filters select { flex: 1 1 120px; text-overflow: ellipsis; } .filters :focus-visible { outline-offset: 0; }
 .fresh { position: sticky; z-index: 1; top: 0; display: flex; justify-content: center; } .fresh .btn { margin-top: 10px; min-height: 44px; font-size: 13px; box-shadow: 0 8px 24px var(--shadow-cmd); }
 .lines { margin: 8px 0 0; padding: 0; list-style: none; font-size: 13px; line-height: 1.4; } .lines > li { display: flex; flex-wrap: wrap; align-items: center; border-bottom: 1px solid var(--hair); }
 .line { flex: 1 1 0; min-width: 0; display: grid; grid-template-columns: 9px minmax(0, 1fr); align-items: center; gap: 1px 12px; min-height: 48px; padding: 8px 0; font: inherit; line-height: 1.4; text-align: left; color: var(--ink); background: none; border: none; } button.line { cursor: pointer; } button.line:hover b { color: var(--link-hover); }
-.line b { font-weight: 500; } .line b, .line .muted, .lines ul { overflow-wrap: anywhere; } .line > .muted { grid-column: 2; } .lines .muted { font-size: 11.5px; color: var(--muted); } .lines time { white-space: nowrap; } .lines .bad:not(.mark) { color: var(--down-text); } .lines .odd { color: var(--warn-text); }
+.line .mark { align-self: start; margin-top: 5px; } .line b { font-weight: 500; } .line b, .line .muted, .lines ul { overflow-wrap: anywhere; } .line > .muted { grid-column: 2; } .lines .muted { font-size: 11.5px; color: var(--muted); } .lines time { white-space: nowrap; } .lines .bad:not(.mark) { color: var(--down-text); } .lines .odd { color: var(--warn-text); }
 .lines > li > a { flex: none; display: flex; align-items: center; justify-content: flex-end; min-width: 52px; min-height: 44px; font-size: 11.5px; }
 .lines .mark { width: 9px; height: 9px; border-radius: 50%; background: #8A8478; } .lines .mark.ok { background: #2F8F4E; } .lines .mark.bad { width: 8px; height: 8px; border-radius: 1px; background: #D0342C; transform: rotate(45deg); } .lines .mark.run { border-radius: 2px; background: #D98A1C; }
 .lines .flaps { display: block; padding-bottom: 2px; } .flaps .line { width: 100%; padding-bottom: 0; } .flaps .feed-more { margin-left: 21px; } .flaps ul { margin: 0 0 8px 21px; padding: 0; list-style: none; } .flaps li { padding: 4px 0; } .flaps li .mark { display: inline-block; margin-right: 8px; }
@@ -322,7 +322,7 @@ html.tab-hidden *, html.tab-hidden *::before, html.tab-hidden *::after { animati
 
   .sheet { position: fixed; left: 12px; right: 12px; top: calc(72px + var(--safe-t)); width: auto; max-height: calc(100vh - 156px); max-height: calc(100dvh - 156px - var(--safe-t) - var(--safe-b)); overscroll-behavior: contain; background: var(--solid); }
   .sheet .x { width: 44px; height: 44px; }
-  .filters input, .filters select { font-size: 16px; } .sheet.list { padding: 18px 16px 20px; } .b-lists { padding: 8px 16px; } .b-warn { padding: 12px 16px; }
+  .filters input, .filters select { font-size: 16px; } .sheet.list { padding: 18px 16px 20px; } .filters:has(select + select) input { flex-basis: 100%; } .b-lists { padding: 8px 16px; } .b-warn { padding: 12px 16px; }
   .b-app .sheet { left: 12px; right: 12px; top: calc(12px + var(--safe-t)); width: auto; max-height: calc(100dvh - 24px - var(--safe-t) - var(--safe-b)); }
   .irow { flex-wrap: wrap; gap: 2px 12px; padding: 8px 0; } .irow > * { min-width: 0; overflow-wrap: anywhere; } .irow > .link { min-width: 44px; min-height: 44px; }
   .sheet.wide { left: 0; right: 0; top: 0; max-height: none; padding-top: calc(56px + var(--safe-t)); overflow: hidden; } /* the close button has the strip at the top to itself */
@@ -338,6 +338,6 @@ html.tab-hidden *, html.tab-hidden *::before, html.tab-hidden *::after { animati
   .hero { max-height: calc(100% - 12px - var(--safe-t)); }
   .pop { max-height: calc(100vh - 12px - var(--safe-t)); max-height: calc(100dvh - 12px - var(--safe-t)); } .pop .bar { margin-left: calc(-1 * var(--safe-l)); } .pop .body { gap: 10px; }
   .sheet:not(.wide) { left: calc(12px + var(--safe-l)); right: auto; top: calc(12px + var(--safe-t)); width: min(460px, 60vw); max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px - var(--safe-t) - var(--safe-b)); }
-  .controls { bottom: calc(12px + var(--safe-b)); }
+  .controls { bottom: calc(12px + var(--safe-b)); } .filters:has(select + select) input { flex-basis: 120px; }
   .sheet.wide { padding-top: 0; } .sheet.wide .inner { padding-top: calc(28px + var(--safe-t)); padding-right: calc(64px + var(--safe-r)); } /* here a column at the right instead */
 }

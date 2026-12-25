@@ -20,7 +20,7 @@ export function Activity() {
           <span className={`muted${e.result === 'done' ? '' : ' odd'}`}>{RESULT[e.result]}</span>
         </div>
       ))}
-      {(data?.entries.length ?? 0) > FEW && <button className="feed-more" onClick={() => openList(ACTIVITY, 'people')}>All of it is in Activity →</button>}
+      {!!data?.entries.length && <button className="feed-more" onClick={() => openList(ACTIVITY, 'people')}>All of it is in Activity →</button>}
     </div>
   )
 }
