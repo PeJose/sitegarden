@@ -156,6 +156,9 @@ export function createDeploys(ctx: Pick<PluginContext, 'http' | 'secret' | 'stor
       const r = d.runs.find((x) => f === `${ours}${x.id}.${x.attempt}`)
       ctx.flows.finish(f, n.id, !r || r.live ? 'unknown' : r.state === 'passed' ? 'ok' : r.state === 'failed' ? 'failed' : 'cancelled', r && r.ms !== null ? r.at + r.ms : undefined)
     }
+    // How the last one went, also when it was over before anybody looked. A run that goes again hides how its first attempt ended: then what is known stands.
+    const done = d.runs.find((r) => r.state === 'passed' || r.state === 'failed' || r.attempt > 1)
+    if (!done || done.state === 'passed' || done.state === 'failed') ctx.flows.last({ kind: 'deploy', node: n.id, check: 'deploy', ok: done ? done.state === 'passed' : null, at: done ? done.at + (done.ms ?? 0) : 0 })
   }
 
   // The only place that uses GITHUB_DEPLOY. Never sends anything twice; `lost`: whether it worked is not known.
