@@ -85,3 +85,17 @@ test('a deploy that nobody saw start: the check says how it went, and it is told
   flows.keep(new Set())
   assert.deepEqual([flows.failed(), events.at(-1)![1].failed], [[], null])
 })
+
+test('a failure is not kept for a check that the config has lost while it ran; taking one back always works', () => {
+  let there = true
+  const db = openDb(':memory:'), told: unknown[] = [], flows = createFlows({ db, emit: (_t, d) => told.push(d), edges: () => EDGES, followed: () => there }), of = { kind: 'deploy' as const, node: 'r', check: 'deploy' }
+  there = false
+  flows.last({ ...of, ok: false, at: 5 })
+  assert.deepEqual([told, flows.failed()], [[], []])
+  there = true
+  flows.last({ ...of, ok: false, at: 5 })
+  assert.equal(flows.failed().length, 2)
+  there = false
+  flows.last({ ...of, ok: null, at: 0 })
+  assert.deepEqual(flows.failed(), [])
+})

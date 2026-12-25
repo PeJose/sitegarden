@@ -131,7 +131,11 @@ class Live {
   end(id: string, result: FlowResult = 'unknown') {
     this.tell({ is: 'end', id, result })
     const d = this.state.deploys.find((x) => x.id === id)
-    if (d?.played && d.edgeId && (result === 'ok' || result === 'failed')) { this.health(d.edgeId, result === 'ok' ? null : Date.now()); this.lost = this.state.failed }
+    if (d?.played && d.edgeId && (result === 'ok' || result === 'failed')) {
+      const { [d.edgeId]: _was, ...rest } = this.lost, at = Date.now()
+      this.lost = result === 'ok' ? rest : { ...rest, [d.edgeId]: at }
+      this.health(d.edgeId, result === 'ok' ? null : at)
+    }
     this.set({ deploys: this.state.deploys.filter((d) => d.id !== id) })
   }
 

@@ -71,7 +71,7 @@ export interface PluginContext {
   // Something under way at a node, shown on the map along its `deploy` edges until it is finished. Starting or finishing it again does nothing.
   // `open`: the ids of what is on its way from a node; it is kept over a restart, and ends by itself when the check is gone from the config.
   // `pulse`: something that is over at once, such as a webhook that arrived: a short flash along the node's edges of that type, for whoever looks at the map now. Nothing is stored.
-  // `last`: how the last finished one went, for what came and went between two looks and was never started here. Its path is red after a failure until an ok; `finish` says it by itself. Saying the same again does nothing.
+  // `last`: how the last finished one went, for what came and went between two looks and was never started here. Its path is red after a failure (`ok: false`) until an ok, or until `ok: null`: nobody can say any more. After a cancelled one say nothing, so what is known stands. `finish` says `ok` and `failed` by itself. Saying the same again does nothing.
   flows: { start(f: FlowStart): void; finish(id: string, node: string, result: FlowResult, t1?: number): void; open(node: string): string[]; pulse(p: Pulse): void; last(o: Outcome): void }
   store: { kv: { get(key: string): unknown; set(key: string, value: unknown): void; delete(key: string): void }; cache: { get(key: string): { value: unknown; fetched_at: number } | undefined; set(key: string, value: unknown): void } }
   emit(type: string, data: unknown): void

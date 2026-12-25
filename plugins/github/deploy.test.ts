@@ -480,3 +480,44 @@ test('who started a deploy here stays in the list, a new attempt takes the place
   s.clock(HOUR); await s.look()
   assert.deepEqual(s.d.deploys(NODE).map((r) => r.id), ['acme/fernhill:20'])
 })
+
+test('a failed path is taken back when GitHub refuses or has been away for a day, not for a short outage, and is back with its answer', async () => {
+  const s = setup({ runs: [old({ conclusion: 'failure' })] }), last = () => s.said.at(-1)?.ok
+  await s.look()
+  assert.equal(last(), false)
+  s.gh.down = true
+  await s.pass(23 * HOUR, 5 * MIN)
+  assert.ok(s.said.every((x) => x.ok === false))
+  await s.pass(2 * HOUR, 5 * MIN)
+  assert.equal(last(), null)
+  s.gh.down = false
+  await s.pass(HOUR, 5 * MIN)
+  assert.equal(last(), false)
+  for (const [broken, mended] of [[() => { s.gh.valid = false }, () => { s.gh.valid = true }], [() => { s.r.deny = ['deploys'] }, () => { s.r.deny = [] }]]) {
+    broken()
+    await s.pass(HOUR, 5 * MIN); await s.look()
+    assert.equal(last(), null)
+    mended()
+    await s.pass(HOUR, 5 * MIN); await s.look()
+    assert.equal(last(), false)
+  }
+})
+
+test('a run that passed before anybody looked and was cancelled when it went again counts as passed; GitHub is asked once', async () => {
+  const s = setup({ runs: [old({ conclusion: 'failure' })] }), last = () => s.said.at(-1)?.ok, asked = () => s.gh.log.filter((l) => l.path.includes('/attempts/')).length
+  await s.look()
+  assert.equal(last(), false)
+  s.r.runs.unshift(run(21, { ...DEPLOY, run_attempt: 3, conclusion: 'cancelled' }))
+  s.r.attempts = [run(21, { ...DEPLOY, run_attempt: 2, conclusion: 'cancelled' }), run(21, { ...DEPLOY, run_attempt: 1 })]
+  s.gh.answer = (p) => p.includes('/attempts/') ? { status: 500 } : undefined // not this time: what is known stands
+  await s.pass(20 * MIN)
+  assert.equal(last(), false)
+  assert.equal(s.details().problem, null)
+  s.gh.answer = undefined
+  s.gh.log.length = 0
+  await s.pass(HOUR)
+  assert.deepEqual([last(), asked()], [true, 2])
+  s.restart()
+  await s.look()
+  assert.deepEqual([last(), asked()], [true, 2])
+})

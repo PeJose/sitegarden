@@ -75,7 +75,7 @@ Reference: [Tyler Hobbs, "A generative approach to simulating watercolor paints"
 - Nothing is there while nothing moves, off the screen, in a hidden tab or with Settings over the map (`src/motion.ts` is the one place that decides).
 - **Built in 1.9.0:** a healthy node breathes once (2.5 s, 24 steps a second) when the dot of its check reaches it. An endless breath would keep the screen drawing for as long as the map is open, and would say "healthy" also when no check has run for an hour. A node that is down is dark with a red rim and never moves; paused and unknown stay light grey.
 - A path whose last deploy failed has red dashes over the painted path (`src/map/Edges.tsx`): one still element, no tile is drawn again.
-- Focus (`src/map/Focus.tsx`) is one paper-coloured sheet with a soft hole, painted once in the layer of the pins and faded in and out once. The pins of the estate, and every pin that is down or slow, lie above it.
+- Focus (`src/map/Focus.tsx`) is one paper-coloured sheet with a soft hole, painted once in the layer of the pins and faded in and out once. The pins of the estate, every pin that is down or slow, and a failed path elsewhere with the pins at its ends lie above it.
 - Stars twinkle on a separate small canvas at ~10 fps; baked tiles stay static.
 - CSS animations for DOM bits (status ring); the Web Animations API for one-off UI motion.
 - Pause on `visibilitychange`. Cap ambient effects at 30 fps, 60 fps only during a visible flow, overlay dpr capped at 2 (if it is ever a canvas).

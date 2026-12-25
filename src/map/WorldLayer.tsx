@@ -5,7 +5,7 @@ import { DEFS, twinkleSvg } from '../gen/render'
 import { lightsSvg } from '../gen/buildings'
 import type { WorldData } from '../world'
 import { extConfig, registry } from '../ext/registry'
-import { frames, useSettledZoom, viewport } from './viewport'
+import { frames, roadNames, useSettledZoom, viewport } from './viewport'
 import { Wash } from './Fx'
 import { TilesHost } from './TileLayer'
 import { countRender } from './renders'
@@ -68,7 +68,7 @@ export function Labels({ world }: { world: WorldData }) {
     <svg className="live" style={{ left: b.x, top: b.y, width: b.w, height: b.h }} viewBox={`${b.x} ${b.y} ${b.w} ${b.h}`} aria-hidden="true">
       <defs>{roads.map((r) => <path key={r.id} id={`rl-${r.id}`} d={r.labelPath} />)}</defs>
       <g className="est-labels" style={{ fontSize: fe, letterSpacing: fe * 0.2, strokeWidth: fe / 3 }}>{world.estates.map((e) => <text key={e.id} x={e.tag.x} y={e.tag.y}>{e.tag.text}</text>)}</g>
-      <g className="road-labels" style={{ opacity: Math.min(1, Math.max(0, (11.5 * zoom - 7) / 2)), fontSize: fr, letterSpacing: fr * 0.09, strokeWidth: fr * 0.27 }}>
+      <g className="road-labels" style={{ opacity: roadNames(zoom), fontSize: fr, letterSpacing: fr * 0.09, strokeWidth: fr * 0.27 }}>
         {roads.map((r) => <text key={r.id} dy={fr * 0.35}><textPath href={`#rl-${r.id}`} startOffset={`${r.labelAt * 100}%`} textAnchor="middle">{r.label}</textPath></text>)}
       </g>
     </svg>
