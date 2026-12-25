@@ -18,6 +18,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The plain view has the marching dashes for real deploys too, not only for the demo's. It no longer shows the demo's webhooks.
 - Nothing on the map moves while Settings covers it, in a hidden tab, or outside the visible part of the map.
 
+### Fixed
+- A click on Settings could be lost, and the keyboard focus could jump from Settings to Refresh, at the moment the first problem appeared in the status strip.
+
 ### Upgrade notes
 - Nothing to do: no database change and no part of the map is drawn again. A page that was open during the update has lanterns after its next reload.
 
