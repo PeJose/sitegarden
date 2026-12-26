@@ -69,7 +69,9 @@ pnpm sg arrange # a map from before 1.12: lay it out around the watchtower (--un
 pnpm sg schema  # write schema.json (git-ignored) for editor completion and validation
 ```
 
-`--server URL` (or `SITEGARDEN_SERVER`, default `http://localhost:8787`) picks the server. `plan` and `apply` refuse when the server has a newer rev than the one you last pulled or applied (exit code 3); `pull` refuses to overwrite local edits that were never applied unless `--force`. `apply --local-render` renders the missing tiles on your machine and uploads them, so the server renders nothing (both need the same renderer version). `--no-wait` returns once the rev is stored. The last pulled or applied rev is kept in `.sitegarden/state.json` next to the config (git-ignored). `auth.enabled: true` is rejected until real auth exists, so the config cannot lock itself.
+`--server URL` (or `SITEGARDEN_SERVER`, default `http://localhost:8787`) picks the server. `plan` and `apply` refuse when the server has a newer rev than the one you last pulled or applied (exit code 3); `pull` refuses to overwrite local edits that were never applied unless `--force`. `apply --local-render` renders the missing tiles on your machine and uploads them, so the server renders nothing (both need the same renderer version). `--no-wait` returns once the rev is stored. The last pulled or applied rev is kept in `.sitegarden/state.json` next to the config (git-ignored).
+
+`--base FILE` is for a checkout without that state, such as CI: the config as it was before the change. `plan` and `apply` go on when the server has that text, or already the new one. Otherwise something was changed on the server, for example in the app, and they stop with exit code 3 and change nothing. `sg plan` ends with exit code 1 when the config is wrong, or when applying it would be refused for the token that asks.
 
 ### Shorthands and checks
 
@@ -305,6 +307,88 @@ The server's memory is read from two mounts in `docker-compose.yml`, `/proc/memi
 The details also show the last backup, but only the ones the updater makes: sitegarden knows nothing of backups you make yourself.
 
 **What this does not cover:** a server that is off, has no power or no network, or whose app does not start, cannot tell you anything, and neither can a map that nobody opens. A full disk may also keep the notification about it from being sent, which is why it comes early. With a full disk the app goes on and the open map shows what the checks find, but nothing is kept: a restart in that time forgets it and may tell you of an outage twice, and nothing can be changed. Once there is room it stores again by itself. If you need to know that the server is gone, let something outside of it ask for `/api/health` (it needs no login), for example a free uptime service or a second machine in your tailnet.
+
+### Backup
+
+In the sitegarden folder on the server (`sudo git fetch origin`, then `sudo git checkout origin/main -- deploy/update.sh` gets the script if yours is older than 1.13.0):
+
+```sh
+sudo ./deploy/update.sh backup
+```
+
+It stops the app for about half a minute, packs everything it keeps (config revisions, devices, tokens, the log of actions, the drawn map), checks the file and starts the app again, also when something fails. The file is in `/var/backups/<folder name>`, readable by root only, and is never removed by itself. **It holds the keys for notifications and the hashes of your tokens**, so keep it like a password. Not in it: `secrets/`, `docker-compose.override.yml` and the Tailscale state.
+
+**See that it works**, on another machine with Docker, never on the server. Copy the file there; `1.13.0` is the version in its name. The second command also takes the devices out of the copy, so that it sends nothing to your phone:
+
+```sh
+IMG=ghcr.io/pejose/sitegarden:1.13.0
+docker run --rm -i --network none --user root -v sg-look:/data --entrypoint sh $IMG -c 'tar -C /data -xzpf -' < manual-1.13.0-*.tar.gz
+docker run --rm --network none -v sg-look:/data $IMG node -e 'const {DatabaseSync}=require("node:sqlite"),d=new DatabaseSync("/data/sitegarden.db"),n=(t)=>d.prepare("SELECT count(*) n FROM "+t).get().n;console.log({revisions:n("config_revs"),devices:n("push_devices"),tokens:n("api_tokens"),actions:n("audit")});d.exec("DELETE FROM push_devices")'
+HASH=$(printf look | docker run --rm -i $IMG node --import tsx server/sg.ts hash-password)
+docker run --rm --name sg-look -p 127.0.0.1:8788:8787 -e HOST=0.0.0.0 -e SITEGARDEN_INSECURE=1 -e SITEGARDEN_READ_ONLY=1 -e SITEGARDEN_UPDATES=off -e SITEGARDEN_PASSWORD_HASH="$HASH" -v sg-look:/data $IMG
+```
+
+Open http://localhost:8788, the password is `look`. The map must look like yours. Ctrl-C ends it (or `docker stop sg-look`), and `docker volume rm sg-look` removes the copy.
+
+### The server's own token
+
+`SITEGARDEN_API_TOKEN` may do what a signed-in person may, except for what belongs to a person. It is needed to apply a config that changes `auth:`, `plugins:` or what a node deploys. It stays on the server: do not give it to CI. Once, in the sitegarden folder, as root, one at a time:
+
+```sh
+install -d -m 700 secrets && (umask 077; openssl rand -hex 32 > secrets/api_token)
+```
+
+```sh
+chown 1000:1000 secrets/api_token && chmod 400 secrets/api_token
+```
+
+Then tell Docker about it in `docker-compose.override.yml`. If you have none yet, this writes it; else add the two lines with `api_token` or `API_TOKEN` and the name in `secrets: [...]` by hand:
+
+```sh
+[ -e docker-compose.override.yml ] && echo "you already have one, edit it" || cat > docker-compose.override.yml <<'EOF'
+services:
+  sitegarden:
+    environment:
+      SITEGARDEN_API_TOKEN_FILE: /run/secrets/api_token
+    secrets: [api_token]
+secrets:
+  api_token:
+    file: ./secrets/api_token
+EOF
+docker compose up -d --no-deps sitegarden   # restarts the app only, not Tailscale
+```
+
+With it `deploy/sg.sh` runs `sg` in the app's container, for example to add a login to `auth:`:
+
+```sh
+sudo ./deploy/sg.sh pull now.yaml     # the server's config, in a new file
+nano now.yaml
+sudo ./deploy/sg.sh apply now.yaml    # shows what changes, asks, stores it
+```
+
+It refuses when the server's config was changed since the `pull`.
+
+### Your own map
+
+The sample map has made-up projects, and its `mock` plugin makes up their state. To put your own there, both have to go at once, which needs the server's own token:
+
+```sh
+sudo git fetch origin
+sudo git checkout origin/main -- deploy/sg.sh deploy/starter.yaml
+sudo ./deploy/sg.sh pull now.yaml
+cp deploy/starter.yaml my-map.yaml && nano my-map.yaml
+sudo ./deploy/sg.sh apply my-map.yaml
+```
+
+- `deploy/starter.yaml` is one project: a repo, a CMS, a site and the paths between them. Start with one of yours; the others are easier to add later.
+- **Take `auth:` from `now.yaml`.** With another login there you lock yourself out (put it right with the same commands), and without it everyone in your tailnet can do everything. `sg plan` and `apply` say it when that part changes.
+- Use other ids than the sample's (`fernhill`, `notes` and so on). The map is then a new one: laid out around the watchtower and drawn in some minutes, while the old one stays on the screen. A project with an id from the sample would keep its place and its made-up history.
+- The sample's nodes are no longer checked or counted, and nothing is sent about them. Activity still tells of them for a while. Devices, tokens and settings stay.
+- `sudo ./deploy/sg.sh apply now.yaml` brings the sample map back, as long as nothing else was changed since.
+
+### The config in a repo of its own
+
+Keep `sitegarden.yaml` in a **private** repo of yours: a pull request shows what would change on the server, merging applies it, and what was changed in the app comes back as a pull request. GitHub reaches the server through your tailnet, with a generated API token; there is no SSH and no open port. The workflows and the steps are in [deploy/config-repo](deploy/config-repo/README.md). Do [Your own map](#your-own-map) first: a generated token may not change `plugins:`.
 
 ### Updating
 

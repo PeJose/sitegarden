@@ -64,7 +64,7 @@ The map is infrastructure-as-code output, like Terraform: the config is the inpu
 
 1. **`plan`:** the CLI sends its local `sitegarden.yaml` to the server, which validates it with its own plugins, diffs it against the latest config revision (groups, nodes, edges, extensions) and hashes every layer of every tile against the current release. Output: "+ node x, 14 tiles to render (~8 s)". Nothing changes.
 2. **`apply`:** the server stores the plan as the next config revision and renders only the missing hashes (or the CLI renders them locally with `--local-render` and uploads them), then write a new release manifest and swap it in atomically. The old release keeps being served until the new one is complete, so nobody sees half-drawn tiles.
-3. **Triggers:** the CLI (`sg apply`) or a GUI edit; both go through the same validate-and-store path and make a revision (source `cli` or `gui`). The server's latest revision is the config state; the file on its disk is only imported once as rev 1. Plan and apply refuse when the CLI's base revision is behind the server's (`sg pull` brings GUI edits home). A push webhook from the config repo is not built yet.
+3. **Triggers:** the CLI (`sg apply`) or a GUI edit; both go through the same validate-and-store path and make a revision (source `cli` or `gui`). The server's latest revision is the config state; the file on its disk is only imported once as rev 1. Plan and apply refuse when the CLI's base revision is behind the server's (`sg pull` brings GUI edits home). A private config repo does it with GitHub Actions over the tailnet (`deploy/config-repo`, since 1.13.0).
 
 Storage, content-addressed:
 
@@ -230,13 +230,18 @@ Done in 1.12.0, except for what is named above: failed webhooks and their flashe
 
 Until now the server shows the sample map. This step puts the real projects on it. Mostly set-up and checking, little code. One instance only: the 1 GB server is not meant to run a sample and a real one side by side; to try something with made-up data, run it on your own machine.
 
-1. Back up the server's data first (the database with revisions, devices, tokens and the audit log), and restore the backup once on another machine to see that it works
-2. A private repo for the config: `sitegarden.yaml` and notes, no secret values. Start it with `sg pull`
-3. An Action in that repo: `sg plan` on pull requests, `sg apply` on merge, over Tailscale. No SSH from Actions. It gets a generated API token (Settings), and a tailnet ACL that lets the runner reach sitegarden's port and nothing else. Such a token cannot change `auth:`, `plugins:` or what a node deploys: those changes are made in the app or applied by the owner with the server's own token, and the plan says so on the pull request
-4. Replace the sample map with the real projects and take `mock` out of `plugins:`. Each project has the same shape as in the sample: a repo, a CMS if there is one, a site, and the edges between them (say acme/fernhill, fernhill-cms on Sanity, and a site on host.example over FTPS)
-5. Both GitHub tokens on the server (README), then the first real deploy, started by the owner from the phone, followed to its end, and one cancelled
-6. Decide how changes made in the app (plugin switches, the deploy workflow) get back to the repo. Today they make a new revision, and the next `sg apply` refuses until somebody ran `sg pull`. Candidates: pull and commit by hand, an Action that opens a pull request with what the server has, or the config only in the repo
-7. Check notifications on real sites: one real outage and one recovery on the phone, no false alarm for a week, quiet during a deploy
+Done in 1.13.0: all the code for it, tried with a real server in Docker and a stand-in for GitHub. What only the owner can do is marked **owner**; the steps are in the README (Backup, The server's own token, Your own map) and in `deploy/config-repo/README.md`.
+
+1. Back up the server's data first (the database with revisions, devices, tokens and the audit log), and restore the backup once on another machine to see that it works. Done: `deploy/update.sh backup` and the commands to look at a copy. **Owner:** run them
+2. A private repo for the config: `sitegarden.yaml` and notes, no secret values. Start it with `sg pull`. Done: the template `deploy/config-repo/`; "Bring home" does the first pull. **Owner:** make the repo
+3. An Action in that repo: `sg plan` on pull requests, `sg apply` on merge, over Tailscale. No SSH from Actions. It gets a generated API token (Settings), and a tailnet ACL that lets the runner reach sitegarden's port and nothing else. Such a token cannot change `auth:`, `plugins:` or what a node deploys: those changes are made in the app or applied by the owner with the server's own token, and the plan says so on the pull request. Done: the workflows, `sg --base`, and Tailscale without a stored key (workload identity federation). **Owner:** token, tailnet policy, federated identity
+4. Replace the sample map with the real projects and take `mock` out of `plugins:`. Each project has the same shape as in the sample: a repo, a CMS if there is one, a site, and the edges between them (say acme/fernhill, fernhill-cms on Sanity, and a site on host.example over FTPS). Done: `deploy/starter.yaml` and `deploy/sg.sh`, which applies it on the server with the server's own token. **Owner:** the real projects
+5. Both GitHub tokens on the server (README), then the first real deploy, started by the owner from the phone, followed to its end, and one cancelled. **Owner**
+6. Decide how changes made in the app (plugin switches, the deploy workflow) get back to the repo. Today they make a new revision, and the next `sg apply` refuses until somebody ran `sg pull`. Candidates: pull and commit by hand, an Action that opens a pull request with what the server has, or the config only in the repo. **Decided: an Action that opens a pull request** ("Bring home", every night and by hand).
+   - By hand is forgotten, and then the next merge is refused at a bad moment. Only in the repo would take the switches and "Choose a workflow" out of the app, which are the things a generated token may not change.
+   - The pull request has exactly the text of the server. So once it is merged, by whatever method, the apply finds nothing to do. When `main` had changes that the server never got, it takes them out again and says so; to merge the two by itself would mean applying something nobody has looked at
+   - It writes nothing to the server and needs no more rights there than the plan
+7. Check notifications on real sites: one real outage and one recovery on the phone, no false alarm for a week, quiet during a deploy. **Owner**
 
 ### M4 — Watercolour (~10 days)
 
