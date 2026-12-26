@@ -24,6 +24,9 @@ sg() {
     SITEGARDEN_TOKEN=$token SITEGARDEN_CONFIG=/tmp/sg/sitegarden.yaml exec node --import tsx server/sg.ts "$@"' sh "$@"
 }
 
+version=$(in_app -T sitegarden node -p "require('/app/package.json').version" </dev/null)
+[[ $(printf '%s\n' 1.13.0 "$version" | sort -V | head -1) == 1.13.0 ]] || { echo "sitegarden is $version here, and this needs 1.13.0: update the app first" >&2; exit 1; }
+
 if [[ $cmd == pull ]]; then
   [[ ! -e $file ]] || { echo "$file is there already: choose another name, or remove it" >&2; exit 1; }
   sg pull --force </dev/null >&2
@@ -35,6 +38,9 @@ else
   [[ -f $before ]] || { echo "what was $file made from? Name the file that \"pull\" wrote: $0 $cmd $file BEFORE" >&2; exit 2; }
   put sitegarden.yaml "$file"
   put before.yaml "$before"
-  sg "$cmd" --base /tmp/sg/before.yaml
-  [[ $cmd == plan ]] || cp "$file" "$file.before"
+  if [[ $cmd == plan ]]; then sg plan --base /tmp/sg/before.yaml
+  else
+    sg apply --no-wait --base /tmp/sg/before.yaml # drawing can take long, and the file is the server's as soon as it is stored
+    cp "$file" "$file.before"
+  fi
 fi

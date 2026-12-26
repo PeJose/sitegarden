@@ -51,7 +51,9 @@ jobs:
           elif has refs/tags/applied; then
             echo "Nothing was changed on the server. main has changes that it did not get yet."
             git checkout -q HEAD -- sitegarden.yaml
-            bash sg.sh plan > plan.txt 2>&1 || echo "STUCK=yes" >> "$GITHUB_ENV" # Apply cannot bring them there either
+            if ! bash sg.sh plan > plan.txt 2>&1; then # refused or not valid: Apply cannot bring them there either. Else it could not ask
+              if grep -qE 'applying this will be refused|^sitegarden\.yaml:[0-9]+' plan.txt; then echo "STUCK=refused" >> "$GITHUB_ENV"; else echo "STUCK=unknown" >> "$GITHUB_ENV"; fi
+            fi
           fi
           # The version of sg follows the server, and never goes back.
           now=$(curl -fsS --max-time 10 --retry 3 "$SITEGARDEN_SERVER/api/health" | jq -r .version)
@@ -86,12 +88,13 @@ jobs:
           if [ -z "$open" ] || [ "$(git rev-parse -q --verify refs/remotes/origin/from-server^)" != "$main" ] || ! git diff --quiet HEAD refs/remotes/origin/from-server; then git push -q --force origin from-server; fi
           if [ -n "$open" ]; then gh pr edit "$open" --title "$title" --body-file "$RUNNER_TEMP/body.md"
           else gh pr create --head from-server --base main --title "$title" --body-file "$RUNNER_TEMP/body.md"; fi
-      - name: main cannot be applied
-        if: env.STUCK == 'yes'
+      - name: main cannot be applied, or nobody knows
+        if: env.STUCK != ''
         run: |
           t=$(openssl rand -hex 16) # no line of the output is taken as a command of GitHub
           echo "::stop-commands::$t"; cat plan.txt; echo "::$t::"
           say="main has a change that Apply cannot bring to the server, and until it is gone no other one gets there. Take it out: open the merged pull request it came with, Revert, and merge that."
+          [ "$STUCK" = refused ] || say="main has a change that the server did not get yet, and whether Apply can bring it there could not be found out. The reason is above. Run this again later."
           echo "$say" >> "$GITHUB_STEP_SUMMARY"
           echo "::error::$say"
           exit 1
