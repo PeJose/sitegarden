@@ -191,7 +191,7 @@ echo "$@" >> ${log}
 case "$*" in
   *"ps -"*) echo box ;; *"/data/update/request"*) echo 1.3.0 ;; *package.json*) echo 1.2.0 ;; *"/data/update/status"*) ;;
   *api/health*) if grep -q "up -d" ${log}; then echo "${after}"; else echo "${before}"; fi ;;
-  *"du -sk"*) echo 1 ;; *"tar -C /data -cf"*) echo x | gzip ;; run*) cat > /dev/null ;;
+  *"du -sk"*) echo 1 ;; *"tar -C /data -cf"*) echo x ;; *State.Status*) echo exited ;; run*) cat > /dev/null ;;
 esac
 `, { mode: 0o755 })
     const r = spawnSync(path.join(import.meta.dirname, '../deploy/update.sh'), [], { env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, SITEGARDEN_BACKUPS: path.join(dir, 'backups'), SITEGARDEN_UPDATE_WAIT: '1' }, encoding: 'utf8' })
@@ -239,7 +239,7 @@ test('a request that the updater never picks up is taken back and said, and can 
 })
 
 test('a backup by hand stops the app, checks what it wrote, and starts the app again whatever happens', () => {
-  for (const [how, data, code] of [['good', 'tar -C "$DATA" -cf - . | gzip', 0], ['no archive', 'echo nonsense', 1], ['cut off', 'exit 1', 1], ['no database', 'tar -C "$DATA" --exclude=./sitegarden.db -cf - . | gzip', 1]] as const) {
+  for (const [how, data, code] of [['good', 'tar -C "$DATA" -cf - .', 0], ['no archive', 'echo nonsense', 1], ['cut off', 'exit 1', 1], ['no database', 'tar -C "$DATA" --exclude=./sitegarden.db -cf - .', 1], ['unreadable', 'tar -C "$DATA" -cf - .; exit 1', 1], ['still running', 'echo never >&2', 1]] as const) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-backup-')), log = path.join(dir, 'log'), backups = path.join(dir, 'backups'), DATA = path.join(dir, 'data')
     fs.mkdirSync(DATA)
     fs.writeFileSync(path.join(DATA, 'sitegarden.db'), 'x')
@@ -247,7 +247,7 @@ test('a backup by hand stops the app, checks what it wrote, and starts the app a
 echo "$@" >> ${log}
 case "$*" in
   *"ps -"*) echo box ;; *package.json*) echo 1.2.0 ;; *api/health*) echo 1.2.0 map ;;
-  *"du -sk"*) echo 1 ;; *"tar -C /data -cf"*) ${data} ;;
+  *"du -sk"*) echo 1 ;; *"tar -C /data -cf"*) ${data} ;; *State.Status*) echo ${how === 'still running' ? 'running' : 'exited'} ;;
 esac
 `, { mode: 0o755 })
     const r = spawnSync(path.join(import.meta.dirname, '../deploy/update.sh'), ['backup'], { env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, SITEGARDEN_BACKUPS: backups, DATA }, encoding: 'utf8' }), did = fs.readFileSync(log, 'utf8')
@@ -270,7 +270,7 @@ echo "$@" >> ${log}
 case "$*" in
   *"ps -"*) echo box ;; *"/data/update/request; fi"*) echo 1.3.0 ;; *package.json*) echo 1.2.0 ;; *"/data/update/status"*) ;;
   *api/health*) if [ "$(cat ${app})" = up ]; then if grep -q "up -d" ${log}; then echo 1.3.0 map; else echo 1.2.0 map; fi; fi ;;
-  *"du -sk"*) echo 1 ;; *"tar -C /data -cf"*) tar -C "$DATA" -cf - . | gzip ;;
+  *"du -sk"*) echo 1 ;; *"tar -C /data -cf"*) tar -C "$DATA" -cf - . ;; *State.Status*) if [ "$(cat ${app})" = up ]; then echo running; else echo exited; fi ;;
   *"stop sitegarden"*) if [ "$(cat ${app})" = up ]; then (trap '' INT TERM HUP; sleep 1; echo down > ${app}) & wait; fi ;;
   *"start sitegarden"*) echo up > ${app} ;; *"up -d sitegarden"*) sleep 1; echo up > ${app} ;;
 esac
@@ -292,26 +292,85 @@ esac
   assert.deepEqual([late.code, late.app, /done 1\.3\.0/.test(late.out)], [0, 'up', true], late.out)
 })
 
-test('a backup is put back only when it is one and not from a newer version, and what was there comes back when it fails', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-restore-')), log = path.join(dir, 'log'), DATA = path.join(dir, 'data'), backups = path.join(dir, 'backups')
+// A stand-in for Docker with an app that is up or down, and data that says which version wrote it. FAIL: what goes wrong.
+function box(FAIL = '', data = 'now') {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-restore-')), DATA = path.join(dir, 'data'), app = path.join(dir, 'app'), log = path.join(dir, 'log'), backups = path.join(dir, 'backups'), db = path.join(DATA, 'sitegarden.db')
   fs.mkdirSync(DATA)
-  fs.writeFileSync(path.join(DATA, 'sitegarden.db'), 'now')
-  fs.writeFileSync(path.join(dir, 'docker'), `#!/bin/sh
-echo "$@" >> ${log}
-case "$*" in
-  *"ps -"*) echo box ;; *package.json*) echo 1.2.0 ;; *api/health*) echo 1.2.0 map ;; *"du -sk"*) echo 1 ;;
-  *"tar -C /data -cf"*) tar -C "$DATA" -cf - . | gzip ;;
-  *"tar -C /data -xpf"*) rm -f "$DATA/sitegarden.db"; if [ -n "$BREAK" ] && [ ! -e "$BREAK" ]; then touch "$BREAK"; exit 1; fi; gzip -d | tar -C "$DATA" -xpf - ;;
+  if (data) fs.writeFileSync(db, data)
+  fs.writeFileSync(app, '1.2.0')
+  fs.writeFileSync(log, '')
+  fs.writeFileSync(path.join(dir, 'docker'), `#!/bin/bash
+echo "$SITEGARDEN_VERSION $@" >> ${log}
+case "$FAIL $*" in
+  "stop "*"stop sitegarden") echo "cannot stop" >&2; exit 1 ;;
+  *"ps -"*) echo box ;; *"/data/update/request; fi"*) echo 1.3.0 ;; *package.json*) echo 1.2.0 ;; *"/data/update/status"*) ;; *"du -sk"*) echo 1 ;;
+  *State.Status*) if [ "$(cat ${app})" = down ]; then echo exited; else echo running; fi ;;
+  *api/health*) if [ "$FAIL $(cat ${db})" != "unhealthy then" ]; then cat ${app}; fi ;;
+  *config_revs*) tar -xOf - ./version 2>/dev/null || echo null ;;
+  *"tar -C /data -cf"*) tar -C "$DATA" -cf - . ;;
+  *"tar -C /data -xpf"*) sleep 0.3; echo "said by docker" >&2; rm -f "$DATA"/*; if [ "$FAIL" = both ] || { [ "$FAIL" = once ] && [ ! -e ${dir}/once ]; }; then touch ${dir}/once; exit 1; fi; tar -C "$DATA" -xpf - ;;
+  *"stop sitegarden") echo down > ${app} ;; *" start sitegarden") echo 1.2.0 > ${app} ;;
+  *"up -d"*) if [ "$FAIL $SITEGARDEN_VERSION" = "bad 1.3.0" ]; then echo none; else echo "$SITEGARDEN_VERSION"; fi > ${app} ;;
 esac
 `, { mode: 0o755 })
-  const old = path.join(dir, 'old'), db = () => fs.readFileSync(path.join(DATA, 'sitegarden.db'), 'utf8')
+  const old = path.join(dir, 'old')
   fs.mkdirSync(old)
   fs.writeFileSync(path.join(old, 'sitegarden.db'), 'then')
-  const pack = (name: string) => { spawnSync('tar', ['-C', old, '-czf', path.join(dir, name), '.']); return path.join(dir, name) }
-  const run = (file: string, BREAK = '') => { fs.writeFileSync(log, ''); const r = spawnSync(path.join(import.meta.dirname, '../deploy/update.sh'), ['restore', file], { env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, SITEGARDEN_BACKUPS: backups, DATA, BREAK }, encoding: 'utf8' }); return [r.status, db(), /stop sitegarden/.test(fs.readFileSync(log, 'utf8')), /start sitegarden\n[^]*$/.test(fs.readFileSync(log, 'utf8'))] }
+  const pack = (name: string, version?: string) => {
+    if (version) fs.writeFileSync(path.join(old, 'version'), version)
+    spawnSync('tar', ['-C', old, '-czf', path.join(dir, name), '.'])
+    return path.join(dir, name)
+  }
+  const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, SITEGARDEN_BACKUPS: backups, SITEGARDEN_UPDATE_WAIT: '1', DATA, FAIL }
+  // hangUp: the terminal goes away when this was said
+  const run = async (cmd: string[], hangUp?: RegExp) => {
+    const p = spawn(path.join(import.meta.dirname, '../deploy/update.sh'), cmd, { detached: true, env })
+    let out = ''
+    const hear = (d: Buffer) => {
+      out += d
+      if (hangUp?.test(out)) { p.stdout.destroy(); p.stderr.destroy(); try { process.kill(-p.pid!, 'SIGHUP') } catch { /* over already */ } }
+    }
+    p.stdout.on('data', hear); p.stderr.on('data', hear)
+    const code = await new Promise<number | null>((r) => p.on('exit', r))
+    return { code, out, app: fs.readFileSync(app, 'utf8').trim(), data: fs.existsSync(db) ? fs.readFileSync(db, 'utf8') : '', log: fs.readFileSync(log, 'utf8'), kept: fs.existsSync(backups) ? fs.readdirSync(backups).filter((f) => f.startsWith('manual-')).length : 0 }
+  }
+  return { dir, pack, run }
+}
+const seen = (r: Awaited<ReturnType<ReturnType<typeof box>['run']>>) => [r.code, r.data, r.app, r.kept]
+
+test('a backup is put back only when it is one and not from a newer version, whatever its name', async () => {
+  const { dir, pack, run } = box()
   fs.writeFileSync(path.join(dir, 'x.tar.gz'), 'x')
-  for (const bad of ['', path.join(dir, 'none'), path.join(dir, 'x.tar.gz'), pack('manual-1.10.0-x.tar.gz')]) assert.deepEqual(run(bad), [1, 'now', false, false], bad)
-  const good = pack('manual-1.1.0-x.tar.gz')
-  assert.deepEqual(run(good, path.join(dir, 'broke')), [1, 'now', true, true])
-  assert.deepEqual(run(good), [0, 'then', true, true])
+  for (const bad of ['', path.join(dir, 'none'), path.join(dir, 'x.tar.gz'), pack('manual-1.1.0-x.tar.gz', '1.10.0')]) {
+    const r = await run(['restore', bad])
+    assert.deepEqual([seen(r), /stop sitegarden/.test(r.log)], [[1, 'now', '1.2.0', 0], false], bad)
+  }
+  assert.deepEqual(seen(await run(['restore', pack('before-1.2.0-x.tar.gz', '1.1.0')])), [0, 'then', '1.2.0', 1])
+  const older = box()
+  assert.deepEqual(seen(await older.run(['restore', older.pack('renamed:old.tar.gz')])), [0, 'then', '1.2.0', 1], 'too old to say')
+})
+
+test('a restore that fails brings back what was there, also with the terminal gone; an app that is not down is left alone', async () => {
+  const go = async (FAIL: string, hangUp?: RegExp, data?: string) => { const b = box(FAIL, data); return b.run(['restore', b.pack('old.tar.gz')], hangUp) }
+  const [stop, once, unhealthy, both, empty, emptyFails, gone, goneFails] = await Promise.all([go('stop'), go('once'), go('unhealthy'), go('both'), go('', undefined, ''), go('both', undefined, ''), go('', /backup of/), go('once', /backup of/)])
+  assert.deepEqual([seen(stop), /tar -C \/data/.test(stop.log)], [[1, 'now', '1.2.0', 0], false], stop.out)
+  assert.deepEqual(seen(once), [1, 'now', '1.2.0', 1], once.out)
+  assert.deepEqual([seen(unhealthy), /it is back, and also in .*manual-/.test(unhealthy.out)], [[1, 'now', '1.2.0', 1], true], unhealthy.out)
+  assert.deepEqual([seen(both), /Do not start sitegarden, first run as root: .* restore .*manual-/.test(both.out)], [[1, '', 'down', 1], true], both.out)
+  assert.deepEqual([seen(empty), /no database here now/.test(empty.out)], [[0, 'then', '1.2.0', 0], true], empty.out)
+  assert.deepEqual(seen(emptyFails), [1, '', 'down', 0], emptyFails.out)
+  assert.deepEqual(seen(gone), [0, 'then', '1.2.0', 1], gone.out)
+  assert.deepEqual(seen(goneFails), [1, 'now', '1.2.0', 1], goneFails.out)
+})
+
+test('an update goes back to the old version also with the terminal gone, and is given up when the app cannot be stopped', async () => {
+  const gone = await box('bad').run([], /did not come up/), stop = await box('stop').run([])
+  assert.deepEqual([gone.code, gone.data, gone.app, /sh rolledback 1\.3\.0/.test(gone.log)], [1, 'now', '1.2.0', true], gone.out)
+  assert.deepEqual([stop.code, stop.data, stop.app, /sh failed 1\.3\.0/.test(stop.log), /tar -C \/data|up -d/.test(stop.log)], [1, 'now', '1.2.0', true, false], stop.out)
+})
+
+test('recreate keeps the version that is there, and makes it the one that Compose takes by itself', async () => {
+  const r = await box().run(['recreate'])
+  assert.deepEqual([r.code, r.app], [0, '1.2.0'], r.out)
+  assert.match(r.log, /tag \S+:1\.2\.0 \S+:latest[^]*1\.2\.0 compose .* up -d --no-deps sitegarden/)
 })
