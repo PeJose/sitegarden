@@ -28,6 +28,7 @@ test('local: buildx for the host arch, streamed over ssh, version defaults to pa
   assert.equal(p.local[1][2], `docker save ghcr.io/pejose/sitegarden:1.2.3 | gzip -1 | ssh -p 2222 root@box.example 'gunzip | docker load'`)
   assert.match(p.remote[0], /SITEGARDEN_VERSION='1.2.3'\ndocker compose up -d sitegarden/)
   assert.doesNotMatch(p.remote[0], /--build/)
+  assert.match(p.remote[0], /docker tag "ghcr\.io\/pejose\/sitegarden:\$SITEGARDEN_VERSION" ghcr\.io\/pejose\/sitegarden:latest; exit 0/, 'a later "up -d" without a version starts the same one')
 })
 
 test('server: tag when --version is given, else the current branch', () => {
