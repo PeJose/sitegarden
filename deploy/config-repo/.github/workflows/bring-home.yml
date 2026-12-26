@@ -48,7 +48,11 @@ jobs:
           bash sg.sh pull
           has() { git cat-file -e "$1:sitegarden.yaml" 2>/dev/null && [ "$(git show "$1:sitegarden.yaml")" = "$(cat sitegarden.yaml)" ]; }
           if has HEAD; then echo "The repo has what the server has."; git checkout -q -- sitegarden.yaml
-          elif has refs/tags/applied; then echo "Nothing was changed on the server. main has changes that it did not get yet: see the Apply workflow."; git checkout -q HEAD -- sitegarden.yaml; fi
+          elif has refs/tags/applied; then
+            echo "Nothing was changed on the server. main has changes that it did not get yet."
+            git checkout -q HEAD -- sitegarden.yaml
+            bash sg.sh plan > plan.txt 2>&1 || echo "STUCK=yes" >> "$GITHUB_ENV" # Apply cannot bring them there either
+          fi
           # The version of sg follows the server, and never goes back.
           now=$(curl -fsS --max-time 10 --retry 3 "$SITEGARDEN_SERVER/api/health" | jq -r .version)
           if [[ $now =~ ^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$ && $(printf '%s\n' "$(cat sg-version)" "$now" | sort -V | tail -1) == "$now" ]]; then echo "$now" > sg-version; fi
@@ -59,20 +63,35 @@ jobs:
           git add sitegarden.yaml sg-version
           open=$(gh pr list --head from-server --base main --state open --json number --jq '.[0].number // empty')
           if git diff --cached --quiet; then
-            [ -z "$open" ] || gh pr close "$open" --delete-branch --comment "The server and main have the same again."
+            [ -z "$open" ] || gh pr close "$open" --delete-branch --comment "No longer needed: the server has nothing now that has to be brought here."
             exit 0
           fi
           title="Bring home: the version of the server"
           git diff --cached --quiet -- sitegarden.yaml || title="Bring home: what was changed on the server"
           {
             echo "This is what the server has now. Merging changes nothing there. Do not edit this branch, it is made anew."
-            if git cat-file -e refs/tags/applied:sitegarden.yaml 2>/dev/null && ! git diff --quiet refs/tags/applied HEAD -- sitegarden.yaml && ! git diff --cached --quiet -- sitegarden.yaml; then
+            if git cat-file -e HEAD:sitegarden.yaml 2>/dev/null && ! git diff --cached --quiet -- sitegarden.yaml; then
               echo
-              echo "**main has changes that the server never got.** This pull request takes them out again: merge it, then make them anew in another one."
+              if ! git cat-file -e refs/tags/applied:sitegarden.yaml 2>/dev/null; then
+                echo "**The tag \`applied\` is missing**, so nobody knows whether main has changes that the server never got. This pull request takes such changes out: look at what it removes."
+              elif ! git diff --quiet refs/tags/applied HEAD -- sitegarden.yaml; then
+                echo "**main has changes that the server never got.** This pull request takes them out again: merge it, then make them anew in another one."
+              fi
             fi
           } > "$RUNNER_TEMP/body.md"
+          main=$(git rev-parse HEAD)
           git switch -q -C from-server
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -q -m "$title"
-          if [ -z "$open" ] || ! git diff --quiet HEAD refs/remotes/origin/from-server; then git push -q --force origin from-server; fi
+          # Always on top of the present main: from an older one, merging would mix the two.
+          if [ -z "$open" ] || [ "$(git rev-parse -q --verify refs/remotes/origin/from-server^)" != "$main" ] || ! git diff --quiet HEAD refs/remotes/origin/from-server; then git push -q --force origin from-server; fi
           if [ -n "$open" ]; then gh pr edit "$open" --title "$title" --body-file "$RUNNER_TEMP/body.md"
           else gh pr create --head from-server --base main --title "$title" --body-file "$RUNNER_TEMP/body.md"; fi
+      - name: main cannot be applied
+        if: env.STUCK == 'yes'
+        run: |
+          t=$(openssl rand -hex 16) # no line of the output is taken as a command of GitHub
+          echo "::stop-commands::$t"; cat plan.txt; echo "::$t::"
+          say="main has a change that Apply cannot bring to the server, and until it is gone no other one gets there. Take it out: open the merged pull request it came with, Revert, and merge that."
+          echo "$say" >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::$say"
+          exit 1

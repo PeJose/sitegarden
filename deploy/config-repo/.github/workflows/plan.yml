@@ -42,7 +42,8 @@ jobs:
           else say='**This cannot be applied:**'; fi
           { echo "$say"; echo; echo '```'; sed 's/```/` ` `/g' plan.txt; echo '```'; } > plan.md
           cat plan.md >> "$GITHUB_STEP_SUMMARY"
-          cat plan.txt
+          t=$(openssl rand -hex 16) # no line of the output is taken as a command of GitHub
+          echo "::stop-commands::$t"; cat plan.txt; echo "::$t::"
           exit "$code"
       - name: Comment
         if: ${{ !cancelled() }}
@@ -51,4 +52,5 @@ jobs:
           GH_REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
         run: |
-          [ ! -f plan.md ] || gh pr comment "$PR" --edit-last --create-if-none --body-file plan.md
+          [ -f plan.md ] || echo '**No plan for the last change.** The run did not get as far as the server, see its log. An earlier plan no longer counts.' > plan.md
+          gh pr comment "$PR" --edit-last --create-if-none --body-file plan.md

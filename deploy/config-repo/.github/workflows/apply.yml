@@ -36,11 +36,22 @@ jobs:
         env:
           SITEGARDEN_SERVER: ${{ vars.SITEGARDEN_SERVER }}
           SITEGARDEN_TOKEN: ${{ secrets.SITEGARDEN_TOKEN }}
-        run: bash sg.sh apply
+        run: |
+          code=0
+          bash sg.sh apply > plan.txt 2>&1 || code=$?
+          t=$(openssl rand -hex 16) # no line of the output is taken as a command of GitHub
+          echo "::stop-commands::$t"; cat plan.txt; echo "::$t::"
+          if grep -q 'will be refused' plan.txt; then echo "::error::Nothing was applied, and nothing will be while main has this change: it needs the owner. Take it out again (open the merged pull request, Revert), then change it in the app or on the server. See the README."; fi
+          exit "$code"
       - name: Remember what the server has
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha=$(git rev-parse HEAD)
-          gh api --silent -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/applied" -f sha="$sha" -F force=true ||
-            gh api --silent -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/tags/applied -f sha="$sha"
+          for wait in 2 5 10 20 0; do
+            if gh api --silent -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/applied" -f sha="$sha" -F force=true ||
+              gh api --silent -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/tags/applied -f sha="$sha"; then exit 0; fi
+            sleep "$wait"
+          done
+          echo '::error::The server has the config, only the tag "applied" could not be moved. Run Apply again now, before the next change.'
+          exit 1

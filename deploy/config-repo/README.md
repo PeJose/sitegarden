@@ -14,7 +14,9 @@
 - **What needs the owner:** `auth:`, `plugins:` and what a node deploys (`deploy:`, or the repo of a node that has it). The token of this repo may not change them, so do not put them in a pull request. Switch plugins and choose deploy workflows in the app; `auth:` and other plugins are changed [on the server](https://github.com/PeJose/sitegarden#the-servers-own-token). Then run "Bring home", or wait for the night.
 - **Plan or Apply says that something was changed in the app** (exit 3): run "Bring home", merge its pull request, then update your own (button "Update branch"). Nothing was overwritten.
 - **Bring home says that `main` has changes the server never got:** somebody merged while the server had a change of its own. Merge it, then make your change anew.
-- **A failed Apply** can simply be run again. A run always takes the newest `main`, also when it is an old one.
+- **A change that needs the owner was merged all the same**, or an old "Bring home" pull request after the app was set back: Apply refuses it, and everything merged after it waits too. "Bring home" then fails and says so. Take it out: open the merged pull request, "Revert", and merge that. Then change it in the app or on the server.
+- **Apply says that the tag could not be moved:** the server has the config. Run Apply again before the next change.
+- **Any other failed Apply** can simply be run again. A run always takes the newest `main`, also when it is an old one.
 - The tag `applied` marks the commit the server got last. Leave it alone. Without it, Apply only goes on when the server has the very config of `main`; "Bring home" gets you there.
 
 `sg-version` is the version of sitegarden the workflows use. It should be that of the server; "Bring home" puts it in its pull request after an update.
