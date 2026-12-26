@@ -1,0 +1,56 @@
+# What merging a pull request would change on the server, as a comment on it. Changes nothing.
+name: Plan
+
+on:
+  pull_request: # never pull_request_target: that would give the secret to pull requests from forks
+    paths: [sitegarden.yaml, sg-version, sg.sh]
+
+permissions:
+  contents: read
+  id-token: write # joins the tailnet without a stored secret
+  pull-requests: write # the comment
+
+concurrency:
+  group: plan-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # with the tag "applied"
+          persist-credentials: false
+      - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ vars.TS_CLIENT_ID }}
+          audience: ${{ vars.TS_AUDIENCE }}
+          tags: tag:ci
+      - name: Plan
+        env:
+          SITEGARDEN_SERVER: ${{ vars.SITEGARDEN_SERVER }}
+          SITEGARDEN_TOKEN: ${{ secrets.SITEGARDEN_TOKEN }}
+        run: |
+          code=0
+          bash sg.sh plan > plan.txt 2>&1 || code=$?
+          if [ "$code" = 0 ]; then say='**Ready.** Merging applies this:'
+          elif grep -q 'will be refused' plan.txt; then say='**Needs the owner.** Merging will not apply this: `auth:`, `plugins:` and what a node deploys are changed in the app or on the server, see the README. "Bring home" then brings the change here by itself.'
+          elif [ "$code" = 3 ]; then say='**Bring home first.** The server has a change that is not in this repo:'
+          else say='**This cannot be applied:**'; fi
+          { echo "$say"; echo; echo '```'; sed 's/```/` ` `/g' plan.txt; echo '```'; } > plan.md
+          cat plan.md >> "$GITHUB_STEP_SUMMARY"
+          t=$(openssl rand -hex 16) # no line of the output is taken as a command of GitHub
+          echo "::stop-commands::$t"; cat plan.txt; echo "::$t::"
+          exit "$code"
+      - name: Comment
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          [ -f plan.md ] || echo '**No plan for the last change.** The run did not get as far as the server, see its log. An earlier plan no longer counts.' > plan.md
+          gh pr comment "$PR" --edit-last --create-if-none --body-file plan.md

@@ -3,6 +3,35 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.13.0] - 2026-12-26
+
+### Added
+- The config can live in a private repo of your own: `deploy/config-repo` has the workflows and the steps. A pull request gets a comment with what would change on the server, merging applies it, and what was changed in the app comes back as one pull request. GitHub reaches the server through the tailnet with a generated API token, without SSH and without a stored tailnet key.
+- `sg plan` and `sg apply` take `--base FILE`, the config as it was before the change, for a checkout that has no state of its own. When the server has something else, they stop with exit code 3 and change nothing.
+- `deploy/starter.yaml`: a first map of your own, without the `mock` plugin.
+- `deploy/sg.sh`: `sg` on the server with the server's own token, for what a generated token may not change.
+- `deploy/update.sh backup`: a backup by hand. The app is stopped for about half a minute and started again, also when it fails or is interrupted. `deploy/update.sh restore FILE` puts one back, after a backup of what is there, which comes back when the app does not answer with the old data. The README says how to look at the copy on another machine.
+- `deploy/update.sh recreate`: restarts the app after a change of `docker-compose.override.yml` and keeps its version. `docker compose up -d` without a version could start an older image called `latest`.
+- `sg plan` warns when a config changes who may sign in, and says it when that turns the sign-in off.
+
+### Changed
+- `sg plan` with a generated token says "applying this will be refused" also for a change of `plugins:`, instead of a bare error 403.
+- An update and a backup by hand wait for each other.
+- `sg apply` asks before every change of the text, also one that shows nowhere on the map, such as `auth:`. Without a terminal and without `--yes` it says that nobody answered.
+- An update that is interrupted while it makes its backup starts the app again; after that it goes to its end, also when the terminal is closed or the server shuts down.
+- The data is never touched while the app still runs: an update or a backup is given up when the app cannot be stopped.
+- `sg deploy` calls the version it started `latest` on the server.
+
+### Upgrade notes
+- Nothing changes in the database, and no part of the map is drawn again.
+- The scripts in `deploy/` do not come with an update of the app. In the sitegarden folder on the server, once:
+
+  ```sh
+  sudo git fetch origin
+  sudo git checkout origin/main -- deploy/update.sh deploy/sg.sh deploy/starter.yaml
+  sudo ./deploy/update.sh install   # only if you use the updater from Settings: its systemd unit changed
+  ```
+
 ## [1.12.0] - 2026-12-25
 
 ### Added

@@ -1,0 +1,7 @@
+# Keeps the pinned actions up to date. Such a pull request gets no secrets and does not start "Plan".
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

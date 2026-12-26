@@ -1,0 +1,11 @@
+# working files of sg
+.sitegarden/
+plan.txt
+plan.md
+
+# never in a repo, not even a private one
+.env
+.env.*
+secrets/
+*.key
+*.tar.gz

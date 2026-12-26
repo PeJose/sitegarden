@@ -17,8 +17,8 @@ const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
 export const sshArgv = (host: string) => { const [t, ...o] = host.trim().split(/\s+/); return [...o, t] }
 export const hostArch = (uname: string) => ARCH[uname.trim()] ?? (() => { throw new Error(`unsupported host architecture "${uname.trim()}" (amd64 and arm64 only)`) })()
 
-// Waits up to 120 s for the app inside the stack; exit 5 with the last logs when it never answers.
-const HEALTH = `for i in $(seq 60); do v=$(docker compose exec -T sitegarden node -e "fetch('http://127.0.0.1:8787/api/health').then(r=>r.json()).then(j=>console.log(j.version),()=>process.exit(1))" 2>/dev/null) && [ -n "$v" ] && { echo "running version $v"; exit 0; }; sleep 2; done; docker compose logs --tail 30 sitegarden; exit 5`
+// Waits up to 120 s for the app inside the stack; exit 5 with the last logs when it never answers. What answers becomes "latest", which Compose takes when no version is named.
+const HEALTH = `for i in $(seq 60); do v=$(docker compose exec -T sitegarden node -e "fetch('http://127.0.0.1:8787/api/health').then(r=>r.json()).then(j=>console.log(j.version),()=>process.exit(1))" 2>/dev/null) && [ -n "$v" ] && { echo "running version $v"; [ "$SITEGARDEN_VERSION" = latest ] || docker tag "${IMAGE}:$SITEGARDEN_VERSION" ${IMAGE}:latest; exit 0; }; sleep 2; done; docker compose logs --tail 30 sitegarden; exit 5`
 
 export function deployPlan(o: DeployOpts): { local: string[][]; remote: string[] } {
   const version = o.version ?? (o.build === 'ci' ? 'latest' : o.pkgVersion), ssh = ['ssh', ...sshArgv(o.host)]

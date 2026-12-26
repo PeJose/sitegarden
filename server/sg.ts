@@ -6,7 +6,7 @@ import path from 'node:path'
 import readline from 'node:readline/promises'
 import { Writable } from 'node:stream'
 
-// pnpm sg plan | apply | pull | schema | hash-password | deploy | arrange [--undo] [--server URL] [--yes] [--no-wait] [--local-render] [--force]
+// pnpm sg plan | apply | pull | schema | hash-password | deploy | arrange [--undo] [--server URL] [--yes] [--no-wait] [--local-render] [--force] [--base FILE]
 // plan/apply/pull talk to a server (SITEGARDEN_SERVER, default http://localhost:8787); the server's latest revision is the state.
 const args = process.argv.slice(2), cmd = args[0], flag = (n: string) => args.includes(`--${n}`)
 const CONFIG_FILE = path.resolve(process.env.SITEGARDEN_CONFIG ?? path.join(import.meta.dirname, '../sitegarden.yaml'))
@@ -26,6 +26,18 @@ function remember(rev: number, yaml: string) {
 }
 
 const die = (code: number, msg: string): never => { console.error(msg); process.exit(code) }
+
+// --base FILE is for a checkout without that state, such as CI: the config as it was before this change. The server may have that text or already the new one; anything else was
+// changed on the server, and is never overwritten. What changes there after this look is caught by the server, which takes a change only on top of the rev it was planned on.
+const from = args.indexOf('--base'), sameText = (a: string, b: string) => a.trim() === b.trim() // as the server compares
+async function baseRev(yaml: string): Promise<{ rev: number; differs: boolean }> {
+  const file = from < 0 ? undefined : args[from + 1]
+  if (from >= 0 && (!file || !fs.existsSync(file))) die(2, `--base needs a file with the config as it was before this change${file ? `: there is no ${file}` : ''}`)
+  const s = await call('/api/state'), differs = !sameText(s.yaml, yaml)
+  if (!file) return { rev: state().rev, differs }
+  if (differs && !sameText(s.yaml, fs.readFileSync(file, 'utf8'))) die(3, `The config on the server (rev ${s.rev}) is neither the one before this change nor this one, so something was changed in the app or by hand. Nothing was applied.\nBring that home first (in a config repo: run "Bring home" and merge its pull request; else: sg pull), then make this change on top of it.`)
+  return { rev: s.rev, differs }
+}
 // A server with auth on wants the API token (the secret SITEGARDEN_API_TOKEN there) as a bearer token.
 const token = process.env.SITEGARDEN_TOKEN
 async function go(url: string, init: RequestInit = {}) {
@@ -35,23 +47,24 @@ async function go(url: string, init: RequestInit = {}) {
 async function call(p: string, body?: unknown) {
   const r = await go(server + p, body === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch((e: Error) => die(1, `cannot reach ${server}: ${e.cause ?? e.message}`))
   const out = { status: r.status, body: (await r.json().catch(() => ({}))) as any }
-  if (out.status === 409 && out.body.error === 'drift') die(3, `server is at rev ${out.body.rev}, you are based on rev ${state().rev}: run sg pull`)
+  if (out.status === 409 && out.body.error === 'drift') die(3, from >= 0 ? `The config on the server changed a moment ago (rev ${out.body.rev}). Nothing was applied: run this again.` : `server is at rev ${out.body.rev}, you are based on rev ${state().rev}: run sg pull`)
   if (out.status === 422 || (out.status === 200 && out.body.ok === false)) {
     for (const i of out.body.issues) console.error(`${path.basename(CONFIG_FILE)}:${i.line}${i.path ? ` ${i.path}` : ''}: ${i.message}`)
     process.exit(1)
   }
+  if (out.status === 403 && p === '/api/plan') die(1, `warning: applying this will be refused. ${out.body.error}`) // a plan with other plugins is not even made for a generated token
   return out.status === 200 ? out.body : die(1, `${server}${p}: ${out.status} ${out.body.error ?? ''}`)
 }
 
 async function plan() {
-  const yaml = fs.readFileSync(CONFIG_FILE, 'utf8'), p = await call('/api/plan', { yaml, baseRev: state().rev })
+  const yaml = fs.readFileSync(CONFIG_FILE, 'utf8'), base = await baseRev(yaml), p = await call('/api/plan', { yaml, baseRev: base.rev })
   console.log(`server ${server} at rev ${p.rev}`)
   for (const w of p.warnings ?? []) console.log(`warning: ${w.message}`)
   for (const d of p.diff) console.log(`${d.op} ${d.kind} ${d.id}`)
-  if (!p.diff.length) console.log('no changes')
+  if (!p.diff.length) console.log(base.differs ? 'no projects, nodes or paths change, only other text (comments or settings)' : 'no changes')
   const { jobs, tiles, ms } = p.render
   console.log(jobs || tiles ? `to render: ${jobs} layers, ${tiles} tiles, ~${(ms / 1000).toFixed(1)} s` : 'nothing to render')
-  return { yaml, p }
+  return { yaml, p, differs: base.differs }
 }
 
 // Follows the event stream (progress lines) until the release for this plan is complete.
@@ -95,7 +108,11 @@ async function localRenderer() {
 
 async function sure(question: string) {
   if (flag('yes')) return
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout }), a = await rl.question(`${question} [y/N] `)
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
+  let answered = false
+  rl.once('close', () => setImmediate(() => answered || die(1, '\nnobody answered, so nothing was done. Without a terminal, add --yes'))) // later, as the answer may come with the end of the input
+  const a = await rl.question(`${question} [y/N] `)
+  answered = true
   rl.close()
   if (!/^y(es)?$/i.test(a.trim())) die(1, 'aborted')
 }
@@ -104,14 +121,14 @@ if (cmd === 'plan') {
   if ((await plan()).p.refused) process.exit(1) // a check of a pull request must not pass when the apply will be refused
 } else if (cmd === 'apply') {
   const render = flag('local-render') ? await localRenderer() : null // first: a renderer mismatch stops everything
-  const { yaml, p } = await plan()
-  if (p.diff.length || p.render.tiles) await sure('Apply?')
+  const { yaml, p, differs } = await plan()
+  if (differs) await sure('Apply?') // also for what shows nowhere on the map, such as auth
   const ctl = new AbortController(), rel = flag('no-wait') ? null : await release(p.release, ctl)
   const positions = await render?.(yaml)
   const r = await call('/api/apply', { yaml, baseRev: p.rev, planId: p.planId, render: render ? 'client' : 'server', positions })
   if (r.unchanged) console.log(`no changes, server stays at rev ${r.rev}`)
   else {
-    remember(r.rev, yaml)
+    if (from < 0) remember(r.rev, yaml)
     console.log(p.diff.length ? `applied as rev ${r.rev}` : `no graph changes, text changed: stored as rev ${r.rev}`)
     if (rel && !(await rel.done())) await rel.wait(r.rev)
     console.log(rel ? 'release published' : 'rendering on the server')
@@ -178,6 +195,6 @@ if (cmd === 'plan') {
   if (dry) for (const s of steps) console.log(line(s))
   else for (const s of steps) { const r = spawnSync(s[0], s.slice(1), { stdio: 'inherit' }); if (r.status !== 0) process.exit(r.status ?? 1) } // the host script exits 5 when the app never came up
 } else {
-  die(2, 'usage: pnpm sg plan | apply | pull | schema | hash-password | deploy | arrange [--undo] [--server URL] [--yes] [--no-wait] [--local-render] [--force]')
+  die(2, 'usage: pnpm sg plan | apply | pull | schema | hash-password | deploy | arrange [--undo] [--server URL] [--yes] [--no-wait] [--local-render] [--force] [--base FILE]')
 }
 process.exit(0)

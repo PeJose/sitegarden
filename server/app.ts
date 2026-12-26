@@ -232,13 +232,14 @@ app.post('/api/plan', async (c) => {
   const b = await planBody(c), rev = db.latestRev()
   if (!b) return c.json({ error: 'need yaml and baseRev' }, 400)
   if (b.baseRev !== rev) return c.json({ error: 'drift', rev }, 409)
-  const no = isToken(c) ? tokenSections(b.yaml) : null
+  const parts = tokenSections(b.yaml), no = isToken(c) ? parts : null
   if (no?.plugins) return c.json({ error: no.plugins }, 403)
   const r = await check(b.yaml)
   if ('issues' in r) return c.json({ rev, ok: false, issues: r.issues })
   const plan = computePlan(toRenderConfig(r.graph), loadPositions()), todo = missing(plan)
   const refused = no ? [no.auth, await tokenPins(r.graph)].flatMap((m) => m ? [{ message: `applying this will be refused. ${m}` }] : []) : []
-  return c.json({ rev, ok: true, refused: refused.length > 0, warnings: [...refused, ...secretWarnings(r.graph)], diff: diffGraphs(await validate(latestYaml()), r.graph), render: todo.tiles.length ? { jobs: todo.jobs.length, tiles: todo.tiles.length, ms: estimateMs(todo.jobs, todo.tiles.length) } : { jobs: 0, tiles: 0, ms: 0 }, planId: planId(rev, b.yaml), release: plan.id })
+  const a = r.graph.auth, signIn = !no && parts.auth ? [{ message: `this changes who may sign in: ${!a.enabled ? 'auth will be OFF, so everyone who can reach the server may do everything' : a.mode === 'password' ? 'with the password' : `through Tailscale, only ${a.users.join(', ') || 'nobody'}`}` }] : []
+  return c.json({ rev, ok: true, refused: refused.length > 0, warnings: [...refused, ...signIn, ...secretWarnings(r.graph)], diff: diffGraphs(await validate(latestYaml()), r.graph), render: todo.tiles.length ? { jobs: todo.jobs.length, tiles: todo.tiles.length, ms: estimateMs(todo.jobs, todo.tiles.length) } : { jobs: 0, tiles: 0, ms: 0 }, planId: planId(rev, b.yaml), release: plan.id })
 })
 
 app.get('/api/state', (c) => c.json({ rev: db.latestRev(), yaml: latestYaml(), renderer: RENDERER, positions: loadPositions() }, 200, { 'Cache-Control': 'no-store' }))

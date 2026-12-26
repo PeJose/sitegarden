@@ -1,0 +1,57 @@
+# Brings the config of main to the server. A run always takes the newest main, so repeating an old one never takes the server back.
+name: Apply
+
+on:
+  push:
+    branches: [main]
+    paths: [sitegarden.yaml]
+  workflow_dispatch:
+
+permissions:
+  contents: write # moves the tag "applied"
+  id-token: write # joins the tailnet without a stored secret
+
+# One at a time, never stopped halfway. Of several that wait only the newest stays, and it has the changes of the others.
+concurrency:
+  group: apply
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0 # with the tag "applied"
+          persist-credentials: false
+      - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ vars.TS_CLIENT_ID }}
+          audience: ${{ vars.TS_AUDIENCE }}
+          tags: tag:ci
+      - name: Apply
+        env:
+          SITEGARDEN_SERVER: ${{ vars.SITEGARDEN_SERVER }}
+          SITEGARDEN_TOKEN: ${{ secrets.SITEGARDEN_TOKEN }}
+        run: |
+          code=0
+          bash sg.sh apply > plan.txt 2>&1 || code=$?
+          t=$(openssl rand -hex 16) # no line of the output is taken as a command of GitHub
+          echo "::stop-commands::$t"; cat plan.txt; echo "::$t::"
+          if grep -q 'will be refused' plan.txt; then echo "::error::Nothing was applied, and nothing will be while main has this change: it needs the owner. Take it out again (open the merged pull request, Revert), then change it in the app or on the server. See the README."; fi
+          exit "$code"
+      - name: Remember what the server has
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          for wait in 2 5 10 20 0; do
+            if gh api --silent -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/applied" -f sha="$sha" -F force=true ||
+              gh api --silent -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/tags/applied -f sha="$sha"; then exit 0; fi
+            sleep "$wait"
+          done
+          echo '::error::The server has the config, only the tag "applied" could not be moved. Run Apply again now, before the next change.'
+          exit 1

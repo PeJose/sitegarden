@@ -153,3 +153,78 @@ test('against a locked server sg needs SITEGARDEN_TOKEN: without or with a wrong
   assert.match(r.out, /release published/)
   assert.equal((await sg('plan')).code, 0) // auth is off again: no token needed
 })
+
+test('--base: without local state sg goes by the text the server had, and never over a change made in the app', async () => {
+  fs.rmSync(path.join(local, '.sitegarden'), { recursive: true })
+  const was = path.join(dir, 'base.yaml'), stored = () => db.getRev(db.latestRev())!.yaml, start = stored(), at = db.latestRev()
+  const more = (id: string) => start.replace('edges:', `  - { id: ${id}, type: repo, group: g1 }\nedges:`)
+  const ci = (cmd: string, before: string, now: string) => { fs.writeFileSync(was, before); fs.writeFileSync(file, now); return sg(cmd, '--base', was, '--yes') }
+  assert.equal((await sg('plan', '--base')).code, 2)
+  assert.equal((await sg('plan', '--base', path.join(dir, 'nowhere.yaml'))).code, 2)
+  const planned = await ci('plan', start, more('base1'))
+  assert.deepEqual([planned.code, /\+ node base1/.test(planned.out), db.latestRev()], [0, true, at])
+  assert.equal((await ci('apply', start, more('base1'))).code, 0)
+  assert.match((await ci('apply', start, more('base1'))).out, /no changes, server stays at/) // run again
+  assert.match((await ci('apply', '', `${more('base1')}\n`)).out, /no changes, server stays at/) // the first run of a repo: there is no base
+  const note = await ci('apply', more('base1'), `# note\n${more('base1')}`)
+  assert.match(note.out, /only other text[^]*stored as rev/)
+  assert.deepEqual([stored().startsWith('# note'), db.latestRev(), fs.existsSync(path.join(local, '.sitegarden'))], [true, at + 2, false])
+  for (const cmd of ['plan', 'apply']) { // the server has something else than before this change
+    const r = await ci(cmd, more('base1'), more('base2'))
+    assert.deepEqual([r.code, db.latestRev()], [3, at + 2])
+    assert.match(r.out, /changed in the app or by hand. Nothing was applied/)
+  }
+})
+
+test('--base: a change in the app after sg has looked is not overwritten either', async () => {
+  const was = path.join(dir, 'base.yaml'), start = db.getRev(db.latestRev())!.yaml, at = db.latestRev()
+  fs.writeFileSync(was, start)
+  fs.writeFileSync(file, `${start}# mine\n`.replace('edges:', '  - { id: late, type: repo, group: g1 }\nedges:'))
+  const r = await new Promise<{ code: number; out: string }>((resolve) => {
+    const p = execFile(process.execPath, ['--import', 'tsx', path.join(root, 'server/sg.ts'), 'apply', '--base', was], { cwd: root, env: { ...process.env, SITEGARDEN_CONFIG: file, SITEGARDEN_SERVER: `http://localhost:${srv.port}` } }, (e, stdout, stderr) => resolve({ code: e ? Number(e.code) : 0, out: stdout + stderr }))
+    let seen = ''
+    p.stdout!.on('data', (d) => { seen += d; if (seen.includes('Apply?')) { seen = ''; db.storeRev(at, `${start}# from the app\n`, 'gui'); p.stdin!.end('y\n') } })
+  })
+  assert.deepEqual([r.code, db.latestRev()], [3, at + 1])
+  assert.match(r.out, /changed a moment ago \(rev \d+\)\. Nothing was applied: run this again/)
+  assert.match(db.getRev(at + 1)!.yaml, /# from the app\n$/)
+})
+
+test('sg plan says before anything else happens what needs the owner, and what a change of auth means', async () => {
+  const start = db.getRev(db.latestRev())!.yaml, auth = (a: string) => start.replace(/\nauth: .*\n/, `\nauth: ${a}\n`), own = { SITEGARDEN_TOKEN: 'cli-token-123456' }
+  await sg('pull', '--force')
+  fs.writeFileSync(file, auth('{ enabled: true, mode: tailscale, users: [owner@example.com] }'))
+  assert.match((await sg('plan')).out, /warning: this changes who may sign in: through Tailscale, only owner@example\.com/)
+  assert.equal((await sgWith(own, 'apply', '--yes', '--no-wait')).code, 0)
+  const ci = { SITEGARDEN_TOKEN: 'sg_ci' }, now = fs.readFileSync(file, 'utf8')
+  fs.writeFileSync(file, now.replace('plugins: [', 'plugins: [./plugins/none, '))
+  const plugins = await sgWith(ci, 'plan')
+  assert.equal(plugins.code, 1)
+  assert.match(plugins.out, /applying this will be refused\. A generated API token may not change "plugins:"/)
+  fs.writeFileSync(file, now.replace('type: repo, group: g1 }', 'type: repo, group: g1, repo: acme/fernhill, deploy: { kind: workflow_dispatch, workflow: x.yml, ref: main } }'))
+  const deploy = await sgWith(ci, 'plan')
+  assert.deepEqual([deploy.code, /applying this will be refused\. .*what is deployed from "a"/.test(deploy.out)], [1, true])
+  fs.writeFileSync(file, start)
+  const off = await sgWith(own, 'plan')
+  assert.deepEqual([off.code, /auth will be OFF/.test(off.out)], [0, true])
+  assert.equal((await sgWith(own, 'apply', '--yes', '--no-wait')).code, 0)
+})
+
+test('sg apply asks before a change that shows nowhere on the map, such as auth, and a closed input is a no with a plain message', async () => {
+  await sg('pull', '--force')
+  const start = fs.readFileSync(file, 'utf8'), at = db.latestRev(), was = path.join(dir, 'base.yaml')
+  fs.writeFileSync(was, start)
+  fs.writeFileSync(file, start.replace(/\nauth: .*\n/, '\nauth: { enabled: true, mode: tailscale, users: [wrong@example.com] }\n'))
+  for (const more of [[], ['--base', was]]) {
+    const no = await sg('apply', ...more)
+    assert.deepEqual([no.code, db.latestRev()], [1, at])
+    assert.match(no.out, /who may sign in: through Tailscale, only wrong@example\.com[^]*Apply\? \[y\/N\] [^]*aborted/)
+  }
+  const nobody = await new Promise<{ code: number; out: string }>((resolve) => {
+    const p = execFile(process.execPath, ['--import', 'tsx', path.join(root, 'server/sg.ts'), 'apply'], { cwd: root, env: { ...process.env, SITEGARDEN_CONFIG: file, SITEGARDEN_SERVER: `http://localhost:${srv.port}` } }, (e, stdout, stderr) => resolve({ code: e ? Number(e.code) : 0, out: stdout + stderr }))
+    p.stdin!.end()
+  })
+  assert.deepEqual([nobody.code, db.latestRev(), /nobody answered, so nothing was done/.test(nobody.out)], [1, at, true])
+  fs.writeFileSync(file, start)
+  assert.match((await sg('apply')).out, /no changes, server stays at/) // nothing to ask
+})

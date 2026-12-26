@@ -1,0 +1,100 @@
+# Changes made in the app, such as a plugin switched on or a deploy workflow chosen, come back as one pull request with the config the server has.
+name: Bring home
+
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write # the branch "from-server"
+  id-token: write # joins the tailnet without a stored secret
+  pull-requests: write
+
+concurrency:
+  group: bring-home
+  cancel-in-progress: false
+
+jobs:
+  bring-home:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SITEGARDEN_SERVER: ${{ vars.SITEGARDEN_SERVER }}
+      TS_CLIENT_ID: ${{ vars.TS_CLIENT_ID }}
+    steps:
+      - name: Say what Tailscale has to know, while it is not set up
+        if: env.TS_CLIENT_ID == ''
+        run: |
+          # only the "sub" of the token is shown, never the token
+          sub=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -r '.value | split(".")[1] | gsub("-"; "+") | gsub("_"; "/") | . + "=" * ((4 - length % 4) % 4) | @base64d | fromjson | .sub')
+          echo "Subject for the federated identity in Tailscale: \`${sub%:ref:*}:*\`" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::error::Not set up yet. The summary of this run has the subject for Tailscale; go on with the README."
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0 # with the tag "applied"
+      - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ vars.TS_CLIENT_ID }}
+          audience: ${{ vars.TS_AUDIENCE }}
+          tags: tag:ci
+      - name: Read the server
+        env:
+          SITEGARDEN_TOKEN: ${{ secrets.SITEGARDEN_TOKEN }}
+        run: |
+          bash sg.sh pull
+          has() { git cat-file -e "$1:sitegarden.yaml" 2>/dev/null && [ "$(git show "$1:sitegarden.yaml")" = "$(cat sitegarden.yaml)" ]; }
+          if has HEAD; then echo "The repo has what the server has."; git checkout -q -- sitegarden.yaml
+          elif has refs/tags/applied; then
+            echo "Nothing was changed on the server. main has changes that it did not get yet."
+            git checkout -q HEAD -- sitegarden.yaml
+            if ! bash sg.sh plan > plan.txt 2>&1; then # refused or not valid: Apply cannot bring them there either. Else it could not ask
+              if grep -qE 'applying this will be refused|^sitegarden\.yaml:[0-9]+' plan.txt; then echo "STUCK=refused" >> "$GITHUB_ENV"; else echo "STUCK=unknown" >> "$GITHUB_ENV"; fi
+            fi
+          fi
+          # The version of sg follows the server, and never goes back.
+          now=$(curl -fsS --max-time 10 --retry 3 "$SITEGARDEN_SERVER/api/health" | jq -r .version)
+          if [[ $now =~ ^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$ && $(printf '%s\n' "$(cat sg-version)" "$now" | sort -V | tail -1) == "$now" ]]; then echo "$now" > sg-version; fi
+      - name: One pull request, or none
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add sitegarden.yaml sg-version
+          open=$(gh pr list --head from-server --base main --state open --json number --jq '.[0].number // empty')
+          if git diff --cached --quiet; then
+            [ -z "$open" ] || gh pr close "$open" --delete-branch --comment "No longer needed: the server has nothing now that has to be brought here."
+            exit 0
+          fi
+          title="Bring home: the version of the server"
+          git diff --cached --quiet -- sitegarden.yaml || title="Bring home: what was changed on the server"
+          {
+            echo "This is what the server has now. Merging changes nothing there. Do not edit this branch, it is made anew."
+            if git cat-file -e HEAD:sitegarden.yaml 2>/dev/null && ! git diff --cached --quiet -- sitegarden.yaml; then
+              echo
+              if ! git cat-file -e refs/tags/applied:sitegarden.yaml 2>/dev/null; then
+                echo "**The tag \`applied\` is missing**, so nobody knows whether main has changes that the server never got. This pull request takes such changes out: look at what it removes."
+              elif ! git diff --quiet refs/tags/applied HEAD -- sitegarden.yaml; then
+                echo "**main has changes that the server never got.** This pull request takes them out again: merge it, then make them anew in another one."
+              fi
+            fi
+          } > "$RUNNER_TEMP/body.md"
+          main=$(git rev-parse HEAD)
+          git switch -q -C from-server
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -q -m "$title"
+          # Always on top of the present main: from an older one, merging would mix the two.
+          if [ -z "$open" ] || [ "$(git rev-parse -q --verify refs/remotes/origin/from-server^)" != "$main" ] || ! git diff --quiet HEAD refs/remotes/origin/from-server; then git push -q --force origin from-server; fi
+          if [ -n "$open" ]; then gh pr edit "$open" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          else gh pr create --head from-server --base main --title "$title" --body-file "$RUNNER_TEMP/body.md"; fi
+      - name: main cannot be applied, or nobody knows
+        if: env.STUCK != ''
+        run: |
+          t=$(openssl rand -hex 16) # no line of the output is taken as a command of GitHub
+          echo "::stop-commands::$t"; cat plan.txt; echo "::$t::"
+          say="main has a change that Apply cannot bring to the server, and until it is gone no other one gets there. Take it out: open the merged pull request it came with, Revert, and merge that."
+          [ "$STUCK" = refused ] || say="main has a change that the server did not get yet, and whether Apply can bring it there could not be found out. The reason is above. Run this again later."
+          echo "$say" >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::$say"
+          exit 1
