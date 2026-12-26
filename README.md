@@ -140,8 +140,10 @@ The map, popover, status strip, Inventory and Links show the server's statuses: 
      github_read:
        file: ./secrets/github_read
    EOF
-   docker compose up -d --no-deps sitegarden   # restarts the app only, not Tailscale
+   ./deploy/update.sh recreate
    ```
+
+   It restarts the app only, not Tailscale, and keeps its version. If it answers with a usage line, [get the scripts](#scripts-on-the-server) first. (`docker compose up -d` would take the image called `latest` here, which may be an older one.)
 
 4. On the phone: Settings, Integrations, switch on "GitHub status". Below it stands "GITHUB_READ is set".
 
@@ -194,7 +196,7 @@ The details of a repo node, and of the site its `deploy` path leads to, can star
      github_deploy:
        file: ./secrets/github_deploy
    EOF
-   docker compose up -d --no-deps sitegarden   # restarts the app only, not Tailscale
+   ./deploy/update.sh recreate   # restarts the app only, not Tailscale, and keeps its version
    ```
 
 5. On the phone: tap the repo on the map, "Choose a workflow…", pick the one that deploys, "Use this one". It is started on the repo's default branch. The button "Deploy…" is there now, also on the site. Settings, Integrations shows "GITHUB_DEPLOY is set" and which repos have a workflow.
@@ -310,7 +312,7 @@ The details also show the last backup, but only the ones the updater makes: site
 
 ### Scripts on the server
 
-An update of the app does not bring the scripts in `deploy/`. Get them once, in the sitegarden folder; Backup, The server's own token and Your own map need them:
+An update of the app does not bring the scripts in `deploy/`. Get them once, in the sitegarden folder; Backup, The server's own token and Your own map need them. Update the app to 1.13.0 or newer first:
 
 ```sh
 cd /opt/sitegarden
@@ -318,13 +320,15 @@ sudo git fetch origin
 sudo git checkout origin/main -- deploy/update.sh deploy/sg.sh deploy/starter.yaml
 ```
 
+If you installed the updater, run `sudo ./deploy/update.sh install` again: a shutdown of the server then waits for an update that is under way.
+
 ### Backup
 
 ```sh
 sudo ./deploy/update.sh backup
 ```
 
-It stops the app for about half a minute, packs everything it keeps (config revisions, devices, tokens, the log of actions, the drawn map), checks the file and starts the app again, also when something fails or you press Ctrl-C. Only when the script itself is killed (`kill -9`) or the server loses power in that half minute does the app stay stopped, also after a restart of the server. This starts it:
+It stops the app for about half a minute, packs everything it keeps (config revisions, devices, tokens, the log of actions, the drawn map), checks the file and starts the app again, also when something fails or you press Ctrl-C. Only when the script itself is killed (`kill -9`) or the server loses power in that half minute does the app stay stopped, also after a restart of the server. This starts it (after a backup, not after a restore that was cut off, see below):
 
 ```sh
 sudo docker compose start sitegarden
@@ -351,7 +355,9 @@ sudo ls /var/backups/sitegarden
 sudo ./deploy/update.sh restore /var/backups/sitegarden/manual-1.13.0-20270101T120000Z.tar.gz
 ```
 
-It checks the file, makes a backup of what is there now, replaces it and starts the app. It also works when the app does not start any more. When that fails, what was there before comes back. A backup from a newer version than the running one is refused. Everything since that backup is gone from the server then, also config changes, devices and tokens; with a [config repo](#the-config-in-a-repo-of-its-own), run "Bring home" next.
+It checks the file, makes a backup of what is there now and names it, replaces the data, starts the app and waits until it answers. It also works when the app does not start any more, and when there is no database at all; then there is nothing to back up first, and it says so. When the restore fails or the app does not answer with the old data, what was there before comes back and the exit code is 1. If even that fails, the app stays stopped, and it says which command to run. A backup from a newer version than the one on the server is refused. Everything since that backup is gone from the server then, also config changes, devices and tokens; with a [config repo](#the-config-in-a-repo-of-its-own), run "Bring home" next.
+
+**If the restore itself was killed** (`kill -9`, or the server lost power), the data may be half replaced and the app is stopped. Do not start it. Run the restore again, with the backup it had just made and named: the newest `manual-` file from before it was killed. The one you wanted to put back works too.
 
 ### The server's own token
 
@@ -378,7 +384,7 @@ EOF
 ```
 
 ```sh
-sudo docker compose up -d --no-deps sitegarden   # restarts the app only, not Tailscale
+sudo ./deploy/update.sh recreate   # restarts the app only, not Tailscale, and keeps its version
 ```
 
 With it `deploy/sg.sh` runs `sg` in the app's container, for example to add a login to `auth:`:
@@ -386,7 +392,7 @@ With it `deploy/sg.sh` runs `sg` in the app's container, for example to add a lo
 ```sh
 sudo ./deploy/sg.sh pull now.yaml     # the server's config, in a new file
 sudo nano now.yaml
-sudo ./deploy/sg.sh apply now.yaml    # shows what changes, asks, stores it
+sudo ./deploy/sg.sh apply now.yaml    # shows what changes, asks, stores it; the server draws it after that
 ```
 
 `pull` also keeps a copy, `now.yaml.before`. When the server has something else by the time you apply, for example because a plugin was switched in the app, it is refused and nothing changes: pull into a new file and make the change there.
@@ -432,7 +438,7 @@ sudo git fetch origin
 sudo git checkout origin/main -- deploy/update.sh
 ```
 
-**From your machine.** Every release publishes a multi-arch image (`ghcr.io/pejose/sitegarden:<version>` and `:latest`). `pnpm sg deploy` updates the server over SSH and prints the running version, or the last 30 log lines (exit 5) when the app does not come up. You choose where the image is built:
+**From your machine.** Every release publishes a multi-arch image (`ghcr.io/pejose/sitegarden:<version>` and `:latest`). `pnpm sg deploy` updates the server over SSH and prints the running version, or the last 30 log lines (exit 5) when the app does not come up. The image that runs then is also called `latest` on the server, so a later `docker compose up -d` starts the same version. You choose where the image is built:
 
 ```sh
 pnpm sg deploy --host "root@box.example -p 2222"                  # ci (default): the server pulls CI's image, nothing compiles there
