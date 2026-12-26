@@ -44,6 +44,28 @@ backup() {
 restore() {
   volume_tool "$(container)" "$1" 'find /data -mindepth 1 -delete && gzip -d | tar -C /data -xpf -' < "$2"
 }
+# One at a time: a backup by hand and an update both stop the app. The lock ends with this script.
+lock() {
+  mkdir -p "$backups" && chmod 700 "$backups" && exec 9> "$backups/.lock" || return 1
+  ! command -v flock >/dev/null || flock -w 900 9 || { say "an update or a backup is still under way"; return 1; }
+}
+# By hand, and never removed by this script. The app is started again whatever happens.
+save() {
+  local version file
+  lock || return 1
+  version=$(docker exec "$(container)" node -p "require('/app/package.json').version" </dev/null) || true
+  [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { say "sitegarden is not running"; return 1; }
+  docker tag "$(docker inspect -f '{{.Image}}' "$(container)")" "$image:$version"
+  room "$version" || return 1
+  file=$backups/manual-$version-$(date -u +%Y%m%dT%H%M%SZ).tar.gz
+  trap "compose $version start sitegarden; healthy $version || say 'sitegarden does not answer yet, look at: docker compose logs sitegarden'" EXIT
+  trap 'exit 1' HUP INT TERM
+  compose "$version" stop sitegarden
+  backup "$version" "$file" || { rm -f "$file.part"; say "the backup failed"; return 1; }
+  # not grep -q: it would stop reading, and tar would fail for it
+  tar -tzf "$file" | grep -x './sitegarden.db' >/dev/null || { rm -f "$file"; say "the backup has no database in it, so it was removed"; return 1; }
+  say "backup of $version: $file ($(du -h "$file" | cut -f1))"
+}
 tidy() {
   local old=$1 new=$2 tag
   find "$backups" -maxdepth 1 -name '*.tar.gz.part' -delete
@@ -60,6 +82,7 @@ update() {
   old=$(docker exec "$(container)" node -p "require('/app/package.json').version" </dev/null)
   [[ $old =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { say "unknown running version"; return 1; }
   [[ $new != "$old" && $(printf '%s\n' "$old" "$new" | sort -V | tail -1) == "$new" ]] || { say "ignored $new: not newer than $old"; return 1; }
+  lock || { status failed "$new"; return 1; }
 
   had=$(running_version || true) # a config that did not load before is no reason to go back
   had=${had#"$old"}
@@ -141,9 +164,10 @@ check() {
 main() {
   case ${1:-check} in
     check) check ;;
+    backup) save ;;
     install) install ;;
     uninstall) uninstall ;;
-    *) echo "usage: $0 [check|install|uninstall]" >&2; exit 2 ;;
+    *) echo "usage: $0 [check|backup|install|uninstall]" >&2; exit 2 ;;
   esac
 }
 main "$@"

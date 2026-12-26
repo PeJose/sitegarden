@@ -237,3 +237,22 @@ test('a request that the updater never picks up is taken back and said, and can 
   fs.utimesSync(path.join(dir, 'update/request'), state.now / 1000, state.now / 1000)
   assert.equal((await updates.info()).last?.state, 'requested')
 })
+
+test('a backup by hand stops the app, checks what it wrote, and starts the app again whatever happens', () => {
+  for (const [how, data, code] of [['good', 'tar -C "$DATA" -cf - . | gzip', 0], ['no archive', 'echo nonsense', 1], ['cut off', 'exit 1', 1], ['no database', 'tar -C "$DATA" --exclude=./sitegarden.db -cf - . | gzip', 1]] as const) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-backup-')), log = path.join(dir, 'log'), backups = path.join(dir, 'backups'), DATA = path.join(dir, 'data')
+    fs.mkdirSync(DATA)
+    fs.writeFileSync(path.join(DATA, 'sitegarden.db'), 'x')
+    fs.writeFileSync(path.join(dir, 'docker'), `#!/bin/sh
+echo "$@" >> ${log}
+case "$*" in
+  *"ps -"*) echo box ;; *package.json*) echo 1.2.0 ;; *api/health*) echo 1.2.0 map ;;
+  *"du -sk"*) echo 1 ;; *"tar -C /data -cf"*) ${data} ;;
+esac
+`, { mode: 0o755 })
+    const r = spawnSync(path.join(import.meta.dirname, '../deploy/update.sh'), ['backup'], { env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, SITEGARDEN_BACKUPS: backups, DATA }, encoding: 'utf8' }), did = fs.readFileSync(log, 'utf8')
+    const files = fs.readdirSync(backups).filter((f) => f !== '.lock')
+    assert.deepEqual([r.status, files.length, /stop sitegarden[^]*start sitegarden/.test(did)], [code, code ? 0 : 1, true], `${how}: ${r.stdout}${r.stderr}`)
+    if (!code) assert.deepEqual([/^manual-1\.2\.0-\w+\.tar\.gz$/.test(files[0]), fs.statSync(path.join(backups, files[0])).mode & 0o777], [true, 0o600])
+  }
+})
