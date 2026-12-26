@@ -308,15 +308,29 @@ The details also show the last backup, but only the ones the updater makes: site
 
 **What this does not cover:** a server that is off, has no power or no network, or whose app does not start, cannot tell you anything, and neither can a map that nobody opens. A full disk may also keep the notification about it from being sent, which is why it comes early. With a full disk the app goes on and the open map shows what the checks find, but nothing is kept: a restart in that time forgets it and may tell you of an outage twice, and nothing can be changed. Once there is room it stores again by itself. If you need to know that the server is gone, let something outside of it ask for `/api/health` (it needs no login), for example a free uptime service or a second machine in your tailnet.
 
-### Backup
+### Scripts on the server
 
-In the sitegarden folder on the server (`sudo git fetch origin`, then `sudo git checkout origin/main -- deploy/update.sh` gets the script if yours is older than 1.13.0):
+An update of the app does not bring the scripts in `deploy/`. Get them once, in the sitegarden folder; Backup, The server's own token and Your own map need them:
+
+```sh
+cd /opt/sitegarden
+sudo git fetch origin
+sudo git checkout origin/main -- deploy/update.sh deploy/sg.sh deploy/starter.yaml
+```
+
+### Backup
 
 ```sh
 sudo ./deploy/update.sh backup
 ```
 
-It stops the app for about half a minute, packs everything it keeps (config revisions, devices, tokens, the log of actions, the drawn map), checks the file and starts the app again, also when something fails. The file is in `/var/backups/<folder name>`, readable by root only, and is never removed by itself. **It holds the keys for notifications and the hashes of your tokens**, so keep it like a password. Not in it: `secrets/`, `docker-compose.override.yml` and the Tailscale state.
+It stops the app for about half a minute, packs everything it keeps (config revisions, devices, tokens, the log of actions, the drawn map), checks the file and starts the app again, also when something fails or you press Ctrl-C. Only when the script itself is killed (`kill -9`) or the server loses power in that half minute does the app stay stopped, also after a restart of the server. This starts it:
+
+```sh
+sudo docker compose start sitegarden
+```
+
+The file is in `/var/backups/<folder name>`, readable by root only, and is never removed by itself. **It holds the keys for notifications and the hashes of your tokens**, so keep it like a password. Not in it: `secrets/`, `docker-compose.override.yml` and the Tailscale state.
 
 **See that it works**, on another machine with Docker, never on the server. Copy the file there; `1.13.0` is the version in its name. The second command also takes the devices out of the copy, so that it sends nothing to your phone:
 
@@ -330,22 +344,28 @@ docker run --rm --name sg-look -p 127.0.0.1:8788:8787 -e HOST=0.0.0.0 -e SITEGAR
 
 Open http://localhost:8788, the password is `look`. The map must look like yours. Ctrl-C ends it (or `docker stop sg-look`), and `docker volume rm sg-look` removes the copy.
 
+**Put a backup back** on the server, with the name of the file:
+
+```sh
+sudo ls /var/backups/sitegarden
+sudo ./deploy/update.sh restore /var/backups/sitegarden/manual-1.13.0-20270101T120000Z.tar.gz
+```
+
+It checks the file, makes a backup of what is there now, replaces it and starts the app. It also works when the app does not start any more. When that fails, what was there before comes back. A backup from a newer version than the running one is refused. Everything since that backup is gone from the server then, also config changes, devices and tokens; with a [config repo](#the-config-in-a-repo-of-its-own), run "Bring home" next.
+
 ### The server's own token
 
-`SITEGARDEN_API_TOKEN` may do what a signed-in person may, except for what belongs to a person. It is needed to apply a config that changes `auth:`, `plugins:` or what a node deploys. It stays on the server: do not give it to CI. Once, in the sitegarden folder, as root, one at a time:
+`SITEGARDEN_API_TOKEN` may do what a signed-in person may, except for what belongs to a person. It is needed to apply a config that changes `auth:`, `plugins:` or what a node deploys. It stays on the server: do not give it to CI. Once, in the sitegarden folder, after [getting the scripts](#scripts-on-the-server), one line at a time:
 
 ```sh
-install -d -m 700 secrets && (umask 077; openssl rand -hex 32 > secrets/api_token)
+sudo install -d -m 700 secrets
+openssl rand -hex 32 | sudo install -m 400 -o 1000 -g 1000 /dev/stdin secrets/api_token
 ```
 
-```sh
-chown 1000:1000 secrets/api_token && chmod 400 secrets/api_token
-```
-
-Then tell Docker about it in `docker-compose.override.yml`. If you have none yet, this writes it; else add the two lines with `api_token` or `API_TOKEN` and the name in `secrets: [...]` by hand:
+Then tell Docker about it in `docker-compose.override.yml`. If you have none yet, this writes it; else it says so, and you add the two lines with `api_token` or `API_TOKEN` and the name in `secrets: [...]` by hand:
 
 ```sh
-[ -e docker-compose.override.yml ] && echo "you already have one, edit it" || cat > docker-compose.override.yml <<'EOF'
+[ -e docker-compose.override.yml ] && echo "you already have one, edit it" || sudo tee docker-compose.override.yml <<'EOF'
 services:
   sitegarden:
     environment:
@@ -355,36 +375,40 @@ secrets:
   api_token:
     file: ./secrets/api_token
 EOF
-docker compose up -d --no-deps sitegarden   # restarts the app only, not Tailscale
+```
+
+```sh
+sudo docker compose up -d --no-deps sitegarden   # restarts the app only, not Tailscale
 ```
 
 With it `deploy/sg.sh` runs `sg` in the app's container, for example to add a login to `auth:`:
 
 ```sh
 sudo ./deploy/sg.sh pull now.yaml     # the server's config, in a new file
-nano now.yaml
+sudo nano now.yaml
 sudo ./deploy/sg.sh apply now.yaml    # shows what changes, asks, stores it
 ```
 
-It refuses when the server's config was changed since the `pull`.
+`pull` also keeps a copy, `now.yaml.before`. When the server has something else by the time you apply, for example because a plugin was switched in the app, it is refused and nothing changes: pull into a new file and make the change there.
 
 ### Your own map
 
-The sample map has made-up projects, and its `mock` plugin makes up their state. To put your own there, both have to go at once, which needs the server's own token:
+The sample map has made-up projects, and its `mock` plugin makes up their state. To put your own there, both have to go at once, which needs [the server's own token](#the-servers-own-token):
 
 ```sh
-sudo git fetch origin
-sudo git checkout origin/main -- deploy/sg.sh deploy/starter.yaml
-sudo ./deploy/sg.sh pull now.yaml
-cp deploy/starter.yaml my-map.yaml && nano my-map.yaml
-sudo ./deploy/sg.sh apply my-map.yaml
+sudo ./deploy/sg.sh pull sample.yaml
+sudo cp deploy/starter.yaml my-map.yaml
+sudo nano my-map.yaml
+sudo ./deploy/sg.sh apply my-map.yaml sample.yaml
 ```
 
+The second name in the last line is what the server has now, so that nothing else is replaced by accident.
+
 - `deploy/starter.yaml` is one project: a repo, a CMS, a site and the paths between them. Start with one of yours; the others are easier to add later.
-- **Take `auth:` from `now.yaml`.** With another login there you lock yourself out (put it right with the same commands), and without it everyone in your tailnet can do everything. `sg plan` and `apply` say it when that part changes.
+- **Take `auth:` from `sample.yaml`.** With another login there you lock yourself out (put it right with the same commands), and without it everyone in your tailnet can do everything. `apply` says it before it asks when that part changes.
 - Use other ids than the sample's (`fernhill`, `notes` and so on). The map is then a new one: laid out around the watchtower and drawn in some minutes, while the old one stays on the screen. A project with an id from the sample would keep its place and its made-up history.
 - The sample's nodes are no longer checked or counted, and nothing is sent about them. Activity still tells of them for a while. Devices, tokens and settings stay.
-- `sudo ./deploy/sg.sh apply now.yaml` brings the sample map back, as long as nothing else was changed since.
+- `sudo ./deploy/sg.sh apply sample.yaml my-map.yaml` brings the sample map back, as long as nothing else was changed since.
 
 ### The config in a repo of its own
 

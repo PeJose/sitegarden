@@ -19,10 +19,12 @@ The real map's config should live in a private repo of the owner: reviewed as a 
 - **A comment on the pull request**, not only a red check: it is what a phone shows. It costs the right to write to pull requests.
 - **A refused plan is a failed plan.** `sg plan` already ended with 1 for that; no flag needed. The rest of the plan is still shown, except for other plugins: these are not even loaded for a generated token.
 - **Bring home is a pull request with exactly the server's text.** Once merged, whatever the method, the apply finds nothing to do. No merge of two changes is made by a machine.
+- **What Apply will never bring there makes "Bring home" fail**, with what to do. It opens no pull request against `main` for that: nothing was changed on the server.
+- **On the server the base is a file too.** `deploy/sg.sh` compares with what the file was made from, not with the last pull, so an old file is refused.
 - **The published image, not a checkout.** It has `sg` and all it needs, so there is nothing to install. `sg-version` pins it in one place; Bring home follows the server's version, never downwards.
 - **Workload identity federation** instead of an OAuth client: nothing to store, to leak or to renew. The subject is hard to guess since GitHub puts ids in it, so the first run prints it.
 - **What needs the owner is not done through a pull request.** It is changed in the app or on the server and then brought home, so the CI token never has to be allowed more.
-- **The backup is part of `update.sh`**, which already knew how to stop, pack, check and restore. The restore for looking is a list of commands for another machine, not a script that could be run on the server.
+- **The backup is part of `update.sh`**, which already knew how to stop, pack, check and restore. Looking at a copy is a list of commands for another machine. Putting one back is `update.sh restore`, which backs up what is there first.
 
 ## Not in this change
 

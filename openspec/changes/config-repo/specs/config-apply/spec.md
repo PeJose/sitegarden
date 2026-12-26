@@ -17,6 +17,13 @@ With `--base FILE`, `sg plan` and `sg apply` SHALL go on only when the server's 
 - **WHEN** the server's config is neither the one before nor the new one, or stops being so before the apply is stored
 - **THEN** nothing is stored and the exit code is 3
 
+### Requirement: Apply asks before every change
+`sg apply` without `--yes` SHALL ask whenever the text differs from the server's, also when nothing on the map changes. When nobody can answer, it SHALL change nothing, say so and exit non-zero.
+
+#### Scenario: Only auth changes
+- **WHEN** a config that only changes `auth:` is applied
+- **THEN** the change is named and asked about before it is stored
+
 ### Requirement: Plan says what will not go through
 `sg plan` SHALL exit non-zero when applying would be refused for the token that asks, and SHALL say why. It SHALL warn when a config changes who may sign in.
 

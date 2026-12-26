@@ -10,12 +10,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `sg plan` and `sg apply` take `--base FILE`, the config as it was before the change, for a checkout that has no state of its own. When the server has something else, they stop with exit code 3 and change nothing.
 - `deploy/starter.yaml`: a first map of your own, without the `mock` plugin.
 - `deploy/sg.sh`: `sg` on the server with the server's own token, for what a generated token may not change.
-- `deploy/update.sh backup`: a backup by hand. The app is stopped for about half a minute and started again whatever happens. The README says how to look at the copy on another machine.
+- `deploy/update.sh backup`: a backup by hand. The app is stopped for about half a minute and started again, also when it fails or is interrupted. `deploy/update.sh restore FILE` puts one back, after a backup of what is there. The README says how to look at the copy on another machine.
 - `sg plan` warns when a config changes who may sign in, and says it when that turns the sign-in off.
 
 ### Changed
 - `sg plan` with a generated token says "applying this will be refused" also for a change of `plugins:`, instead of a bare error 403.
 - An update and a backup by hand wait for each other.
+- `sg apply` asks before every change of the text, also one that shows nowhere on the map, such as `auth:`. Without a terminal and without `--yes` it says that nobody answered.
+- An update that is interrupted while it makes its backup starts the app again; after that it goes to its end.
 
 ### Upgrade notes
 - Nothing changes in the database, and no part of the map is drawn again.
