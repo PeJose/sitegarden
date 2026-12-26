@@ -1,0 +1,46 @@
+# A first map of your own, instead of the sample: one project with a repo, a CMS and a site. Change the names to yours, add more projects the same way.
+# No `mock` in plugins: what the map shows is real. How to bring it to the server: README, "Your own map".
+world:
+  seed: garden-1 # any text; it decides how the land looks
+plugins:
+  - ./plugins/essentials
+  - ./plugins/github # CI, runs and pull requests of the repos; leave it out if you do not want it
+auth: # take this part from your server: whoever is not in it cannot sign in, and without it everyone in your tailnet can
+  enabled: true
+  mode: tailscale
+  users: [owner@example.com]
+groups: # one for each project. With names other than those of the sample map, the new map is laid out around the watchtower
+  - id: meadow
+    label: meadow
+nodes:
+  - id: meadow-cms
+    type: cms
+    group: meadow
+    host: Sanity
+    sanity: ab12cd34 # the project id
+    studio: meadow
+  - id: meadow-repo
+    type: repo
+    group: meadow
+    name: acme/meadow
+    host: GitHub
+    repo: acme/meadow
+  - id: meadow-site
+    type: site
+    group: meadow
+    name: meadow.example
+    host: host.example
+    url: https://meadow.example
+    checks:
+      - type: http
+        every: 5m
+        expect_text: Meadow # words that are always on the page
+edges: # the way a change takes: from the CMS to the repo, from there to the site
+  - from: meadow-cms
+    to: meadow-repo
+    type: webhook
+    label: WEBHOOK
+  - from: meadow-repo
+    to: meadow-site
+    type: deploy
+    label: FTPS

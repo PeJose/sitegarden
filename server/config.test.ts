@@ -4,13 +4,15 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { rngFor } from '../src/gen/rng'
+import { TOWER } from '../src/gen/tower'
+import { generateWorld } from '../src/gen/world'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-cfg-'))
 process.env.SITEGARDEN_DATA = dir // before store.ts and config.ts load
 process.env.SITEGARDEN_CONFIG = path.join(dir, 'sitegarden.yaml')
 const root = path.join(import.meta.dirname, '..')
 fs.writeFileSync(process.env.SITEGARDEN_CONFIG, fs.readFileSync(path.join(root, 'sitegarden.yaml'), 'utf8').replaceAll('./plugins/', `${root}/plugins/`))
-const { addEstate, authConfig, bootstrap, canEditConfig, db, latestYaml, loadConfig, loadGraph, removeLastEstate } = await import('./config')
+const { addEstate, authConfig, bootstrap, canEditConfig, db, latestYaml, loadConfig, loadGraph, removeLastEstate, toRenderConfig, validate } = await import('./config')
 const { makeEstate } = await import('./mock')
 
 test('an empty store imports the file once as rev 1, later file edits change nothing', async () => {
@@ -67,4 +69,15 @@ test('canEditConfig: always with auth off, with auth on only for a request that 
   assert.equal(authConfig().enabled, true)
   put('auth: { enabled: false }')
   assert.deepEqual([authConfig().enabled, canEditConfig(req())], [false, true])
+})
+
+test('deploy/starter.yaml is a valid config without mock, and in place of the sample it is a new map: around the watchtower, without the old places', async () => {
+  const sample = generateWorld(await loadConfig(), {}).positions, { [TOWER]: _, ...old } = sample
+  const g = await validate(fs.readFileSync(path.join(root, 'deploy/starter.yaml'), 'utf8').replaceAll('./plugins/', `${root}/plugins/`))
+  assert.deepEqual([g.nodes.map((n) => n.type), g.edges.length, g.auth.enabled, g.nodes.some((n) => n.mock)], [['cms', 'repo', 'site'], 2, true, false])
+  for (const before of [sample, old, { ...old, [TOWER]: { x: 300, y: 200 } }]) { // 1.12, before it, and a tower that found a free spot
+    const { positions } = generateWorld(toRenderConfig(g), before)
+    assert.deepEqual(Object.keys(positions).sort(), ['meadow', TOWER])
+    assert.deepEqual(positions[TOWER], { x: 0, y: 0, centre: true })
+  }
 })
