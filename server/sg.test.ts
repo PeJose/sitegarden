@@ -209,3 +209,22 @@ test('sg plan says before anything else happens what needs the owner, and what a
   assert.deepEqual([off.code, /auth will be OFF/.test(off.out)], [0, true])
   assert.equal((await sgWith(own, 'apply', '--yes', '--no-wait')).code, 0)
 })
+
+test('sg apply asks before a change that shows nowhere on the map, such as auth, and a closed input is a no with a plain message', async () => {
+  await sg('pull', '--force')
+  const start = fs.readFileSync(file, 'utf8'), at = db.latestRev(), was = path.join(dir, 'base.yaml')
+  fs.writeFileSync(was, start)
+  fs.writeFileSync(file, start.replace(/\nauth: .*\n/, '\nauth: { enabled: true, mode: tailscale, users: [wrong@example.com] }\n'))
+  for (const more of [[], ['--base', was]]) {
+    const no = await sg('apply', ...more)
+    assert.deepEqual([no.code, db.latestRev()], [1, at])
+    assert.match(no.out, /who may sign in: through Tailscale, only wrong@example\.com[^]*Apply\? \[y\/N\] [^]*aborted/)
+  }
+  const nobody = await new Promise<{ code: number; out: string }>((resolve) => {
+    const p = execFile(process.execPath, ['--import', 'tsx', path.join(root, 'server/sg.ts'), 'apply'], { cwd: root, env: { ...process.env, SITEGARDEN_CONFIG: file, SITEGARDEN_SERVER: `http://localhost:${srv.port}` } }, (e, stdout, stderr) => resolve({ code: e ? Number(e.code) : 0, out: stdout + stderr }))
+    p.stdin!.end()
+  })
+  assert.deepEqual([nobody.code, db.latestRev(), /nobody answered, so nothing was done/.test(nobody.out)], [1, at, true])
+  fs.writeFileSync(file, start)
+  assert.match((await sg('apply')).out, /no changes, server stays at/) // nothing to ask
+})
