@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -255,4 +255,63 @@ esac
     assert.deepEqual([r.status, files.length, /stop sitegarden[^]*start sitegarden/.test(did)], [code, code ? 0 : 1, true], `${how}: ${r.stdout}${r.stderr}`)
     if (!code) assert.deepEqual([/^manual-1\.2\.0-\w+\.tar\.gz$/.test(files[0]), fs.statSync(path.join(backups, files[0])).mode & 0o777], [true, 0o600])
   }
+})
+
+test('Ctrl-C while the app is being stopped, for a backup or an update, never leaves it down; an update that has begun goes to its end', async () => {
+  // Like Docker: a stop goes on when the command that asked for it is gone, and a start before its end comes to nothing.
+  const go = async (cmd: string[], when: RegExp, times = 1) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-ctrl-c-')), DATA = path.join(dir, 'data'), app = path.join(dir, 'app'), log = path.join(dir, 'log')
+    fs.mkdirSync(DATA)
+    fs.writeFileSync(path.join(DATA, 'sitegarden.db'), 'x')
+    fs.writeFileSync(app, 'up')
+    fs.writeFileSync(log, '')
+    fs.writeFileSync(path.join(dir, 'docker'), `#!/bin/bash
+echo "$@" >> ${log}
+case "$*" in
+  *"ps -"*) echo box ;; *"/data/update/request; fi"*) echo 1.3.0 ;; *package.json*) echo 1.2.0 ;; *"/data/update/status"*) ;;
+  *api/health*) if [ "$(cat ${app})" = up ]; then if grep -q "up -d" ${log}; then echo 1.3.0 map; else echo 1.2.0 map; fi; fi ;;
+  *"du -sk"*) echo 1 ;; *"tar -C /data -cf"*) tar -C "$DATA" -cf - . | gzip ;;
+  *"stop sitegarden"*) if [ "$(cat ${app})" = up ]; then (trap '' INT TERM HUP; sleep 1; echo down > ${app}) & wait; fi ;;
+  *"start sitegarden"*) echo up > ${app} ;; *"up -d sitegarden"*) sleep 1; echo up > ${app} ;;
+esac
+`, { mode: 0o755 })
+    const p = spawn(path.join(import.meta.dirname, '../deploy/update.sh'), cmd, { detached: true, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, SITEGARDEN_BACKUPS: path.join(dir, 'backups'), SITEGARDEN_UPDATE_WAIT: '4', DATA } })
+    const code = new Promise<number | null>((r) => p.on('close', r))
+    let out = ''
+    p.stdout.on('data', (d) => { out += d })
+    while (!when.test(fs.readFileSync(log, 'utf8'))) await new Promise((r) => setTimeout(r, 20))
+    for (let i = 0; i < times; i++) { await new Promise((r) => setTimeout(r, 150)); try { process.kill(-p.pid!, 'SIGINT') } catch { /* over already */ } }
+    const ended = await code
+    await new Promise((r) => setTimeout(r, 1300)) // a stop that was left behind would show now
+    return { code: ended, app: fs.readFileSync(app, 'utf8').trim(), out, left: fs.readdirSync(path.join(dir, 'backups')).filter((f) => f.endsWith('.part')) }
+  }
+  const [once, thrice, update, late] = await Promise.all([go(['backup'], /stop sitegarden/), go(['backup'], /stop sitegarden/, 3), go([], /stop sitegarden/), go([], /up -d/)])
+  assert.deepEqual([once.code, once.app, once.left], [1, 'up', []], once.out)
+  assert.deepEqual([thrice.code, thrice.app], [1, 'up'], thrice.out)
+  assert.deepEqual([update.code, update.app, /failed 1\.3\.0/.test(update.out)], [1, 'up', true], update.out)
+  assert.deepEqual([late.code, late.app, /done 1\.3\.0/.test(late.out)], [0, 'up', true], late.out)
+})
+
+test('a backup is put back only when it is one and not from a newer version, and what was there comes back when it fails', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-restore-')), log = path.join(dir, 'log'), DATA = path.join(dir, 'data'), backups = path.join(dir, 'backups')
+  fs.mkdirSync(DATA)
+  fs.writeFileSync(path.join(DATA, 'sitegarden.db'), 'now')
+  fs.writeFileSync(path.join(dir, 'docker'), `#!/bin/sh
+echo "$@" >> ${log}
+case "$*" in
+  *"ps -"*) echo box ;; *package.json*) echo 1.2.0 ;; *api/health*) echo 1.2.0 map ;; *"du -sk"*) echo 1 ;;
+  *"tar -C /data -cf"*) tar -C "$DATA" -cf - . | gzip ;;
+  *"tar -C /data -xpf"*) rm -f "$DATA/sitegarden.db"; if [ -n "$BREAK" ] && [ ! -e "$BREAK" ]; then touch "$BREAK"; exit 1; fi; gzip -d | tar -C "$DATA" -xpf - ;;
+esac
+`, { mode: 0o755 })
+  const old = path.join(dir, 'old'), db = () => fs.readFileSync(path.join(DATA, 'sitegarden.db'), 'utf8')
+  fs.mkdirSync(old)
+  fs.writeFileSync(path.join(old, 'sitegarden.db'), 'then')
+  const pack = (name: string) => { spawnSync('tar', ['-C', old, '-czf', path.join(dir, name), '.']); return path.join(dir, name) }
+  const run = (file: string, BREAK = '') => { fs.writeFileSync(log, ''); const r = spawnSync(path.join(import.meta.dirname, '../deploy/update.sh'), ['restore', file], { env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, SITEGARDEN_BACKUPS: backups, DATA, BREAK }, encoding: 'utf8' }); return [r.status, db(), /stop sitegarden/.test(fs.readFileSync(log, 'utf8')), /start sitegarden\n[^]*$/.test(fs.readFileSync(log, 'utf8'))] }
+  fs.writeFileSync(path.join(dir, 'x.tar.gz'), 'x')
+  for (const bad of ['', path.join(dir, 'none'), path.join(dir, 'x.tar.gz'), pack('manual-1.10.0-x.tar.gz')]) assert.deepEqual(run(bad), [1, 'now', false, false], bad)
+  const good = pack('manual-1.1.0-x.tar.gz')
+  assert.deepEqual(run(good, path.join(dir, 'broke')), [1, 'now', true, true])
+  assert.deepEqual(run(good), [0, 'then', true, true])
 })

@@ -8,6 +8,10 @@ backups=${SITEGARDEN_BACKUPS:-/var/backups/$name}
 unit=sitegarden-update-$name
 wait_s=${SITEGARDEN_UPDATE_WAIT:-120}
 
+# Once shielded, docker runs in a session of its own: Ctrl-C or a closed terminal does not reach it.
+shielded=
+docker() { if [[ -n $shielded ]] && command -v setsid >/dev/null; then setsid -w docker "$@"; else command docker "$@"; fi; }
+to_the_end() { trap '' HUP INT TERM; shielded=1; }
 compose() { local version=$1; shift; SITEGARDEN_VERSION=$version docker compose --project-directory "$dir" "$@" </dev/null; }
 container() { docker compose --project-directory "$dir" ps -aq sitegarden </dev/null; }
 say() { echo "[update] $*"; }
@@ -42,29 +46,58 @@ backup() {
   (umask 077; volume_tool "$(container)" "$old" 'tar -C /data -cf - . | gzip -1' </dev/null > "$out.part") && gzip -t "$out.part" && mv "$out.part" "$out"
 }
 restore() {
-  volume_tool "$(container)" "$1" 'find /data -mindepth 1 -delete && gzip -d | tar -C /data -xpf -' < "$2"
+  volume_tool "$(container)" "$1" 'find /data -mindepth 1 -delete && gzip -d | tar -C /data -xpf - && rm -f /data/update/request' < "$2"
 }
 # One at a time: a backup by hand and an update both stop the app. The lock ends with this script.
 lock() {
   mkdir -p "$backups" && chmod 700 "$backups" && exec 9> "$backups/.lock" || return 1
   ! command -v flock >/dev/null || flock -w 900 9 || { say "an update or a backup is still under way"; return 1; }
 }
-# By hand, and never removed by this script. The app is started again whatever happens.
+# For the way out after the app was stopped, also after Ctrl-C. An interrupted "stop" goes on in Docker, so it is waited for: a start before its end would come to nothing.
+revive() {
+  local version=$1 part=$2
+  to_the_end
+  { echo; } 2>/dev/null || exec >/dev/null 2>&1 # the terminal is gone
+  rm -f "$part"
+  compose "$version" stop sitegarden || true
+  compose "$version" start sitegarden || true
+  healthy "$version" || say "sitegarden does not answer yet, look at: docker compose logs sitegarden; start it with: docker compose start sitegarden"
+}
+has_db() { gzip -t "$1" && tar -tzf "$1" | grep -x './sitegarden.db' >/dev/null; } # not grep -q: it would stop reading, and tar would fail for it
+app_version() { docker exec "$(container)" node -p "require('/app/package.json').version" </dev/null; }
+# Also of one that does not run: a backup may be wanted, or put back, just because it does not start.
+image_version() { docker run --rm --network none --entrypoint node "$(docker inspect -f '{{.Image}}' "$(container)")" -p "require('/app/package.json').version" </dev/null; }
+# By hand, and never removed by this script. Leaves the app stopped; the way out starts it. Sets version and file, which put_back needs too.
 save() {
-  local version file
   lock || return 1
-  version=$(docker exec "$(container)" node -p "require('/app/package.json').version" </dev/null) || true
-  [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { say "sitegarden is not running"; return 1; }
+  find "$backups" -maxdepth 1 -name '*.tar.gz.part' -delete # of one that was killed
+  version=$(app_version 2>/dev/null || image_version) || true
+  [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { say "there is no sitegarden here"; return 1; }
   docker tag "$(docker inspect -f '{{.Image}}' "$(container)")" "$image:$version"
   room "$version" || return 1
   file=$backups/manual-$version-$(date -u +%Y%m%dT%H%M%SZ).tar.gz
-  trap "compose $version start sitegarden; healthy $version || say 'sitegarden does not answer yet, look at: docker compose logs sitegarden'" EXIT
+  trap "$(printf 'revive %q %q' "$version" "$file.part")" EXIT
   trap 'exit 1' HUP INT TERM
   compose "$version" stop sitegarden
-  backup "$version" "$file" || { rm -f "$file.part"; say "the backup failed"; return 1; }
-  # not grep -q: it would stop reading, and tar would fail for it
-  tar -tzf "$file" | grep -x './sitegarden.db' >/dev/null || { rm -f "$file"; say "the backup has no database in it, so it was removed"; return 1; }
+  backup "$version" "$file" || { say "the backup failed"; return 1; }
+  has_db "$file" || { rm -f "$file"; say "the backup has no database in it, so it was removed"; return 1; }
   say "backup of $version: $file ($(du -h "$file" | cut -f1))"
+}
+# Puts a backup back. What is there now is backed up first, and comes back when this fails.
+put_back() {
+  local old=${1:-} version file
+  [[ -f $old ]] && has_db "$old" || { say "this is no backup of sitegarden: ${old:-(name the file)}"; return 1; }
+  version=$(app_version 2>/dev/null || image_version) || { say "there is no sitegarden here"; return 1; }
+  if [[ $(basename "$old") =~ ^manual-([0-9.]+)- && $(printf '%s\n' "$version" "${BASH_REMATCH[1]}" | sort -V | tail -1) != "$version" ]]; then
+    say "it is from the newer version ${BASH_REMATCH[1]}: update sitegarden first"
+    return 1
+  fi
+  save || return 1
+  to_the_end
+  if restore "$version" "$old"; then say "put back: $old"; return 0; fi
+  say "that failed, so what was there before comes back"
+  restore "$version" "$file" || { trap - EXIT; say "that failed too, sitegarden stays stopped; its data is in $file"; }
+  return 1
 }
 tidy() {
   local old=$1 new=$2 tag
@@ -79,7 +112,7 @@ tidy() {
 update() {
   local new=$1 old file had
   [[ $new =~ ^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$ ]] || { say "ignored a request that is not a version"; return 1; }
-  old=$(docker exec "$(container)" node -p "require('/app/package.json').version" </dev/null)
+  old=$(app_version)
   [[ $old =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { say "unknown running version"; return 1; }
   [[ $new != "$old" && $(printf '%s\n' "$old" "$new" | sort -V | tail -1) == "$new" ]] || { say "ignored $new: not newer than $old"; return 1; }
   lock || { status failed "$new"; return 1; }
@@ -95,12 +128,18 @@ update() {
   room "$old" || { status failed "$new"; return 1; }
 
   file=$backups/before-$new-$(date -u +%Y%m%dT%H%M%SZ).tar.gz
+  trap "$(printf 'revive %q %q; status failed %q' "$old" "$file.part" "$new")" EXIT
+  trap 'exit 1' HUP INT TERM
   compose "$old" stop sitegarden
   if ! backup "$old" "$file"; then
+    to_the_end
+    trap - EXIT
     compose "$old" up -d sitegarden
     status failed "$new"
     return 1
   fi
+  to_the_end # from here on there is always a version that comes up
+  trap - EXIT
   if compose "$new" up -d sitegarden && healthy "$new" "$had"; then
     docker tag "$image:$new" "$image:latest"
     status "done" "$new"
@@ -165,9 +204,10 @@ main() {
   case ${1:-check} in
     check) check ;;
     backup) save ;;
+    restore) put_back "${2:-}" ;;
     install) install ;;
     uninstall) uninstall ;;
-    *) echo "usage: $0 [check|backup|install|uninstall]" >&2; exit 2 ;;
+    *) echo "usage: $0 [check|backup|restore FILE|install|uninstall]" >&2; exit 2 ;;
   esac
 }
 main "$@"
