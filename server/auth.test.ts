@@ -186,6 +186,9 @@ test('a generated token authenticates by hash until revoked, is not the api user
   reset({ enabled: true, mode: 'password', users: [] }, true)
   const value = 'sg_generated-value', id = db.addToken('ci', sha(value), now), bearer = { Authorization: `Bearer ${value}` }
   assert.equal(await user(await get('/api/x', bearer)), 'token:ci')
+  reset({ enabled: true, mode: 'tailscale', users: ['owner@example.com'] }, true)
+  for (const login of [{}, { 'Tailscale-User-Login': 'owner@example.com' }, { 'Tailscale-User-Login': 'tagged-devices' }] as Record<string, string>[]) assert.equal(await user(await get('/api/x', { ...bearer, ...login })), 'token:ci') // from a tagged device (no login), or a person's: it stays the token
+  reset({ enabled: true, mode: 'password', users: [] }, true)
   assert.equal(db.tokens()[0].last_used, now)
   const first = now
   now += 30_000
